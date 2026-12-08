@@ -4,19 +4,29 @@ import (
 	"log"
 
 	"github.com/egoist/mygo"
+
+	"github.com/gbandszxc/pixiv-tool/internal/api"
 )
 
-// Bootstrap 目前只承载一个探针方法，用于证明前端到 Go 的 IPC 绑定管线可用；
-// 领域服务由后续单元在 main 的 Bind 区注册。
-type Bootstrap struct{}
-
-// Ping 返回固定应答，供验收确认前端到 Go 的绑定管线。
-func (Bootstrap) Ping() string { return "pong" }
-
 func main() {
-	// 装配区：后续单元在此依次 Bind 各领域服务，并在 App.WhenReady 里
-	// 用 App.Protocol.Handle 注册四个图片/下载自定义协议、挂设置菜单与关闭确认。
-	mygo.Bind(Bootstrap{})
+	// 装配区：契约桩阶段以无参构造固定 13 个绑定服务；集成单元改为带选项注入，
+	// 并在 App.WhenReady 里用 App.Protocol.Handle 注册四个图片/下载自定义协议、
+	// 挂设置菜单与关闭确认。
+	mygo.Bind(
+		api.NewTranslation(),
+		api.NewAuth(),
+		api.NewBrowse(),
+		api.NewTasks(),
+		api.NewSettings(),
+		api.NewMaintenance(),
+		api.NewSync(),
+		api.NewSaucenao(),
+		api.NewHistory(),
+		api.NewBrowseHistory(),
+		api.NewLibrary(),
+		api.NewApp(),
+		api.NewUpdate(),
+	)
 
 	mygo.App.WhenReady(func() {
 		win := mygo.NewWindow(mygo.WindowOptions{
