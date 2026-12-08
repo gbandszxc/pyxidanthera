@@ -7,18 +7,18 @@
  * - 23 个命令的 invoke 封装（v2 的 12 个 + v2.1 评论读取 2 个 + v3.1 收藏 4 个
  *   + 追更列表 1 个 + 浏览访问历史 3 个（browse-history-ui-v1）+ 评论发表 1 个；
  *   未登录错误 → 派发 `pixiv-tool:open-login` 事件，App.vue 负责弹登录窗）
- * - pxSrc()：pximg 封面 URL → `pixiv-img://` 代理协议（Tauri 环境）
+ * - pxSrc()：pximg 封面 URL → `pixiv-img` 自定义协议（MyGo 环境）
  * - thumbSrc()：按档位改写尺寸段后再走 pxSrc（组件层唯一的缩略图出口）
- * - mock 层：`!isTauri()`（普通浏览器直接打开 dev 页）时返回样例数据，
- *   仅供浏览器内视觉验收使用；Tauri 生产环境完全不走 mock。
+ * - mock 层：`!isMyGo()`（普通浏览器直接打开 dev 页）时返回样例数据，
+ *   仅供浏览器内视觉验收使用；MyGo 生产环境完全不走 mock。
  *   除 browse_discover（每次调用换种子，配合「重复调用 + 按 id 去重」）外均为确定性数据。
  */
-import { convertFileSrc } from "@tauri-apps/api/core";
-import { errorMessage, invoke, isTauri } from "./tauri";
+import { Browse, BrowseHistory, Library } from "../mygo";
+import { errorMessage, isMyGo, protocolUrl } from "./host";
 import { thumbUrl, type ThumbTier } from "../utils/thumb";
 
-// 复用 tauri.ts 的基础封装，下游浏览相关组件可只 import 本文件。
-export { errorMessage, invoke, isTauri };
+// 复用 host.ts 的基础封装，下游浏览相关组件可只 import 本文件。
+export { errorMessage };
 
 // ===== 契约类型（snake_case）=====
 
@@ -445,16 +445,13 @@ export interface BrowseWatchlist {
 
 /**
  * pximg 封面/图片 URL → 可直接用于 <img :src> 的地址。
- * - Tauri：走后端 `pixiv-img` 自定义协议（URL encode 后交给协议解析，带磁盘缓存）。
- * - 非 Tauri：原样返回（mock 封面是 data URI，浏览器内可直接显示）。
+ * - MyGo：走宿主 `pixiv-img` 自定义协议（单次 percent-encode 后交给协议解析，带磁盘缓存）。
+ * - 非 MyGo：原样返回（mock 封面是 data URI，浏览器内可直接显示）。
  */
 export function pxSrc(url?: string): string {
   if (!url) return "";
-  if (!isTauri()) return url;
-  // 传原始 URL：convertFileSrc 在 Windows 侧会做一次 encodeURIComponent，
-  // 后端 image_proxy 恰好按「单次编码」解码；这里再预编码会导致双重编码、
-  // 后端白名单解析失败（pixiv-img 403）。非 Windows 平台不编码，由后端兼容。
-  return convertFileSrc(url, "pixiv-img");
+  if (!isMyGo()) return url;
+  return protocolUrl("pixiv-img", url);
 }
 
 /**
@@ -483,10 +480,10 @@ function looksLikeLoginError(err: unknown): boolean {
   return LOGIN_ERROR_RE.test(errorMessage(err));
 }
 
-/** invoke 封装：未登录类业务错误时派发 OPEN_LOGIN_EVENT，随后原样抛出。 */
-async function invokeBrowse<T>(command: string, args?: Record<string, unknown>): Promise<T> {
+/** 绑定调用封装：未登录类业务错误时派发 OPEN_LOGIN_EVENT，随后原样抛出。 */
+async function invokeBrowse<T>(call: Promise<unknown>): Promise<T> {
   try {
-    return await invoke<T>(command, args);
+    return (await call) as T;
   } catch (err) {
     if (looksLikeLoginError(err)) {
       window.dispatchEvent(new CustomEvent(OPEN_LOGIN_EVENT));
@@ -495,24 +492,24 @@ async function invokeBrowse<T>(command: string, args?: Record<string, unknown>):
   }
 }
 
-// ===== 命令封装（!isTauri() → mock）=====
+// ===== 命令封装（!isMyGo() → mock）=====
 
 /** browse_home_feed：首页推荐（无翻页；前端「换一批」重复调用并去重）。 */
 export async function browseHomeFeed(): Promise<BrowseList> {
-  if (!isTauri()) return mockOneShot("home", ["illust", "manga", "novel", "ugoira"], { countRange: [25, 40] });
-  return invokeBrowse<BrowseList>("browse_home_feed");
+  if (!isMyGo()) return mockOneShot("home", ["illust", "manga", "novel", "ugoira"], { countRange: [25, 40] });
+  return invokeBrowse<BrowseList>(Browse.homeFeed());
 }
 
 /** browse_channel：频道页快照（插画 / 漫画 / 小说），一次返回四板块 + 热门标签。 */
 export async function browseChannel(kind: ChannelKind, mode: "all" | "r18" = "all"): Promise<BrowseChannel> {
-  if (!isTauri()) return mockChannel(kind, mode);
-  return invokeBrowse<BrowseChannel>("browse_channel", { kind, mode });
+  if (!isMyGo()) return mockChannel(kind, mode);
+  return invokeBrowse<BrowseChannel>(Browse.channel(kind, mode));
 }
 
 /** browse_discover：发现（仅作品无小说；无翻页参数，前端重复调用按 id 去重追加）。 */
 export async function browseDiscover(): Promise<BrowseList> {
-  if (!isTauri()) return mockDiscover();
-  return invokeBrowse<BrowseList>("browse_discover");
+  if (!isMyGo()) return mockDiscover();
+  return invokeBrowse<BrowseList>(Browse.discover());
 }
 
 /** browse_follow_latest：关注动态（next_page = isLastPage ? null : p+1）。 */
@@ -521,8 +518,8 @@ export async function browseFollowLatest(
   mode: FeedMode,
   page: number
 ): Promise<BrowseList> {
-  if (!isTauri()) return mockPaginated(`feed:${kind}:${mode}`, page, [kind], { xRestrict: mode === "r18" ? 1 : mode === "safe" ? 0 : undefined });
-  return invokeBrowse<BrowseList>("browse_follow_latest", { kind, mode, page });
+  if (!isMyGo()) return mockPaginated(`feed:${kind}:${mode}`, page, [kind], { xRestrict: mode === "r18" ? 1 : mode === "safe" ? 0 : undefined });
+  return invokeBrowse<BrowseList>(Browse.followLatest(kind, mode, page));
 }
 
 /** browse_search：搜索（含 total；type 过滤 illust/manga/ugoira）。
@@ -534,17 +531,10 @@ export async function browseSearch(
   options?: { order?: string; mode?: string; s_mode?: string; users_iri?: string; type?: string; page?: number }
 ): Promise<BrowseList> {
   const page = options?.page ?? 1;
-  if (!isTauri()) return mockPaginated(`search:${kind}:${word}`, page, [kind], { withTotal: true });
-  return invokeBrowse<BrowseList>("browse_search", {
-    kind,
-    word,
-    order: options?.order,
-    mode: options?.mode,
-    sMode: options?.s_mode,
-    usersIri: options?.users_iri,
-    type: options?.type,
-    page,
-  });
+  if (!isMyGo()) return mockPaginated(`search:${kind}:${word}`, page, [kind], { withTotal: true });
+  return invokeBrowse<BrowseList>(
+    Browse.search(kind, word, options?.order ?? null, options?.mode ?? null, options?.s_mode ?? null, options?.type ?? null, page, options?.users_iri ?? null)
+  );
 }
 
 /** browse_user_search 返回的用户条目（画师 / 用户名搜索卡片）。
@@ -578,13 +568,8 @@ export async function browseUserSearch(
   options?: { s_mode?: string; creator_only?: boolean; page?: number }
 ): Promise<BrowseUserSearch> {
   const page = options?.page ?? 1;
-  if (!isTauri()) return mockUserSearch(word, page);
-  return invokeBrowse<BrowseUserSearch>("browse_user_search", {
-    word,
-    sMode: options?.s_mode,
-    creatorOnly: options?.creator_only,
-    page,
-  });
+  if (!isMyGo()) return mockUserSearch(word, page);
+  return invokeBrowse<BrowseUserSearch>(Browse.userSearch(word, options?.s_mode ?? null, options?.creator_only ?? null, page));
 }
 
 /** 用户搜索 mock（浏览器视觉验收）：每页 10 人、10 页，头像留空展示占位。 */
@@ -617,8 +602,8 @@ export async function browseWorkCounts(
   kind: ListWorkKind,
   ids: number[]
 ): Promise<WorkCountsMap> {
-  if (!isTauri()) return mockWorkCounts(kind, ids);
-  return invokeBrowse<WorkCountsMap>("browse_work_counts", { kind, ids });
+  if (!isMyGo()) return mockWorkCounts(kind, ids);
+  return invokeBrowse<WorkCountsMap>(Browse.workCounts(kind, ids));
 }
 
 /** browse_ranking：排行榜（p 每页 50；date 供历史榜单切换）。 */
@@ -628,8 +613,8 @@ export async function browseRanking(
   page = 1,
   date?: string
 ): Promise<BrowseRanking> {
-  if (!isTauri()) return mockRanking(kind, mode, page, date);
-  return invokeBrowse<BrowseRanking>("browse_ranking", { kind, mode, page, date });
+  if (!isMyGo()) return mockRanking(kind, mode, page, date);
+  return invokeBrowse<BrowseRanking>(Browse.ranking(kind, mode, page, date ?? null));
 }
 
 /** browse_work_detail：作品详情（illust/manga → BrowseIllustDetail，novel → BrowseNovelDetail）。 */
@@ -637,8 +622,8 @@ export async function browseWorkDetail(
   kind: ListWorkKind,
   id: number
 ): Promise<BrowseWorkDetail> {
-  if (!isTauri()) return kind === "novel" ? mockNovelDetail(id) : mockIllustDetail(kind, id);
-  return invokeBrowse<BrowseWorkDetail>("browse_work_detail", { kind, id });
+  if (!isMyGo()) return kind === "novel" ? mockNovelDetail(id) : mockIllustDetail(kind, id);
+  return invokeBrowse<BrowseWorkDetail>(Browse.workDetail(kind, id));
 }
 
 /** browse_related：相关推荐（一次性池，limit 默认 30，page 无效）。 */
@@ -647,26 +632,26 @@ export async function browseRelated(
   id: number,
   limit = 30
 ): Promise<BrowseList> {
-  if (!isTauri()) return mockOneShot(`related:${kind}:${id}`, [kind], { count: limit });
-  return invokeBrowse<BrowseList>("browse_related", { kind, id, limit });
+  if (!isMyGo()) return mockOneShot(`related:${kind}:${id}`, [kind], { count: limit });
+  return invokeBrowse<BrowseList>(Browse.related(kind, id, limit));
 }
 
 const mockUserFollows = new Map<number, boolean>();
 
 /** 公开关注或取消关注；生产环境由后端验证 Pixiv 成功响应。 */
 export async function browseUserFollow(id: number, followed: boolean): Promise<{ is_followed: boolean }> {
-  if (!isTauri()) {
+  if (!isMyGo()) {
     await mockDelay();
     mockUserFollows.set(id, followed);
     return { is_followed: followed };
   }
-  return invokeBrowse("browse_user_follow", { id, followed });
+  return invokeBrowse<{ is_followed: boolean }>(Browse.userFollow(id, followed));
 }
 
 /** browse_user_profile：作者信息。 */
 export async function browseUserProfile(id: number): Promise<BrowseUserProfile> {
-  if (!isTauri()) return mockUserProfile(id);
-  return invokeBrowse<BrowseUserProfile>("browse_user_profile", { id });
+  if (!isMyGo()) return mockUserProfile(id);
+  return invokeBrowse<BrowseUserProfile>(Browse.userProfile(id));
 }
 
 /** browse_user_works：作者作品（后端按 id 全集排序后 60/批切片；order 缺省 desc）。 */
@@ -676,8 +661,8 @@ export async function browseUserWorks(
   page = 1,
   order: WorkOrder = "desc"
 ): Promise<BrowseList> {
-  if (!isTauri()) return mockUserWorks(id, kind, page, order);
-  return invokeBrowse<BrowseList>("browse_user_works", { id, kind, page, order });
+  if (!isMyGo()) return mockUserWorks(id, kind, page, order);
+  return invokeBrowse<BrowseList>(Browse.userWorks(id, kind, page, order));
 }
 
 /**
@@ -686,14 +671,14 @@ export async function browseUserWorks(
  * total_pages = ceil(total/30)。证据：docs/research/pixiv-browse-api.md §13.4。
  */
 export async function browseNovelSeries(id: number, lastOrder = 0): Promise<BrowseSeriesDetail> {
-  if (!isTauri()) return mockSeriesDetail(id, lastOrder);
-  return invokeBrowse<BrowseSeriesDetail>("browse_novel_series", { id, lastOrder });
+  if (!isMyGo()) return mockSeriesDetail(id, lastOrder);
+  return invokeBrowse<BrowseSeriesDetail>(Browse.novelSeries(id, lastOrder));
 }
 
 /** browse_illust_series：插画/漫画系列目录（官方页码制，每页 12 条、话数降序；mock 同参）。 */
 export async function browseIllustSeries(id: number, page = 1): Promise<BrowseIllustSeriesDetail> {
-  if (!isTauri()) return mockIllustSeries(id, page);
-  return invokeBrowse<BrowseIllustSeriesDetail>("browse_illust_series", { id, page });
+  if (!isMyGo()) return mockIllustSeries(id, page);
+  return invokeBrowse<BrowseIllustSeriesDetail>(Browse.illustSeries(id, page));
 }
 
 /** browse_work_comments：评论 roots（offset 游标，limit=10；接口无 total，next=null 到底）。 */
@@ -703,8 +688,8 @@ export async function browseWorkComments(params: {
   offset?: number;
 }): Promise<BrowseComments> {
   const { kind, id, offset = 0 } = params;
-  if (!isTauri()) return mockComments(kind, id, offset);
-  return invokeBrowse<BrowseComments>("browse_work_comments", { kind, id, offset });
+  if (!isMyGo()) return mockComments(kind, id, offset);
+  return invokeBrowse<BrowseComments>(Browse.workComments(kind, id, offset));
 }
 
 /** browse_comment_replies：评论回复（page 从 1 起；next=null 到底）。 */
@@ -714,8 +699,8 @@ export async function browseCommentReplies(params: {
   page?: number;
 }): Promise<BrowseComments> {
   const { kind, commentId, page = 1 } = params;
-  if (!isTauri()) return mockReplies(kind, commentId, page);
-  return invokeBrowse<BrowseComments>("browse_comment_replies", { kind, commentId, page });
+  if (!isMyGo()) return mockReplies(kind, commentId, page);
+  return invokeBrowse<BrowseComments>(Browse.commentReplies(kind, commentId, page));
 }
 
 /**
@@ -732,18 +717,13 @@ export async function browseCommentAdd(params: {
   parentId?: string;
 }): Promise<PublishedComment> {
   const { kind, id, authorId, comment, stampId, parentId } = params;
-  if (!isTauri()) return mockCommentAdd(kind, id, authorId, comment, parentId, stampId);
-  return invokeBrowse<PublishedComment>("browse_comment_add", {
-    kind,
-    id,
-    authorId,
-    comment,
-    stampId,
-    parentId,
-  });
+  if (!isMyGo()) return mockCommentAdd(kind, id, authorId, comment, parentId, stampId);
+  return invokeBrowse<PublishedComment>(
+    Browse.commentAdd(kind, id, authorId, comment ?? null, stampId ?? null, parentId ?? null)
+  );
 }
 
-// ===== 收藏命令封装（bookmark-ui-v1；!isTauri() → mock）=====
+// ===== 收藏命令封装（bookmark-ui-v1；!isMyGo() → mock）=====
 
 /** 每页条数与官方一致：插画·漫画 48 / 页、小说 30 / 页。 */
 export const BOOKMARK_PAGE_SIZE: Record<BookmarkKind, number> = { illust: 48, novel: 30 };
@@ -761,14 +741,14 @@ export async function browseBookmarkList(
   limit = BOOKMARK_PAGE_SIZE[kind],
   userId?: number
 ): Promise<BrowseBookmarkList> {
-  if (!isTauri()) return mockBookmarkList(kind, rest, tag, offset, limit, userId);
-  return invokeBrowse<BrowseBookmarkList>("browse_bookmark_list", { kind, rest, tag, offset, limit, userId });
+  if (!isMyGo()) return mockBookmarkList(kind, rest, tag, offset, limit, userId);
+  return invokeBrowse<BrowseBookmarkList>(Browse.bookmarkList(kind, rest, tag, offset, limit, userId ?? null));
 }
 
 /** browse_bookmark_tags：收藏标签（一次返回 public/private 两组，供公开/私密筛选分别取组）。 */
 export async function browseBookmarkTags(kind: BookmarkKind): Promise<BrowseBookmarkTags> {
-  if (!isTauri()) return mockBookmarkTags(kind);
-  return invokeBrowse<BrowseBookmarkTags>("browse_bookmark_tags", { kind });
+  if (!isMyGo()) return mockBookmarkTags(kind);
+  return invokeBrowse<BrowseBookmarkTags>(Browse.bookmarkTags(kind));
 }
 
 /** browse_bookmark_add：添加收藏（restrict 0=公开 1=私密；tags 缺省为空 = 未分类）。 */
@@ -778,8 +758,8 @@ export async function browseBookmarkAdd(
   restrict: BookmarkRestrict,
   tags?: string[]
 ): Promise<{ bookmarkId: string }> {
-  if (!isTauri()) return mockBookmarkAdd(kind, id, restrict);
-  return invokeBrowse<{ bookmarkId: string }>("browse_bookmark_add", { kind, id, restrict, tags });
+  if (!isMyGo()) return mockBookmarkAdd(kind, id, restrict);
+  return invokeBrowse<{ bookmarkId: string }>(Browse.bookmarkAdd(kind, id, restrict, tags ?? []));
 }
 
 /** browse_bookmark_remove：取消收藏（bookmarkId 来自列表项 bookmarkId 或详情 bookmarkState）。 */
@@ -788,19 +768,19 @@ export async function browseBookmarkRemove(
   id: number,
   bookmarkId: string
 ): Promise<void> {
-  if (!isTauri()) return mockBookmarkRemove(kind, id, bookmarkId);
-  await invokeBrowse<void>("browse_bookmark_remove", { kind, id, bookmarkId });
+  if (!isMyGo()) return mockBookmarkRemove(kind, id, bookmarkId);
+  await invokeBrowse<void>(Browse.bookmarkRemove(kind, id, bookmarkId));
 }
 
-// ===== 追更列表封装（watchlist-ui-v1；!isTauri() → mock）=====
+// ===== 追更列表封装（watchlist-ui-v1；!isMyGo() → mock）=====
 
 /** browse_watchlist：追更列表（订阅的漫画/小说系列，一次全部返回）。 */
 export async function browseWatchlist(kind: WatchKind): Promise<BrowseWatchlist> {
-  if (!isTauri()) return mockWatchlist(kind);
-  return invokeBrowse<BrowseWatchlist>("browse_watchlist", { kind });
+  if (!isMyGo()) return mockWatchlist(kind);
+  return invokeBrowse<BrowseWatchlist>(Browse.watchlist(kind));
 }
 
-// ===== 浏览访问历史契约与封装（browse-history-ui-v1；!isTauri() → mock）=====
+// ===== 浏览访问历史契约与封装（browse-history-ui-v1；!isMyGo() → mock）=====
 
 /** 浏览历史条目：来自历史行（visited_at 倒序由后端保证，前端不再排序）。 */
 export interface BrowseHistoryItem {
@@ -837,17 +817,10 @@ export interface BrowseHistoryRecordInput {
 
 /** browse_history_record：上报一次作品访问（去重置顶）。 */
 export async function browseHistoryRecord(input: BrowseHistoryRecordInput): Promise<void> {
-  if (!isTauri()) return mockHistoryRecord(input);
-  await invokeBrowse<void>("browse_history_record", {
-    workId: input.workId,
-    kind: input.kind,
-    title: input.title,
-    authorId: input.authorId,
-    authorName: input.authorName,
-    cover: input.cover,
-    pageCount: input.pageCount,
-    xRestrict: input.xRestrict,
-  });
+  if (!isMyGo()) return mockHistoryRecord(input);
+  await invokeBrowse<void>(
+    BrowseHistory.record(input.kind, input.workId, input.title, input.authorId, input.authorName, input.cover, input.pageCount, input.xRestrict)
+  );
 }
 
 /** browse_history_list：浏览历史分页列表（page 从 1 起；kind 省略 = 全部）。 */
@@ -856,18 +829,18 @@ export async function browseHistoryList(
   pageSize: number,
   kind?: WorkKind
 ): Promise<BrowseHistoryList> {
-  if (!isTauri()) return mockHistoryList(page, pageSize, kind);
-  // kind 为 undefined 时 JSON 序列化丢弃该键 → Rust Option::None（不过滤）。
-  return invokeBrowse<BrowseHistoryList>("browse_history_list", { page, pageSize, kind });
+  if (!isMyGo()) return mockHistoryList(page, pageSize, kind);
+  // kind 缺省传 null：生成的客户端按位置传参，null 对应 Go 侧 *string 的 nil（不过滤）。
+  return invokeBrowse<BrowseHistoryList>(BrowseHistory.list(page, pageSize, kind ?? null));
 }
 
 /** browse_history_clear：一键清空浏览历史。 */
 export async function browseHistoryClear(): Promise<{ status: string; deleted: number }> {
-  if (!isTauri()) return mockHistoryClear();
-  return invokeBrowse<{ status: string; deleted: number }>("browse_history_clear");
+  if (!isMyGo()) return mockHistoryClear();
+  return invokeBrowse<{ status: string; deleted: number }>(BrowseHistory.clear());
 }
 
-// ===== 浏览搜索历史契约与封装（browse-search-history；!isTauri() → 空实现）=====
+// ===== 浏览搜索历史契约与封装（browse-search-history；!isMyGo() → 空实现）=====
 
 /**
  * 浏览搜索历史条目（`browse_search_history` 表行形状，snake_case）。
@@ -898,31 +871,28 @@ export interface BrowseSearchHistoryItem {
 /**
  * browse_search_history_list：浏览搜索历史，最新在前。
  * limit 缺省 200（后端保留上限即 200 条，200 = 全量）；非法值后端报错。
- * 搜索历史不造 mock 数据：`!isTauri()` 时返回空数组（风格对齐 api/saucenao.ts）。
+ * 搜索历史不造 mock 数据：`!isMyGo()` 时返回空数组（风格对齐 api/saucenao.ts）。
  */
 export async function listBrowseSearchHistory(limit?: number): Promise<BrowseSearchHistoryItem[]> {
-  if (!isTauri()) return [];
-  return invokeBrowse<BrowseSearchHistoryItem[]>(
-    "browse_search_history_list",
-    limit === undefined ? {} : { limit }
-  );
+  if (!isMyGo()) return [];
+  return invokeBrowse<BrowseSearchHistoryItem[]>(BrowseHistory.searchList(limit ?? null));
 }
 
 /** browse_search_history_delete：删除单条历史，返回实际删除条数（0 = id 不存在，幂等）。 */
 export async function deleteBrowseSearchHistory(id: number): Promise<number> {
-  if (!isTauri()) return 0;
-  const res = await invokeBrowse<{ status: string; deleted: number }>("browse_search_history_delete", { id });
+  if (!isMyGo()) return 0;
+  const res = await invokeBrowse<{ status: string; deleted: number }>(BrowseHistory.searchDelete(id));
   return res.deleted;
 }
 
 /** browse_search_history_clear：清空全部浏览搜索历史，返回清除条数。 */
 export async function clearBrowseSearchHistory(): Promise<number> {
-  if (!isTauri()) return 0;
-  const res = await invokeBrowse<{ status: string; deleted: number }>("browse_search_history_clear", {});
+  if (!isMyGo()) return 0;
+  const res = await invokeBrowse<{ status: string; deleted: number }>(BrowseHistory.searchClear());
   return res.deleted;
 }
 
-// ===== 动图帧 / 已下载页（page-download-ui-v1；!isTauri() → mock）=====
+// ===== 动图帧 / 已下载页（page-download-ui-v1；!isMyGo() → mock）=====
 
 /** browse_ugoira_frames 返回体：frames 为逐帧图片（可播放顺序），delay 为该帧时长（毫秒）。 */
 export interface BrowseUgoiraFrames {
@@ -933,17 +903,17 @@ export interface BrowseUgoiraFrames {
 
 /** browse_ugoira_frames：拉取动图（ugoira）逐帧图片与每帧时长。 */
 export async function browseUgoiraFrames(id: number): Promise<BrowseUgoiraFrames> {
-  if (!isTauri()) return mockUgoiraFrames(id);
-  return invokeBrowse<BrowseUgoiraFrames>("browse_ugoira_frames", { artworkId: id });
+  if (!isMyGo()) return mockUgoiraFrames(id);
+  return invokeBrowse<BrowseUgoiraFrames>(Browse.ugoiraFrames(id));
 }
 
 /**
  * illust_saved_pages：查询作品已下载的页码（0 起）。
- * 裸 invoke：纯本地查询，失败不涉及登录态，无需登录守卫事件。
+ * 纯本地查询，失败不涉及登录态，无需登录守卫事件。
  */
 export async function illustSavedPages(id: number): Promise<{ pages: number[]; ugoira: boolean }> {
-  if (!isTauri()) return { pages: [], ugoira: false };
-  return invoke<{ pages: number[]; ugoira: boolean }>("illust_saved_pages", { artworkId: id });
+  if (!isMyGo()) return { pages: [], ugoira: false };
+  return Library.illustSavedPages(id) as Promise<{ pages: number[]; ugoira: boolean }>;
 }
 
 /** illust_save_page 返回体：单张保存结果（ugoira 保存为 GIF）。 */
@@ -961,10 +931,10 @@ export interface SavedIllustPage {
 /**
  * illust_save_page：把作品中的单张原图保存到输出目录 `pic/`，并 upsert
  * `illustrations` 下载历史（saved_paths / saved_pages 合并、captured_at 刷新）。
- * 未登录错误经 invokeBrowse 派发登录弹窗；`!isTauri()` 返回 mock 结果供浏览器验收。
+ * 未登录错误经 invokeBrowse 派发登录弹窗；`!isMyGo()` 返回 mock 结果供浏览器验收。
  */
 export async function saveIllustPage(artworkId: number, page: number): Promise<SavedIllustPage> {
-  if (!isTauri()) {
+  if (!isMyGo()) {
     await mockDelay();
     return {
       status: "success",
@@ -976,19 +946,19 @@ export async function saveIllustPage(artworkId: number, page: number): Promise<S
       ugoira: false,
     };
   }
-  return invokeBrowse<SavedIllustPage>("illust_save_page", { artworkId, page });
+  return invokeBrowse<SavedIllustPage>(Library.illustSavePage(artworkId, page));
 }
 
 function channelKindToWork(kind: ChannelKind): WorkKind {
   return kind === "illustration" ? "illust" : kind;
 }
 
-// ===== mock 层（仅非 Tauri 环境生效）=====
+// ===== mock 层（仅非 MyGo 环境生效）=====
 //
 // 用途：普通浏览器直接打开 dev 页（pnpm dev 后 localhost:9961）时做视觉验收，
 // 不依赖 Rust 后端。数据由种子伪随机生成：除 mockDiscover（模块内递增计数参与种子，
 // 每次调用不同，配合前端「按 id 去重」的无限滚动）外，同一命令 + 参数永远返回相同内容；
-// 封面为内联 SVG data URI。生产 Tauri 环境不会进入任何 mock 分支。
+// 封面为内联 SVG data URI。生产 MyGo 环境不会进入任何 mock 分支。
 
 const MOCK_DELAY_MS = 300;
 /** 分页类命令的最大页数（之后 next_page = null），用于验收无限滚动收尾。 */

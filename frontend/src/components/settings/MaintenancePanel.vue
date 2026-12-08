@@ -31,7 +31,7 @@
 import { nextTick, onBeforeUnmount, onMounted, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { clearCache, clearLogs, getMaintenanceInfo, readLogs, type CacheKind, type MaintenanceInfo } from "../../api/maintenance";
-import { errorMessage } from "../../api/tauri";
+import { errorMessage } from "../../api/host";
 import { notify } from "../../ui/notify";
 import HelpTooltip from "../common/HelpTooltip.vue";
 import CopyPathButton from "./CopyPathButton.vue";

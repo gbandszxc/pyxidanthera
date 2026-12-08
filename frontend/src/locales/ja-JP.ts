@@ -329,7 +329,7 @@ export default {
     keyWillClear: "保存時にキーを削除します",
     confirmBeforeStart: "翻訳前に用語と文体を確認",
     confirmBeforeStartHint: "有効にすると、作品全体の翻訳はまず共有の設定資料・用語集を整理し、用語と文体の確認を待ってから本文を翻訳します。翻訳パネルではこのタスクだけ個別に切り替えられます。",
-    // 詳細設定（実行パラメーター）。キーと範囲は src-tauri/src/settings.rs の TRANSLATION_AGENT_INT_RULES と一致します。
+    // 詳細設定（実行パラメーター）。キーと範囲は設定サービスの TRANSLATION_AGENT_INT_RULES と一致します。
     agent: {
       advancedEntry: "詳細設定",
       advancedSettingsTitle: "小説翻訳の詳細設定",

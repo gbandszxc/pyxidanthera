@@ -2,14 +2,15 @@
  * 小说翻译 IPC（整篇 Job 化，ADR 0034）。
  *
  * 真相源在后端 `translation::service`：`novel_translation_start` 立即返回 Job 快照，
- * 之后状态与进度经 Tauri 事件 `translation://job` 推送；前端 store 用「快照 + seq 追赶」
+ * 之后状态与进度经 MyGo 事件 `translation:job` 推送；前端 store 用「快照 + seq 追赶」
  * 避免先读快照再订阅时丢事件（见 stores/translation.ts）。
  *
- * 浏览器（非 Tauri）下用确定性定时事件模拟同一契约，便于纯前端视觉验收：
+ * 浏览器（非 MyGo）下用确定性定时事件模拟同一契约，便于纯前端视觉验收：
  * 首个 Job 走 queued → prepare → translate → review → completed，第二个 Job 以
  * needs_attention 收尾（演示待处理形态），与真实后端无关。
  */
-import { errorPayload, errorMessage, invoke, isTauri, listen } from "./tauri";
+import { Translation, events } from "../mygo";
+import { errorPayload, errorMessage, isMyGo } from "./host";
 
 export interface NovelTranslationInput {
   novel_id: number;
@@ -320,47 +321,47 @@ export interface TranslationBook {
 // ===== 命令封装 =====
 
 export async function fetchTranslationModels(probe: TranslationProbe): Promise<string[]> {
-  if (!isTauri()) return ["demo-model", "demo-model-fast"];
-  return invoke("translation_models", { probe });
+  if (!isMyGo()) return ["demo-model", "demo-model-fast"];
+  return Translation.models(probe);
 }
 
 export async function testTranslationService(probe: TranslationProbe): Promise<void> {
-  if (!isTauri()) return;
-  return invoke("translation_test", { probe });
+  if (!isMyGo()) return;
+  return Translation.test(probe);
 }
 
 /** v1 只读缓存（保留；阅读器改用 novel_translation_result）。 */
 export function getNovelTranslation(novel: NovelTranslationInput): Promise<TranslationBook> {
-  if (!isTauri()) return Promise.resolve({ bible: { style: "", terms: [] }, pages: {} });
-  return invoke("novel_translation_get", { novel });
+  if (!isMyGo()) return Promise.resolve({ bible: { style: "", terms: [] }, pages: {} });
+  return Translation.get(novel) as Promise<TranslationBook>;
 }
 
 /** 启动（或加入）整篇翻译。 */
 export async function startTranslationJob(novel: NovelTranslationInput, force: boolean): Promise<TranslationStartResponse> {
-  if (!isTauri()) return mockStartJob(novel, force);
-  return invoke("novel_translation_start", { novel, force });
+  if (!isMyGo()) return mockStartJob(novel, force);
+  return Translation.start(novel, force) as Promise<TranslationStartResponse>;
 }
 
 /** 全部任务快照（内存索引 + 磁盘扫描，含重启后的 interrupted）。 */
 export async function listTranslationJobs(): Promise<TranslationJobList> {
-  if (!isTauri()) return { seq: mockState.seq, jobs: [...mockState.jobs.values()] };
-  return invoke("novel_translation_jobs");
+  if (!isMyGo()) return { seq: mockState.seq, jobs: [...mockState.jobs.values()] };
+  return Translation.jobs() as unknown as Promise<TranslationJobList>;
 }
 
 /** 单个任务快照。 */
 export async function getTranslationJob(jobId: string): Promise<TranslationJobSnapshot> {
-  if (!isTauri()) {
+  if (!isMyGo()) {
     const job = mockState.jobs.get(jobId);
     if (!job) throw new Error("任务不存在");
     return job;
   }
-  return invoke("novel_translation_status", { jobId });
+  return Translation.status(jobId) as Promise<TranslationJobSnapshot>;
 }
 
 /** 阅读器投影结果；null = 尚无可用译文（v2 完成 Job 与 v1 只读缓存都由后端回退）。 */
 export async function getNovelTranslationResult(novelId: number): Promise<TranslationResult | null> {
-  if (!isTauri()) return mockResult(novelId);
-  return invoke("novel_translation_result", { novelId });
+  if (!isMyGo()) return mockResult(novelId);
+  return Translation.result(novelId) as unknown as Promise<TranslationResult | null>;
 }
 
 /**
@@ -380,11 +381,11 @@ function exportExtension(format: string): string {
  * 失败可能 reject 结构化载荷 { code, field, message }（ADR 0044），用 errorMessage() 取文案。
  */
 export async function exportNovelTranslation(novelId: number, formats: NovelTranslationExportFormat[]): Promise<string[]> {
-  if (!isTauri()) {
+  if (!isMyGo()) {
     if (!formats.length) throw new Error("未选择有效的导出格式");
     return formats.map((ext) => `C:\\mock\\output\\novel\\mock_1_CN.${exportExtension(ext)}`);
   }
-  return invoke("novel_translation_export", { novelId, formats });
+  return Translation.export(novelId, formats);
 }
 
 /**
@@ -394,11 +395,11 @@ export async function exportNovelTranslation(novelId: number, formats: NovelTran
  * 非 { code, message } 形状转 Error；命令以 Err reject 的 string / 结构化载荷则原样穿透，统一由调用方 catch。
  */
 export async function exportNovelTranslationSeries(seriesId: number, formats: NovelTranslationExportFormat[]): Promise<string[]> {
-  if (!isTauri()) {
+  if (!isMyGo()) {
     if (!formats.length) throw new Error("未选择有效的导出格式");
     return formats.map((ext) => `C:\\mock\\output\\novel\\mock_series_1_CN.${exportExtension(ext)}`);
   }
-  const result = await invoke<unknown>("novel_translation_export_series", { seriesId, formats });
+  const result = await Translation.exportSeries(seriesId, formats);
   if (result && typeof result === "object" && !Array.isArray(result) && "error" in (result as Record<string, unknown>)) {
     const payload = errorPayload((result as { error: unknown }).error);
     if (payload) throw payload;
@@ -409,28 +410,28 @@ export async function exportNovelTranslationSeries(seriesId: number, formats: No
 
 /** 确认术语与风格（确认模式）。 */
 export async function confirmTranslationJob(jobId: string, terms: ConstraintTermEdit[], style: string): Promise<void> {
-  if (!isTauri()) {
+  if (!isMyGo()) {
     const job = mockState.jobs.get(jobId);
     if (!job) throw new Error("任务不存在");
     mockPatch(jobId, { state: "running", message: "confirmed" });
     return;
   }
-  return invoke("novel_translation_confirm", { jobId, terms, style });
+  return Translation.confirm(jobId, terms, style);
 }
 
 export async function pauseTranslationJob(jobId: string): Promise<void> {
-  if (!isTauri()) { mockPatch(jobId, { state: "paused", message: "paused" }); return; }
-  return invoke("novel_translation_pause", { jobId });
+  if (!isMyGo()) { mockPatch(jobId, { state: "paused", message: "paused" }); return; }
+  return Translation.pause(jobId);
 }
 
 export async function resumeTranslationJob(jobId: string): Promise<void> {
-  if (!isTauri()) { mockPatch(jobId, { state: "running", message: "resumed" }); return; }
-  return invoke("novel_translation_resume", { jobId });
+  if (!isMyGo()) { mockPatch(jobId, { state: "running", message: "resumed" }); return; }
+  return Translation.resume(jobId);
 }
 
 /** 手动追加整篇调用预算（amount 1~10000）；追加后不自动继续，需再显式 resume。 */
 export async function grantTranslationJobBudget(jobId: string, amount: number): Promise<JobBudget> {
-  if (!isTauri()) {
+  if (!isMyGo()) {
     const job = mockState.jobs.get(jobId);
     if (!job) throw new Error("任务不存在");
     const limit = job.budget.limit + amount;
@@ -438,12 +439,12 @@ export async function grantTranslationJobBudget(jobId: string, amount: number): 
     mockEmit(job, { budget });
     return budget;
   }
-  return invoke("novel_translation_grant_budget", { jobId, amount });
+  return Translation.grantBudget(jobId, amount) as Promise<JobBudget>;
 }
 
 /** 把被拒块移入跳过清单并自动恢复任务（后端校验块归属后生效）。 */
 export async function skipRefusedChunks(jobId: string, chunkIds: string[]): Promise<void> {
-  if (!isTauri()) {
+  if (!isMyGo()) {
     const job = mockState.jobs.get(jobId);
     if (!job) throw new Error("任务不存在");
     const skipped_chunks = [...new Set([...(job.skipped_chunks ?? []), ...chunkIds])].sort();
@@ -451,43 +452,43 @@ export async function skipRefusedChunks(jobId: string, chunkIds: string[]): Prom
     mockPatch(jobId, { skipped_chunks, refused_chunks, state: "running", message: "chunks_skipped" });
     return;
   }
-  return invoke("novel_translation_skip_chunks", { jobId, chunkIds });
+  return Translation.skipChunks(jobId, chunkIds);
 }
 
 export async function cancelTranslationJob(jobId: string): Promise<void> {
-  if (!isTauri()) { mockPatch(jobId, { state: "cancelled", message: "cancelled" }); return; }
-  return invoke("novel_translation_cancel", { jobId });
+  if (!isMyGo()) { mockPatch(jobId, { state: "cancelled", message: "cancelled" }); return; }
+  return Translation.cancel(jobId);
 }
 
 export async function deleteTranslationJob(jobId: string): Promise<void> {
-  if (!isTauri()) { mockState.jobs.delete(jobId); return; }
-  return invoke("novel_translation_delete", { jobId });
+  if (!isMyGo()) { mockState.jobs.delete(jobId); return; }
+  return Translation.delete(jobId);
 }
 
 /** 浮层预览：原文 / 译文对照。 */
 export async function getNovelTranslationPreview(jobId: string, chunkId: string): Promise<ChunkPreview> {
-  if (!isTauri()) return mockPreview(jobId, chunkId);
-  return invoke("novel_translation_preview", { jobId, chunkId });
+  if (!isMyGo()) return mockPreview(jobId, chunkId);
+  return Translation.preview(jobId, chunkId) as Promise<ChunkPreview>;
 }
 
 /**
- * 冻结约束与确认态（U4b）。命令尚未注册时 invoke 会 reject，调用方按「暂无数据」降级。
+ * 冻结约束与确认态（U4b）。命令尚未装配时方法会 reject，调用方按「暂无数据」降级。
  */
 export async function getNovelTranslationConstraints(jobId: string): Promise<TranslationConstraints> {
-  if (!isTauri()) return mockConstraints(jobId);
-  return invoke("novel_translation_constraints", { jobId });
+  if (!isMyGo()) return mockConstraints(jobId);
+  return Translation.constraints(jobId) as unknown as Promise<TranslationConstraints>;
 }
 
 /** 问题汇总（U4b）；命令尚未注册时同上降级。 */
 export async function getNovelTranslationIssues(jobId: string): Promise<TranslationIssues> {
-  if (!isTauri()) return mockIssues(jobId);
-  return invoke("novel_translation_issues", { jobId });
+  if (!isMyGo()) return mockIssues(jobId);
+  return Translation.issues(jobId) as unknown as Promise<TranslationIssues>;
 }
 
 /** 维护页诊断计数（不含正文）。 */
 export async function getTranslationDiagnostics(): Promise<Record<string, unknown>> {
-  if (!isTauri()) return { generation: 0, active: 0, jobs: mockState.jobs.size, by_state: {} };
-  return invoke("novel_translation_diagnostics");
+  if (!isMyGo()) return { generation: 0, active: 0, jobs: mockState.jobs.size, by_state: {} };
+  return Translation.diagnostics() as Promise<Record<string, unknown>>;
 }
 
 /** 会话级详细诊断开关的浏览器 mock 状态：同一页面会话内保持，刷新即复位。 */
@@ -495,24 +496,24 @@ let mockDiagnostic = false;
 
 /**
  * 会话级详细诊断开关（仅本次运行有效，重启复位；不写 settings.json）。
- * 返回后端生效后的状态；Tauri 环境命令失败时 reject，由调用方回滚并提示。
+ * 返回后端生效后的状态；MyGo 环境方法失败时 reject，由调用方回滚并提示。
  */
 export async function setTranslationDiagnostic(enabled: boolean): Promise<boolean> {
-  if (!isTauri()) {
+  if (!isMyGo()) {
     mockDiagnostic = enabled;
     return mockDiagnostic;
   }
-  return invoke("translation_set_diagnostic", { enabled });
+  return Translation.setDiagnostic(enabled);
 }
 
 /** 读取当前诊断开关状态（用于设置页打开时回显真实值）。 */
 export async function getTranslationDiagnosticStatus(): Promise<boolean> {
-  if (!isTauri()) return mockDiagnostic;
-  return invoke("translation_diagnostic_status");
+  if (!isMyGo()) return mockDiagnostic;
+  return Translation.diagnosticStatus();
 }
 
-/** 事件名与后端 agent::events::JOB_EVENT_NAME 一致。 */
-export const JOB_EVENT_NAME = "translation://job";
+/** 生成客户端声明的事件名（原 `translation://job`，MyGo 事件名为 `translation:job`）。 */
+export const JOB_EVENT_NAME = events.translationJob.name;
 
 /** 事件载荷最小校验：形状不符直接忽略，不影响其他事件。 */
 function normalizeJobEvent(raw: unknown): TranslationJobEvent | null {
@@ -525,25 +526,24 @@ function normalizeJobEvent(raw: unknown): TranslationJobEvent | null {
 }
 
 /**
- * 订阅 `translation://job`，返回 unlisten。
- * 非 Tauri 环境返回 mock 事件的订阅句柄；Tauri 环境订阅失败时 reject，由 store 降级为
+ * 订阅 `translation:job`，返回退订函数。
+ * 非 MyGo 环境返回 mock 事件的订阅句柄；MyGo 环境订阅失败时 throw，由 store 降级为
  * 「仅快照」（下次可见性或手动刷新时重新拉快照）。
  */
 export async function subscribeTranslationJob(handler: (event: TranslationJobEvent) => void): Promise<() => void> {
-  if (!isTauri()) {
+  if (!isMyGo()) {
     mockState.subscribers.add(handler);
     return () => {
       mockState.subscribers.delete(handler);
     };
   }
-  const unlisten = await listen<unknown>(JOB_EVENT_NAME, (event) => {
-    const payload = normalizeJobEvent(event.payload);
-    if (payload) handler(payload);
+  return events.translationJob.on((payload) => {
+    const normalized = normalizeJobEvent(payload);
+    if (normalized) handler(normalized);
   });
-  return unlisten;
 }
 
-// ===== 浏览器 mock（确定性定时事件，非 Tauri 环境）=====
+// ===== 浏览器 mock（确定性定时事件，非 MyGo 环境）=====
 
 interface MockState {
   seq: number;

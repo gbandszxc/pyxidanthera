@@ -8,6 +8,7 @@ import Panel from "../src/components/settings/SettingsPanel.vue";
 import { useSettingsStore } from "../src/stores/settings";
 import { useTranslationStore } from "../src/stores/translation";
 import type { TranslationConstraints, TranslationJobEvent, TranslationJobSnapshot, TranslationResult } from "../src/api/translation";
+import { installMyGoStub } from "./mygo-stub";
 import zhCN from "../src/locales/zh-CN";
 import "../src/styles/main.css";
 import "../src/material";
@@ -20,7 +21,7 @@ const settings = useSettingsStore(pinia);
 const i18n = createI18n({ legacy: false, locale: "zh-CN", messages: { "zh-CN": zhCN, "en-US": enUS } });
 const router = createRouter({ history: createMemoryHistory(), routes: [{ path: "/", component: { template: "<div/>" } }, { path: "/browse/search", component: { template: "<div/>" } }] });
 
-// ===== mock IPC：Job 快照 + translation://job 事件 =====
+// ===== mock 绑定调用：Job 快照 + translation:job 事件 =====
 
 const EMPTY_COUNTS = { pages: 2, chunks: 0, translated: 0, reviewed: 0, needs_repair: 0, terms: 0 };
 const EMPTY_USAGE = { input: 0, output: 0, total: 0 };
@@ -53,9 +54,6 @@ let diagnosticFail = false;
 let diagnosticWrites = 0;
 
 const book = { bible: { style: "克制", terms: [] }, pages: {} };
-const jobListeners = new Set<(payload: TranslationJobEvent) => void>();
-const callbacks = new Map<number, (event: unknown) => void>();
-let callbackSeq = 0;
 
 function newJob(): TranslationJobSnapshot {
   return {
@@ -88,7 +86,7 @@ function emitJob(patch: Partial<TranslationJobSnapshot>): void {
     counts: job.counts, current: job.current, usage: job.usage, elapsed_ms: job.elapsed_ms,
     preview: job.preview, message: job.message, error_code: job.error_code,
   };
-  for (const listener of [...jobListeners]) (listener as unknown as (event: unknown) => void)({ event: "translation://job", id: 1, payload });
+  stub.emit("translation:job", payload);
 }
 
 function constraints(): TranslationConstraints {
@@ -118,102 +116,89 @@ function previewFor(chunkId: string) {
   };
 }
 
-window.__TAURI_INTERNALS__ = {
-  transformCallback: (callback: (event: unknown) => void) => {
-    const id = ++callbackSeq;
-    callbacks.set(id, callback);
-    return id;
-  },
-  invoke: async (command: string, args: Record<string, any>) => {
-    if (command === "plugin:event|listen") {
-      const callback = callbacks.get(args.handler);
-      if (callback) jobListeners.add(callback as unknown as (payload: TranslationJobEvent) => void);
-      return ++callbackSeq;
+const stub = installMyGoStub(async (method, args) => {
+  if (method === "Settings.Get") return { ...settings.settings, translation_key_configured: true };
+  if (method === "Settings.Save") { capturedSettings = args[0] as Record<string, unknown>; return { status: "success" }; }
+  if (method === "Browse.WorkDetail") return { detail_kind: "novel", item: { id: 42, kind: "novel", title: "星の帰り道 · 很长的小说标题用于窗口验收", author_id: 1, author_name: "作者", tags: ["同人", "冒险"], description: "<p>星空下的重逢。</p>", page_count: 2, x_restrict: 0 }, content: "[chapter:序章]\n\nアリスが顔を上げた。[rb:星>ほし]\n[uploadedimage:1]\n[newpage]彼女は微笑んだ。", embedded_images: { "1": "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='120' height='60'><rect fill='gray' width='120' height='60'/></svg>" }, bookmarkState: null };
+  if (method === "Browse.Related") return { items: [], next_page: null };
+  if (method === "Translation.Get") return book;
+  if (method === "Translation.Jobs") return { seq: jobSeq, jobs: job ? [job] : [] };
+  if (method === "Translation.Status") {
+    if (!job) throw new Error("任务不存在");
+    return job;
+  }
+  if (method === "Translation.Result") { resultCalls++; return result; }
+  if (method === "Translation.Start") {
+    startCalls++;
+    lastStartForce = args[1] as boolean;
+    lastStartNovel = args[0] as Record<string, any>;
+    if (startMode === "error") throw new Error("请先配置翻译 API Key");
+    if (startMode === "already") {
+      const empty = { ...newJob(), job_id: "", already_target_language: true, target_language: "zh-CN" };
+      return { job: empty, already_target_language: true };
     }
-    if (command === "plugin:event|unlisten") return null;
-    if (command === "settings_get") return { ...settings.settings, translation_key_configured: true };
-    if (command === "settings_save") { capturedSettings = args.settings; return { status: "success" }; }
-    if (command === "browse_work_detail") return { detail_kind: "novel", item: { id: 42, kind: "novel", title: "星の帰り道 · 很长的小说标题用于窗口验收", author_id: 1, author_name: "作者", tags: ["同人", "冒险"], description: "<p>星空下的重逢。</p>", page_count: 2, x_restrict: 0 }, content: "[chapter:序章]\n\nアリスが顔を上げた。[rb:星>ほし]\n[uploadedimage:1]\n[newpage]彼女は微笑んだ。", embedded_images: { "1": "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='120' height='60'><rect fill='gray' width='120' height='60'/></svg>" }, bookmarkState: null };
-    if (command === "browse_related") return { items: [], next_page: null };
-    if (command === "novel_translation_get") return book;
-    if (command === "novel_translation_jobs") return { seq: jobSeq, jobs: job ? [job] : [] };
-    if (command === "novel_translation_status") {
-      if (!job) throw new Error("任务不存在");
-      return job;
-    }
-    if (command === "novel_translation_result") { resultCalls++; return result; }
-    if (command === "novel_translation_start") {
-      startCalls++;
-      lastStartForce = args.force;
-      lastStartNovel = args.novel;
-      if (startMode === "error") throw new Error("请先配置翻译 API Key");
-      if (startMode === "already") {
-        const empty = { ...newJob(), job_id: "", already_target_language: true, target_language: "zh-CN" };
-        return { job: empty, already_target_language: true };
-      }
-      if (!job) job = newJob();
-      return { job, already_target_language: false };
-    }
-    if (command === "novel_translation_pause") {
-      pauseCalls++;
-      assert(job, "暂停前有任务");
-      job = { ...job!, state: "paused", message: "paused" };
-      return null;
-    }
-    if (command === "novel_translation_resume") {
-      resumeCalls++;
-      assert(job, "继续前有任务");
-      job = { ...job!, state: "running", message: "resumed" };
-      return null;
-    }
-    if (command === "novel_translation_cancel") {
-      cancelCalls++;
-      assert(job, "取消前有任务");
-      job = { ...job!, state: "cancelled", message: "cancelled" };
-      return null;
-    }
-    if (command === "novel_translation_confirm") {
-      confirmCalls++;
-      lastConfirmed = { terms: args.terms, style: args.style };
-      constraintsAwaiting = false;
-      if (job) job = { ...job, state: "running", message: "confirmed" };
-      return null;
-    }
-    if (command === "novel_translation_preview") { previewCalls++; return previewFor(args.chunkId); }
-    if (command === "novel_translation_constraints") {
-      if (missingConstraints) throw new Error("Command novel_translation_constraints not found");
-      return constraints();
-    }
-    if (command === "novel_translation_issues") {
-      if (missingIssues) throw new Error("Command novel_translation_issues not found");
-      return {
-        issues: [
-          { severity: "minor", chunk: "c0001", segment: "p001-l001-s0", kind: "style", detail: "语气与前后段落不一致。" },
-          { severity: "major", chunk: "c0002", segment: "p001-l002-s0", kind: "terminology", detail: "术语未按冻结译名输出。" },
-        ],
-        affected_chunks: ["c0001", "c0002"],
-        unresolved_chunks: ["c0002"],
-        reviewed: 1,
-        total: 3,
-      };
-    }
-    if (command === "translation_models") {
-      lastProbeUrl = args.probe?.api_url ?? "";
-      lastProbeFormat = args.probe?.format ?? "";
-      return typeof probeModels === "string" ? Promise.reject(probeModels) : [...probeModels];
-    }
-    if (command === "translation_test") return probeTestOk ? Promise.resolve() : Promise.reject("模拟检测失败");
-    if (command === "translation_diagnostic_status") return diagnosticEnabled;
-    if (command === "translation_set_diagnostic") {
-      diagnosticWrites++;
-      if (diagnosticFail) return Promise.reject("模拟诊断开关失败");
-      diagnosticEnabled = args.enabled === true;
-      return diagnosticEnabled;
-    }
-    return {};
-  },
-  convertFileSrc: (url: string) => url,
-};
+    if (!job) job = newJob();
+    return { job, already_target_language: false };
+  }
+  if (method === "Translation.Pause") {
+    pauseCalls++;
+    assert(job, "暂停前有任务");
+    job = { ...job!, state: "paused", message: "paused" };
+    return null;
+  }
+  if (method === "Translation.Resume") {
+    resumeCalls++;
+    assert(job, "继续前有任务");
+    job = { ...job!, state: "running", message: "resumed" };
+    return null;
+  }
+  if (method === "Translation.Cancel") {
+    cancelCalls++;
+    assert(job, "取消前有任务");
+    job = { ...job!, state: "cancelled", message: "cancelled" };
+    return null;
+  }
+  if (method === "Translation.Confirm") {
+    confirmCalls++;
+    lastConfirmed = { terms: args[1] as any[], style: args[2] as string };
+    constraintsAwaiting = false;
+    if (job) job = { ...job, state: "running", message: "confirmed" };
+    return null;
+  }
+  if (method === "Translation.Preview") { previewCalls++; return previewFor(args[1] as string); }
+  if (method === "Translation.Constraints") {
+    if (missingConstraints) throw new Error("Command novel_translation_constraints not found");
+    return constraints();
+  }
+  if (method === "Translation.Issues") {
+    if (missingIssues) throw new Error("Command novel_translation_issues not found");
+    return {
+      issues: [
+        { severity: "minor", chunk: "c0001", segment: "p001-l001-s0", kind: "style", detail: "语气与前后段落不一致。" },
+        { severity: "major", chunk: "c0002", segment: "p001-l002-s0", kind: "terminology", detail: "术语未按冻结译名输出。" },
+      ],
+      affected_chunks: ["c0001", "c0002"],
+      unresolved_chunks: ["c0002"],
+      reviewed: 1,
+      total: 3,
+    };
+  }
+  if (method === "Translation.Models") {
+    const probe = args[0] as { api_url?: string; format?: string } | null;
+    lastProbeUrl = probe?.api_url ?? "";
+    lastProbeFormat = probe?.format ?? "";
+    return typeof probeModels === "string" ? Promise.reject(probeModels) : [...probeModels];
+  }
+  if (method === "Translation.Test") return probeTestOk ? Promise.resolve() : Promise.reject("模拟检测失败");
+  if (method === "Translation.DiagnosticStatus") return diagnosticEnabled;
+  if (method === "Translation.SetDiagnostic") {
+    diagnosticWrites++;
+    if (diagnosticFail) return Promise.reject("模拟诊断开关失败");
+    diagnosticEnabled = args[0] === true;
+    return diagnosticEnabled;
+  }
+  return {};
+});
 
 async function run() {
   await router.push("/");

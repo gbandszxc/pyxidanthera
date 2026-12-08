@@ -1,9 +1,9 @@
 import { defineStore } from "pinia";
 import { ref } from "vue";
-import { invoke } from "../api/tauri";
-import type { HistoryItem, HistoryListResponse } from "../api/tauri";
+import { History, Library } from "../mygo";
+import type { HistoryItem, HistoryListResponse } from "../api/host";
 
-export type { HistoryItem } from "../api/tauri";
+export type { HistoryItem } from "../api/host";
 
 export type HistoryCategory = "all" | "novel" | "illustration";
 
@@ -14,48 +14,43 @@ export const useHistoryStore = defineStore("history", () => {
   const pageSize = ref(20);
 
   async function fetchHistory(category: HistoryCategory, keyword?: string) {
-    const data = await invoke<HistoryListResponse>("history_list", {
-      category,
-      page: page.value,
-      pageSize: pageSize.value,
-      // undefined 键在序列化时被丢弃，对齐 Rust 端的 Option 参数
-      keyword,
-    });
+    // keyword 缺省传 null：生成客户端按位置传参，null 对应 Go 侧 *string 的 nil。
+    const data = await History.list(category, page.value, pageSize.value, keyword ?? null) as HistoryListResponse;
     items.value = data.items;
     total.value = data.total;
   }
 
   async function deleteNovel(novelId: number, deleteFile = false) {
-    await invoke("novel_delete", { novelId, deleteFile });
+    await Library.novelDelete(novelId, deleteFile);
   }
 
   async function deleteNovelsBatch(novelIds: number[], deleteFile = false) {
-    await invoke("novels_batch_delete", { novelIds, deleteFile });
+    await Library.novelsBatchDelete(novelIds, deleteFile);
   }
 
   async function deleteAllNovels(deleteFile = false) {
-    await invoke("novels_delete_all", { deleteFile });
+    await Library.novelsDeleteAll(deleteFile);
   }
 
   async function deleteIllustration(artworkId: number, deleteFile = false) {
-    await invoke("illustration_delete", { artworkId, deleteFile });
+    await Library.illustrationDelete(artworkId, deleteFile);
   }
 
   async function deleteIllustrationsBatch(artworkIds: number[], deleteFile = false) {
-    await invoke("illustrations_batch_delete", { artworkIds, deleteFile });
+    await Library.illustrationsBatchDelete(artworkIds, deleteFile);
   }
 
   async function deleteAllIllustrations(deleteFile = false) {
-    await invoke("illustrations_delete_all", { deleteFile });
+    await Library.illustrationsDeleteAll(deleteFile);
   }
 
   async function openNovelFile(novelId: number) {
     // 失败可能以 { error } 返回（旧 200+error 风格），也可能 reject string
-    return invoke<{ status?: string; error?: string }>("open_novel_file", { novelId });
+    return Library.openNovelFile(novelId, null) as Promise<{ status?: string; error?: string }>;
   }
 
   async function openIllustrationFolder(artworkId: number) {
-    return invoke<{ status?: string; error?: string }>("open_illustration_folder", { artworkId });
+    return Library.openIllustrationFolder(artworkId) as Promise<{ status?: string; error?: string }>;
   }
 
   return {

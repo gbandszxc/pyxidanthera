@@ -1,14 +1,14 @@
 import { defineStore } from "pinia";
 import { ref } from "vue";
-import { isTauri, invoke } from "../api/tauri";
-import type { Settings } from "../api/tauri";
+import { App, Maintenance, Settings as SettingsService } from "../mygo";
+import { isMyGo } from "../api/host";
+import type { Settings } from "../api/host";
 import { mockSettingsGet, mockSettingsSave } from "../api/devMock";
-import { open as openDialog } from "@tauri-apps/plugin-dialog";
 
-export type { Settings } from "../api/tauri";
+export type { Settings } from "../api/host";
 
 // ===== 小说翻译运行参数（二级高级设置）=====
-// 键名、默认值与区间是 src-tauri/src/settings.rs 的 TRANSLATION_AGENT_INT_RULES /
+// 键名、默认值与区间是旧后端 settings 模块的 TRANSLATION_AGENT_INT_RULES /
 // TRANSLATION_AGENT_BOOL_KEYS 的前端镜像；改后端时必须同批改这里，避免「保存成功但显示越界」。
 
 /** 高级设置的分类（顺序即二级入口顺序）；extra / diagnostics 不参与整数校验。 */
@@ -322,12 +322,12 @@ export const useSettingsStore = defineStore("settings", () => {
   });
 
   async function fetchSettings() {
-    // 非 Tauri（浏览器视觉验收）：内存版样例配置，见 api/devMock.ts。
-    if (!isTauri()) {
+    // 非 MyGo（浏览器视觉验收）：内存版样例配置，见 api/devMock.ts。
+    if (!isMyGo()) {
       settings.value = mockSettingsGet();
       return;
     }
-    settings.value = await invoke<Settings>("settings_get");
+    settings.value = await SettingsService.get() as Settings;
   }
 
   /**
@@ -343,7 +343,7 @@ export const useSettingsStore = defineStore("settings", () => {
     delete publicSettings.webdav_password_configured;
     delete publicSettings.sync_passphrase_configured;
     const { webdavPassword, syncPassphrase } = credentials;
-    if (!isTauri()) {
+    if (!isMyGo()) {
       if (apiKey !== undefined) publicSettings.translation_key_configured = Boolean(apiKey.trim());
       if (webdavPassword !== undefined) publicSettings.webdav_password_configured = Boolean(webdavPassword.trim());
       if (syncPassphrase !== undefined) publicSettings.sync_passphrase_configured = Boolean(syncPassphrase.trim());
@@ -351,13 +351,13 @@ export const useSettingsStore = defineStore("settings", () => {
       Object.assign(settings.value, publicSettings);
       return;
     }
-    // 校验失败时后端 reject 结构化载荷，由视图层用 errorPayload() 取形展示。
-    await invoke("settings_save", {
+    // 校验失败时后端 reject 结构化载荷（CallError.message 为 JSON 文本），由视图层用 errorPayload() 取形展示。
+    await SettingsService.save(
       // translation_api_key 走 settings JSON 内的补丁键（后端据此写系统凭据存储）
-      settings: { ...publicSettings, ...(apiKey !== undefined ? { translation_api_key: apiKey } : {}) },
-      ...(webdavPassword !== undefined ? { webdavPassword } : {}),
-      ...(syncPassphrase !== undefined ? { syncPassphrase } : {}),
-    });
+      { ...publicSettings, ...(apiKey !== undefined ? { translation_api_key: apiKey } : {}) },
+      webdavPassword ?? null,
+      syncPassphrase ?? null,
+    );
     Object.assign(settings.value, publicSettings);
     if (apiKey !== undefined) {
       settings.value.translation_key_configured = Boolean(apiKey.trim());
@@ -368,14 +368,14 @@ export const useSettingsStore = defineStore("settings", () => {
   }
 
   async function clearLogs() {
-    await invoke("clear_logs");
+    await Maintenance.clearLogs();
   }
 
-  /** 打开系统目录选择框：给 defaultPath 时从该目录起步（不存在 / 非法时由插件回落默认位置），取消返回 null。 */
+  /** 打开系统目录选择框：给 defaultPath 时从该目录起步（不存在 / 非法时由宿主回落默认位置），取消返回 null。 */
   async function selectDirectory(defaultPath?: string): Promise<string | null> {
-    // 目录选择走系统对话框插件，不经过后端命令；取消时返回 null。
-    const selected = await openDialog({ directory: true, defaultPath });
-    return typeof selected === "string" ? selected : null;
+    // 目录选择走 App 绑定方法；取消返回空串，这里映射回 null 保持调用方语义。
+    const selected = await App.pickDirectory(defaultPath ?? null);
+    return selected === "" ? null : selected;
   }
 
   return { settings, fetchSettings, saveSettings, clearLogs, selectDirectory };

@@ -12,7 +12,7 @@
  */
 import { computed, ref, watchEffect } from "vue";
 import { defineStore } from "pinia";
-import { errorMessage } from "../api/tauri";
+import { errorMessage } from "../api/host";
 import {
   cancelTranslationJob,
   confirmTranslationJob,

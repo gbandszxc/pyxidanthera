@@ -57,7 +57,7 @@
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import AppPagination from "../components/common/AppPagination.vue";
-import { isTauri } from "../api/tauri";
+import { isMyGo } from "../api/host";
 
 
 import { taskProgress, taskFailedCount, useTaskStore } from "../stores/tasks";
@@ -107,7 +107,7 @@ watch(() => taskStore.tasks, () => {
   page.value = Math.min(page.value, pageCount.value);
 });
 onMounted(async () => {
-  if (!isTauri()) return;
+  if (!isMyGo()) return;
   loading.value = !taskStore.tasks.length;
   try { await refreshTasks(); } catch { notify(t("workspace.syncFailed")); }
   finally { if (!disposed) loading.value = false; }

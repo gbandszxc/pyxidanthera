@@ -5,6 +5,7 @@ import { createI18n } from "vue-i18n";
 import { createMemoryHistory, createRouter } from "vue-router";
 import Search from "../src/views/browse/BrowseSearchView.vue";
 import type { BrowseWorkItem } from "../src/api/browse";
+import { installMyGoStub, type MyGoStub } from "./mygo-stub";
 import zhCN from "../src/locales/zh-CN";
 import "../src/styles/main.css";
 import "../src/material";
@@ -14,9 +15,8 @@ function assert(value: unknown, message: string): asserts value {
 }
 const requests: { kind: string; ids: number[] }[] = [];
 let missingBookmark = false;
-window.__TAURI_INTERNALS__ = {
-  invoke: async (command: string, args: Record<string, unknown>) => {
-    if (command === "browse_search") {
+const stub: MyGoStub = installMyGoStub(async (method, args) => {
+    if (method === "Browse.Search") {
       const items: BrowseWorkItem[] = [0, 8, 3].map((count, i) => ({
         id: i + (missingBookmark ? 10 : 1), kind: "novel", title: `作品${i}`,
         author_id: 1, author_name: "作者", page_count: 1,
@@ -24,9 +24,9 @@ window.__TAURI_INTERNALS__ = {
       }));
       return { items, total: 3, last_page: 1 };
     }
-    if (command === "browse_work_counts") {
-      const ids = args.ids as number[];
-      requests.push({ kind: args.kind as string, ids });
+    if (method === "Browse.WorkCounts") {
+      const ids = args[1] as number[];
+      requests.push({ kind: args[0] as string, ids });
       return { counts: Object.fromEntries(ids.map((id) => [id, {
         like_count: id, view_count: 100 - id,
         // 详情缺收藏数：保留列表原有值，未知字段垫底。
@@ -34,9 +34,7 @@ window.__TAURI_INTERNALS__ = {
       }])) };
     }
     return {};
-  },
-  convertFileSrc: (url: string) => url,
-};
+});
 const router = createRouter({ history: createMemoryHistory(), routes: [{ path: "/browse/search", component: Search }] });
 const app = createApp(Search).use(createPinia()).use(router)
   .use(createI18n({ legacy: false, locale: "zh-CN", messages: { "zh-CN": zhCN } }));
@@ -89,4 +87,4 @@ run().then(() => {
 }).catch((error: unknown) => {
   output.textContent = `FAIL：${String(error)}`;
   output.setAttribute("data-status", "failed");
-}).finally(() => { app.unmount(); host.remove(); delete window.__TAURI_INTERNALS__; });
+}).finally(() => { app.unmount(); host.remove(); stub.uninstall(); });

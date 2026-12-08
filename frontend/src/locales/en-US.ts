@@ -344,7 +344,7 @@ export default {
     keyWillClear: "Key will be cleared on save",
     confirmBeforeStart: "Confirm terms and style before translating",
     confirmBeforeStartHint: "When enabled, a full-novel run first prepares the shared story bible and waits for you to confirm terms and style before translating the body. The translation panel can override it for a single run.",
-    // Second-level advanced settings (runtime parameters). Keys and ranges mirror TRANSLATION_AGENT_INT_RULES in src-tauri/src/settings.rs.
+    // Second-level advanced settings (runtime parameters). Keys and ranges mirror TRANSLATION_AGENT_INT_RULES in the settings service.
     agent: {
       advancedEntry: "Advanced settings",
       advancedSettingsTitle: "Novel Translation Advanced Settings",
@@ -765,7 +765,7 @@ export default {
     maxWait: "Download wait limit",
     maxWaitHint: "Tasks auto-fail after running longer than this (pause time excluded). Default 180s.",
     maxWaitInvalid: "Max wait time must be between 30 and 86400 seconds",
-    // Thumbnail tiers and content display (value sets mirror THUMB_*_TIERS in src-tauri/src/settings.rs)
+    // Thumbnail tiers and content display (value sets mirror THUMB_*_TIERS in the settings service)
     imageQuality: "Images & Thumbnails",
     thumbGrid: "List & grid covers",
     thumbDetail: "Detail image",

@@ -45,9 +45,9 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
-import { openUrl } from "@tauri-apps/plugin-opener";
 import { cancelAppUpdate, downloadAppUpdate, installAppUpdate, openUpdateDirectory, type UpdateCheckInfo, type UpdateDownloadResult, type UpdateProgress } from "../../api/appUpdate";
-import { errorMessage } from "../../api/tauri";
+import { App } from "../../mygo";
+import { errorMessage } from "../../api/host";
 import { isActiveJobState, listTranslationJobs } from "../../api/translation";
 import { useTaskStore } from "../../stores/tasks";
 import { useTranslationStore } from "../../stores/translation";
@@ -199,7 +199,7 @@ async function install() {
   try { await installAppUpdate(); }
   catch (value) { error.value = errorMessage(value); phase.value = "ready"; }
 }
-async function openRelease() { try { await openUrl(info.value.release_url); } catch (value) { notify(errorMessage(value)); } }
+async function openRelease() { try { await App.openExternal(info.value.release_url); } catch (value) { notify(errorMessage(value)); } }
 async function openDirectory() {
   if (preview.value) return;
   try { await openUpdateDirectory(); } catch (value) { notify(errorMessage(value)); }

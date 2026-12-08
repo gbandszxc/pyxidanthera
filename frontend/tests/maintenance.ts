@@ -3,6 +3,7 @@ import { createPinia } from "pinia";
 import { createI18n } from "vue-i18n";
 import Dialog from "../src/components/settings/SettingsDialog.vue";
 import { useSettingsStore } from "../src/stores/settings";
+import { installMyGoStub, type MyGoStub } from "./mygo-stub";
 import zhCN from "../src/locales/zh-CN";
 import enUS from "../src/locales/en-US";
 import "../src/styles/main.css";
@@ -11,6 +12,7 @@ import "../src/material";
 function assert(value: unknown, message: string): asserts value { if (!value) throw new Error(message); }
 const wait = (ms = 40) => new Promise(resolve => setTimeout(resolve, ms));
 const settle = async () => { await nextTick(); await wait(); };
+const until = async (check: () => boolean, message: string) => { const end = Date.now() + 5000; while (!check()) { assert(Date.now() < end, message); await wait(20); } };
 const pinia = createPinia();
 const settings = useSettingsStore(pinia);
 const i18n = createI18n({ legacy: false, locale: "zh-CN", messages: { "zh-CN": zhCN, "en-US": enUS } });
@@ -21,17 +23,14 @@ const info = {
 };
 let log = '[WARN] 翻译服务流内错误：{"code":"1301","message":"内容审核拒绝"}';
 let reads = 0, clears = 0, copies = "", fail = false, cacheBusy = false;
-window.__TAURI_INTERNALS__ = {
-  transformCallback: () => 1,
-  invoke: async (command: string, args: Record<string, any>) => {
-    if (command === "settings_get") return settings.settings;
-    if (command === "maintenance_info") return structuredClone(info);
-    if (command === "read_logs") { reads++; if (fail) throw "模拟日志读取失败"; return log; }
-    if (command === "clear_cache") { if (cacheBusy) throw "小说翻译正在进行，请完成后再清理"; clears++; const kind = args.kind as "translation" | "images"; info[kind].bytes = 0; info[kind].files = 0; return {}; }
-    if (command === "clear_logs") { clears++; log = ""; info.logs.bytes = 0; return {}; }
-    return {};
-  }, convertFileSrc: (url: string) => url,
-};
+const stub: MyGoStub = installMyGoStub(async (method, args) => {
+  if (method === "Settings.Get") return settings.settings;
+  if (method === "Maintenance.Info") return structuredClone(info);
+  if (method === "Maintenance.ReadLogs") { reads++; if (fail) throw "模拟日志读取失败"; return log; }
+  if (method === "Maintenance.ClearCache") { if (cacheBusy) throw "小说翻译正在进行，请完成后再清理"; clears++; const kind = args[0] as "translation" | "images"; info[kind].bytes = 0; info[kind].files = 0; return {}; }
+  if (method === "Maintenance.ClearLogs") { clears++; log = ""; info.logs.bytes = 0; return {}; }
+  return {};
+});
 Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async (path: string) => { copies = path; } } });
 const show = ref(false);
 createApp({ render: () => createVNode(Dialog, { show: show.value, "onUpdate:show": (value: boolean) => { show.value = value; } }) }).use(pinia).use(i18n).mount("#app");
@@ -41,27 +40,62 @@ async function run() {
   const panel = () => document.querySelector<HTMLElement>(".maintenance-storage")!;
   const click = async (root: Element, label: string) => { const button = [...root.querySelectorAll<HTMLElement>("md-text-button,md-filled-button")].find(el => el.textContent?.trim() === label); assert(button, `找到 ${label}`); button.click(); await settle(); };
   assert(panel().textContent?.includes("1 MiB") && panel().textContent?.includes("8 KiB"), "分类及日志大小显示");
-  const paths = [...panel().querySelectorAll(".maintenance-path")];
-  for (const [index, kind] of (["translation", "images", "logs"] as const).entries()) { await click(paths[index], "复制路径"); assert(copies === info[kind].path, "复制对应路径"); }
+  // CopyPathButton 是图标按钮（aria-label = settings.copyPath），页面顺序：翻译缓存 / 图片缓存 / 日志。
+  const copyButtons = [...panel().querySelectorAll<HTMLButtonElement>(".copy-trigger")];
+  assert(copyButtons.length === 3, "三处复制路径按钮存在");
+  for (const [index, kind] of (["translation", "images", "logs"] as const).entries()) {
+    copyButtons[index].click();
+    await settle();
+    assert(copies === info[kind].path, "复制对应路径");
+  }
   assert(panel().querySelector("pre")?.textContent?.includes("1301"), "原始错误说明呈现");
-  log = "[INFO] 新日志自动出现"; await wait(2100); assert(panel().querySelector("pre")?.textContent === log, "自动轮询读取新日志");
-  fail = true; document.dispatchEvent(new Event("visibilitychange")); await settle();
+  // 日志读取有 10s 节流（98e5c76），自动轮询要等节流窗口过去才回源。
+  log = "[INFO] 新日志自动出现"; await wait(10_500); assert(panel().querySelector("pre")?.textContent === log, "自动轮询读取新日志");
+  fail = true; await wait(10_500); document.dispatchEvent(new Event("visibilitychange")); await settle();
   assert(panel().querySelector('[role="alert"]')?.textContent?.includes("模拟日志读取失败") && panel().querySelector("pre")?.textContent === log, "失败保留旧快照");
   fail = false; await click(panel(), "重试"); assert(!panel().querySelector('[role="alert"]'), "手动重试恢复");
   const translation = panel().querySelector(".maintenance-resource")!;
-  await click(translation, "清除");
   const confirm = panel().querySelector<HTMLDialogElement>("dialog")!;
+  // 打开 / 确认两个动作都等到对话框状态就位，避免与 busy 复位、@close 复位 action 的时序竞争。
+  const askClear = async (root: Element, label = "清除") => {
+    const trigger = [...root.querySelectorAll<HTMLElement>("md-text-button")].find(el => el.textContent?.trim() === label);
+    assert(trigger, `找到 ${label}`);
+    // busy 期间按钮为 disabled；等到它可用再点，否则点上去没有反应。
+    await until(() => !trigger.hasAttribute("disabled"), `清理入口恢复可用 ${label}`);
+    trigger.click();
+    await until(() => confirm.open, "清理确认框打开");
+  };
+  const confirmClear = async () => {
+    const action = [...confirm.querySelectorAll<HTMLElement>("md-filled-button")].find(el => el.textContent?.trim() === "清除");
+    assert(action, "找到确认框的 清除");
+    action.click();
+    await until(() => !confirm.open, "清理确认框关闭");
+  };
+  await askClear(translation);
   assert(confirm.open && confirm.textContent?.includes("共享设定集"), "清理确认说明后果");
   await click(confirm, "取消"); assert(clears === 0, "取消不清理");
-  cacheBusy = true; await click(translation, "清除"); await click(confirm, "清除"); assert(clears === 0 && panel().textContent?.includes("2 KiB"), "进行中拒绝不丢失统计");
+  cacheBusy = true; await askClear(translation); await confirmClear();
+  assert(clears === 0 && panel().textContent?.includes("2 KiB"), "进行中拒绝不丢失统计");
+  // 失败分支的 finally 会再刷新一次信息；等 busy 释放后按钮才能再次打开确认框。
+  await until(() => !translation.querySelector("md-text-button")?.hasAttribute("disabled"), "清理失败后按钮恢复可用");
   cacheBusy = false; let cacheCleared = false;
   window.addEventListener("pixiv-tool:translation-cache-cleared", () => { cacheCleared = true; }, { once: true });
-  await click(translation, "清除"); await click(confirm, "清除"); assert(cacheCleared && info.translation.bytes === 0, "清理成功刷新大小并通知阅读器");
+  await askClear(translation); await confirmClear();
+  await until(() => cacheCleared && info.translation.bytes === 0, "清理成功刷新大小并通知阅读器");
   assert(translation.querySelector("md-text-button")?.hasAttribute("disabled"), "空缓存清理禁用");
-  await click(panel(), "清除日志"); await click(confirm, "清除"); assert(panel().querySelector("pre")?.textContent === "暂无日志" && panel().textContent?.includes("总计 0 B"), "清日志后显示空态和零大小");
+  await askClear(panel(), "清除日志"); await confirmClear();
+  await until(() => document.querySelector(".maintenance-log")?.textContent === "暂无日志" && info.logs.bytes === 0, "清日志后显示空态");
+  assert(document.querySelector<HTMLElement>(".maintenance-log")?.textContent === "暂无日志", "清日志后显示空态");
+  assert(panel().textContent?.includes("0 B"), "清日志后大小归零");
   show.value = false; await settle(); const stoppedReads = reads; await wait(2100); assert(reads === stoppedReads, "关闭弹窗停止轮询");
-  show.value = true; await settle(); i18n.global.locale.value = "en-US"; await settle(); assert(panel().textContent?.includes("Copy path"), "英文文案齐全"); i18n.global.locale.value = "zh-CN";
+  // 重新打开时 SettingsDialog 会按打开方意图回到「通用」分区，需要再次点「维护」。
+  show.value = true; await settle(); await settle();
+  [...document.querySelectorAll<HTMLElement>(".settings-nav-item")].find(el => el.textContent === "维护")!.click(); await settle();
+  i18n.global.locale.value = "en-US"; await settle();
+  // 「复制路径」是 CopyPathButton 的图标按钮 aria-label，英文文案在 title/aria 上。
+  await until(() => document.querySelector(".copy-trigger")?.getAttribute("aria-label") === "Copy path", "英文文案齐全");
+  i18n.global.locale.value = "zh-CN";
   Object.assign(window, { __maintenancePreview: (mode: string) => { document.documentElement.classList.toggle("dark", mode === "dark"); }, __maintenanceLoading: () => { show.value = false; } });
   document.querySelector("#maintenance-result")!.textContent = "PASS：大小统计、三处路径复制、原始错误展示、轮询更新与关闭停止、读取失败及重试、取消/任务互斥/清缓存通知、清日志空态、中英文";
 }
-run().catch(error => { document.querySelector("#maintenance-result")!.textContent = `FAIL: ${error.message}`; console.error(error); });
+run().catch(error => { document.querySelector("#maintenance-result")!.textContent = `FAIL: ${error instanceof Error ? error.stack : String(error)}`; console.error(error); }).finally(() => stub.uninstall());

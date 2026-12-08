@@ -345,7 +345,7 @@ export default {
     keyWillClear: "保存时清除 Key",
     confirmBeforeStart: "翻译前确认术语与风格",
     confirmBeforeStartHint: "开启后，整篇翻译会先整理共享设定集并等你确认术语与风格，再翻译正文；翻译浮层内可对本次任务单独覆盖。",
-    // 二级高级设置（运行参数）。键名与区间见 src-tauri/src/settings.rs 的 TRANSLATION_AGENT_INT_RULES。
+    // 二级高级设置（运行参数）。键名与区间见后端设置服务的 TRANSLATION_AGENT_INT_RULES。
     agent: {
       advancedEntry: "高级设置",
       advancedSettingsTitle: "小说翻译高级设置",
@@ -766,7 +766,7 @@ export default {
     maxWait: "下载等待上限",
     maxWaitHint: "任务运行超过该时长自动标记失败，暂停时间不计入。默认 180s。",
     maxWaitInvalid: "最大等待时间必须在 30~86400 秒之间",
-    // 缩略图档位与内容显示（取值集合见 src-tauri/src/settings.rs 的 THUMB_*_TIERS）
+    // 缩略图档位与内容显示（取值集合见后端设置服务的 THUMB_*_TIERS）
     imageQuality: "图片与缩略图",
     thumbGrid: "列表 / 网格封面",
     thumbDetail: "详情页主图",

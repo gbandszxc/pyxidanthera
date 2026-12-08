@@ -20,7 +20,7 @@
 </template>
 <script setup lang="ts">
 import HelpTooltip from "../common/HelpTooltip.vue";
-import { ref, watch } from "vue"; import { useI18n } from "vue-i18n"; import { useAuthStore, LoginError } from "../../stores/auth"; import { errorMessage } from "../../api/tauri"; import { notify } from "../../ui/notify";
+import { ref, watch } from "vue"; import { useI18n } from "vue-i18n"; import { useAuthStore, LoginError } from "../../stores/auth"; import { errorMessage } from "../../api/host"; import { notify } from "../../ui/notify";
 const props = defineProps<{ show: boolean }>(); const emit = defineEmits<{ (e: "update:show", value: boolean): void }>(); const { t } = useI18n(); const authStore = useAuthStore(); const dialog = ref<HTMLDialogElement>(); const tab = ref("builtin"); const phpsessidInput = ref(""); const cookieLoginLoading = ref(false); const inlineError = ref("");
 watch(() => props.show, (show) => { inlineError.value = ""; if (!show) phpsessidInput.value = ""; if (!dialog.value) return; if (show && !dialog.value.open) dialog.value.showModal(); if (!show && dialog.value.open) dialog.value.close(); });
 /** 切页签清空 Cookie 草稿前先看加载态：登录在途时草稿是失败重试的唯一凭据，不能清。 */

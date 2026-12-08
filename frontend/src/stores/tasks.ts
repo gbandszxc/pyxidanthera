@@ -1,8 +1,8 @@
 import { defineStore } from "pinia";
 import { computed, ref, shallowRef, watch } from "vue";
-import { invoke, isTauri, listen } from "../api/tauri";
-import type { UnlistenFn } from "../api/tauri";
-import type { TaskMutationResult, TaskRow } from "../api/tauri";
+import { Tasks, events } from "../mygo";
+import { isMyGo } from "../api/host";
+import type { TaskMutationResult, TaskRow } from "../api/host";
 
 // 保留旧导出名：视图层（TasksView）按 `Task` 引用任务行类型。
 export type Task = TaskRow;
@@ -29,7 +29,7 @@ export const useTaskStore = defineStore("tasks", () => {
         try {
           do {
             refreshRequested = false;
-            const data = await invoke<{ items: TaskRow[] }>("tasks_list");
+            const data = await Tasks.list(null) as { items: TaskRow[] };
             tasks.value = data.items || [];
             syncFailed.value = false;
             // 请求期间的进度事件或任务变更合并为一次尾随刷新，所有调用者等待最新快照。
@@ -49,10 +49,10 @@ export const useTaskStore = defineStore("tasks", () => {
   /** 应用级单一订阅；活跃任务或同步失败时保留 2 秒轮询兜底。 */
   function startMonitoring(): () => void {
     if (stopMonitor) return stopMonitor;
-    if (!isTauri()) return () => {};
+    if (!isMyGo()) return () => {};
     let disposed = false;
     let timer: ReturnType<typeof setInterval> | undefined;
-    const subscriptions: UnlistenFn[] = [];
+    const subscriptions: (() => void)[] = [];
     const refresh = () => { if (!disposed) void fetchTasks().catch(() => {}); };
     const unwatch = watch(() => activeTasks.value.length > 0 || syncFailed.value, (poll) => {
       if (poll && !timer) timer = setInterval(refresh, 2000);
@@ -64,8 +64,12 @@ export const useTaskStore = defineStore("tasks", () => {
       subscriptions.forEach(unlisten => unlisten());
       stopMonitor = null;
     };
-    for (const event of ["task://progress", "task://done"]) {
-      void listen(event, refresh).then(unlisten => { if (disposed) unlisten(); else subscriptions.push(unlisten); }).catch(() => { syncFailed.value = true; });
+    try {
+      const unsubscribes = [events.taskProgress.on(refresh), events.taskDone.on(refresh)];
+      if (disposed) for (const unlisten of unsubscribes) unlisten();
+      else subscriptions.push(...unsubscribes);
+    } catch {
+      syncFailed.value = true;
     }
     refresh();
     return stopMonitor;
@@ -74,46 +78,42 @@ export const useTaskStore = defineStore("tasks", () => {
   /** pages：仅单篇插画的部分页下载使用（0 起页码）；省略 = 全页。 */
   async function createTask(sourceType: string, sourceId: string, formats: string[], category = "novel", pages?: number[]) {
     // 业务失败时返回 { error }（旧 200+error 风格），由调用方判断。
-    return invoke<TaskMutationResult>("task_create", {
-      sourceType,
-      sourceId,
-      formats,
-      category,
-      ...(pages ? { pages } : {}),
-    });
+    // pages 缺省传 null：生成客户端按位置传参，null 对应 Go 侧 nil（未指定），
+    // 与空数组（显式「无页」）区分。
+    return Tasks.create(sourceType, sourceId, formats, category, (pages ?? null) as unknown as number[]) as Promise<TaskMutationResult>;
   }
 
   async function pauseTask(taskId: string) {
-    await invoke("task_pause", { taskId });
+    await Tasks.pause(taskId);
     await fetchTasks();
   }
 
   async function resumeTask(taskId: string) {
-    await invoke("task_resume", { taskId });
+    await Tasks.resume(taskId);
     await fetchTasks();
   }
 
   async function cancelTask(taskId: string) {
-    await invoke("task_cancel", { taskId });
+    await Tasks.cancel(taskId);
     await fetchTasks();
   }
 
   async function retryFailed(taskId: string) {
-    await invoke("task_retry_failed", { taskId });
+    await Tasks.retryFailed(taskId);
     await fetchTasks();
   }
 
   async function deleteTask(taskId: string) {
     // 任务不存在时后端 reject '任务不存在'
-    return invoke<{ deleted: number }>("task_delete", { taskId });
+    return Tasks.delete(taskId) as Promise<{ deleted: number }>;
   }
 
   async function deleteTasks(taskIds: string[]) {
-    return invoke<{ deleted: number }>("tasks_delete", { taskIds });
+    return Tasks.deleteMany(taskIds) as Promise<{ deleted: number }>;
   }
 
   async function deleteCompletedTasks() {
-    return invoke<{ deleted: number }>("tasks_delete_completed");
+    return Tasks.deleteCompleted() as Promise<{ deleted: number }>;
   }
 
   return {

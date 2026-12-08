@@ -6,6 +6,7 @@ import { useDownloadPanelStore } from "../src/stores/downloadPanel";
 import { taskFailedCount, taskProgress, useTaskStore, type Task } from "../src/stores/tasks";
 import { fillDownloadForm } from "../src/utils/pixivHooks";
 import { fallbackPage } from "../src/router/navigation";
+import { installMyGoStub } from "./mygo-stub";
 
 function assert(value: unknown, message: string): asserts value { if (!value) throw new Error(message); }
 const settle = async () => { await nextTick(); await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))); };
@@ -86,22 +87,14 @@ async function run() {
   // 在应用已以浏览器mock挂载后，短暂模拟任务IPC与事件；不触碰真实后端。
   let snapshot = [task('2','pending'),task('3','running'),task('1','running'),task('4','paused')];
   let listCalls=0; let createCalls=0; let browseRefreshCalls=0; let failList=false; let rejectCreate=true;
-  const callbacks = new Map<number,(event:unknown)=>void>(); const subscriptions = new Map<string,number>(); let callbackId=0;
-  const internals = {
-    transformCallback: (fn:(event:unknown)=>void) => { callbacks.set(++callbackId,fn); return callbackId; },
-    invoke: async (command:string,args:Record<string,unknown>={}) => {
-      if(command==='tasks_list') { listCalls++; if(failList) throw new Error('offline'); return {items:snapshot}; }
-      if(command==='browse_home_feed') { browseRefreshCalls++; return {items:[]}; }
-      if(command==='plugin:event|listen') { subscriptions.set(String(args.event),Number(args.handler)); return args.handler; }
-      if(command==='plugin:event|unlisten') { subscriptions.delete(String(args.event)); return null; }
-      if(command==='task_create') { createCalls++; await new Promise(resolve=>setTimeout(resolve,40)); return rejectCreate?{error:'测试创建失败'}:{task_id:'new'}; }
-      return {};
-    },
-  };
-  window.__TAURI_INTERNALS__=internals;
-  Object.assign(window,{__TAURI_EVENT_PLUGIN_INTERNALS__:{unregisterListener:()=>{}}});
+  const stub = installMyGoStub(async (method) => {
+    if (method === 'Tasks.List') { listCalls++; if (failList) throw new Error('offline'); return {items:snapshot}; }
+    if (method === 'Browse.HomeFeed') { browseRefreshCalls++; return {items:[]}; }
+    if (method === 'Tasks.Create') { createCalls++; await new Promise(resolve=>setTimeout(resolve,40)); return rejectCreate?{error:'测试创建失败'}:{task_id:'new'}; }
+    return {};
+  });
   const stop = tasks.startMonitoring(); assert(tasks.startMonitoring()===stop,'监控只启动一次');
-  await waitFor(() => tasks.tasks.length===4 && subscriptions.size===2);
+  await waitFor(() => tasks.tasks.length===4 && stub.listenerCount('task:progress')===1 && stub.listenerCount('task:done')===1);
   panel.open(); await settle();
   const sourceField=document.querySelector<HTMLElement>('.download-panel md-outlined-text-field')!;
   sourceField.focus(); sourceField.dispatchEvent(new KeyboardEvent('keydown',{key:'r',ctrlKey:true,bubbles:true,composed:true})); await settle();
@@ -110,9 +103,9 @@ async function run() {
   assert(panel.visible,'手动刷新仍可用且不关闭下载面板');
   panel.close();
   assert(tasks.representative?.task_id==='1' && taskProgress(tasks.representative)===0.3,'代表任务优先运行中再按创建时间，进度done/total');
-  snapshot=[task('unknown','pending',0)]; callbacks.get(subscriptions.get('task://progress')!)?.({payload:{}}); await waitFor(()=>tasks.representative?.task_id==='unknown'); await settle();
+  snapshot=[task('unknown','pending',0)]; stub.emit('task:progress',{}); await waitFor(()=>tasks.representative?.task_id==='unknown'); await settle();
   assert(document.querySelector<HTMLElement & {indeterminate:boolean}>('.mini-progress')?.indeterminate,'未知总量显示不定进度');
-  snapshot=[task('paused','paused',0)]; callbacks.get(subscriptions.get('task://progress')!)?.({payload:{}}); await waitFor(()=>tasks.representative?.status==='paused'); await settle();
+  snapshot=[task('paused','paused',0)]; stub.emit('task:progress',{}); await waitFor(()=>tasks.representative?.status==='paused'); await settle();
   assert(!document.querySelector('.mini-progress')?.hasAttribute('indeterminate'),'暂停停止不定进度动画');
   assert(taskFailedCount({...task('bad','done'),failed_ids:'invalid'})===0,'损坏失败列表不使状态栏崩溃');
   failList=true; await tasks.fetchTasks().catch(()=>{}); await settle();
@@ -125,8 +118,8 @@ async function run() {
   assert(createCalls===1 && panel.visible && panel.error==='测试创建失败' && panel.drafts.novel.sourceId==='99','失败保留输入并阻止重复提交');
   rejectCreate=false; submit.click(); await waitFor(()=>!panel.submitting); await settle();
   assert(!panel.visible && router.currentRoute.value.path==='/browse/home','成功关闭面板不跳页');
-  stop(); await settle(); assert(subscriptions.size===0,'应用监控可完整清理');
-  delete window.__TAURI_INTERNALS__;
+  stop(); await settle(); assert(stub.listenerCount('task:progress')===0 && stub.listenerCount('task:done')===0,'应用监控可完整清理');
+  stub.uninstall();
   document.querySelector<HTMLElement>('.list-refresh')!.click(); await waitFor(()=>!!document.querySelector('.work-card'));
   panel.reset(); assert(panel.drafts.novel.sourceId==='' && panel.drafts.illustration.sourceId==='' && !panel.visible,'账号重置清空两类草稿');
   tasks.tasks=[]; tasks.syncFailed=false;

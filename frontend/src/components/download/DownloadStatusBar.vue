@@ -13,7 +13,7 @@ import { taskFailedCount, taskProgress, useTaskStore } from "../../stores/tasks"
 import { useDownloadPanelStore } from "../../stores/downloadPanel";
 import { useTranslationStore } from "../../stores/translation";
 import { isTerminalJobState, type TranslationJobSnapshot } from "../../api/translation";
-import { errorMessage } from "../../api/tauri";
+import { errorMessage } from "../../api/host";
 const tasks = useTaskStore(); const panel = useDownloadPanelStore(); const translation = useTranslationStore();
 const router = useRouter(); const route = useRoute(); const { t } = useI18n();
 function openTasks() { if (route.path !== '/tools/tasks') void router.push('/tools/tasks'); }

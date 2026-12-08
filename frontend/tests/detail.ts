@@ -5,6 +5,7 @@ import { createI18n } from "vue-i18n";
 import { createMemoryHistory, createRouter } from "vue-router";
 import Work from "../src/views/browse/BrowseWorkView.vue";
 import Novel from "../src/views/browse/BrowseNovelView.vue";
+import { installMyGoStub, type MyGoStub } from "./mygo-stub";
 import zhCN from "../src/locales/zh-CN";
 import "../src/styles/main.css";
 import "../src/material";
@@ -18,9 +19,8 @@ const router = createRouter({ history: createMemoryHistory(), routes: [{ path: "
 let currentKind = "novel";
 let missing = false;
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
-window.__TAURI_INTERNALS__ = {
-  invoke: async (command: string) => {
-    if (command === "browse_work_detail") return {
+const stub: MyGoStub = installMyGoStub(async (method) => {
+    if (method === "Browse.WorkDetail") return {
       detail_kind: currentKind === "novel" ? "novel" : "illust",
       item: { id: 42, kind: currentKind, title: "测试作品", author_id: 1, author_name: "测试作者", page_count: 1, x_restrict: 0,
         tags: missing ? [] : ["BanG Dream! & 中文", "很长的标签名称".repeat(12)],
@@ -33,11 +33,9 @@ window.__TAURI_INTERNALS__ = {
       pages: [{ original: "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg'/>" }],
       content: "小说正文第一段。\n小说正文第二段。", bookmarkState: null,
     };
-    if (command === "browse_related") return { items: [], next_page: null };
+    if (method === "Browse.Related") return { items: [], next_page: null };
     return {};
-  },
-  convertFileSrc: (url: string) => url,
-};
+});
 
 async function run() {
   await router.push("/");
@@ -87,4 +85,4 @@ run().then(() => {
 }).catch((error: unknown) => {
   output.textContent = `FAIL：${String(error)}`;
   output.setAttribute("data-status", "failed");
-}).finally(() => { delete window.__TAURI_INTERNALS__; });
+}).finally(() => { stub.uninstall(); });

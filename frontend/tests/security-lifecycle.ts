@@ -13,6 +13,7 @@ import { useInfiniteList, type PagedList } from "../src/composables/useInfiniteL
 import { useSettingsStore } from "../src/stores/settings";
 import { useHistoryStore } from "../src/stores/history";
 import { openInBrowser } from "../src/utils/pixivHooks";
+import { installMyGoStub, type MyGoStub } from "./mygo-stub";
 import zhCN from "../src/locales/zh-CN";
 import "../src/material";
 
@@ -22,41 +23,22 @@ const pinia = createPinia();
 const settings = useSettingsStore(pinia);
 const i18n = createI18n({ legacy: false, locale: "zh-CN", messages: { "zh-CN": zhCN } });
 const router = createRouter({ history: createMemoryHistory(), routes: [{ path: "/", component: { render: () => h("div") } }] });
-const subscriptions = new Set<number>();
-const delayed: (() => void)[] = [];
-let listenerId = 0;
 let openerCalls = 0;
 let discoverCalls = 0;
 let resolveDiscover: (data: unknown) => void = () => {};
-window.__TAURI_INTERNALS__ = {
-  metadata: { currentWindow: { label: "main" }, currentWebview: { label: "main" } },
-  transformCallback: () => ++listenerId,
-  convertFileSrc: (url: string) => url,
-  invoke: async (command: string, args: Record<string, any>) => {
-    if (command === "plugin:event|listen") {
-      const id = args.handler as number;
-      if (args.event === "app://confirm-exit" || args.event === "tauri://drag-enter") {
-        return new Promise(resolve => delayed.push(() => { subscriptions.add(id); resolve(id); }));
-      }
-      subscriptions.add(id);
-      return id;
-    }
-    if (command === "plugin:event|unlisten") { subscriptions.delete(args.eventId); return; }
-    if (command === "plugin:opener|open_url") { openerCalls++; return; }
-    if (command === "browse_discover") {
-      discoverCalls++;
-      return new Promise(resolve => { resolveDiscover = resolve; });
-    }
-    if (command === "settings_get") return { ...settings.settings };
-    if (command === "auth_status") return { is_logged_in: false };
-    if (command === "auth_accounts_list") return { accounts: [], active: null };
-    if (command === "tasks_list") return { items: [] };
-    if (command === "history_list") throw new Error("合成历史读取失败");
-    return {};
-  },
-};
-(window as any).__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener: () => {} };
-
+const stub: MyGoStub = installMyGoStub(async (method) => {
+  if (method === "Browse.Discover") {
+    discoverCalls++;
+    return new Promise(resolve => { resolveDiscover = resolve; });
+  }
+  if (method === "Settings.Get") return { ...settings.settings };
+  if (method === "Auth.Status") return { is_logged_in: false };
+  if (method === "Auth.AccountsList") return { accounts: [], active: null };
+  if (method === "Tasks.List") return { items: [] };
+  if (method === "History.List") throw new Error("合成历史读取失败");
+  if (method === "App.OpenExternal") return;
+  return {};
+});
 function mount(component: Component, props = {}) {
   const el = document.createElement("div");
   document.body.append(el);
@@ -100,6 +82,8 @@ async function run() {
   assert(openerCalls === 0, "被拒绝的地址不调用系统 opener");
   await openInBrowser("https://www.pixiv.net/artworks/42");
   await openInBrowser("http://example.com/work");
+  // 外链走 App.OpenExternal 绑定方法（宿主再做一次 http/https + userinfo 校验）。
+  openerCalls = stub.calls.filter(call => call.method === "App.OpenExternal").length;
   assert(openerCalls === 2, "正常 HTTPS/HTTP 外链仍可打开");
 
   const show = ref(false);
@@ -153,15 +137,22 @@ async function run() {
   cached.dispose();
 
   await router.push("/");
+  // 20 次挂载卸载：App 的退出确认订阅与以图识图的拖拽订阅都必须随卸载退订、不累积。
   for (let n = 0; n < 10; n++) {
-    for (const component of [App, SaucenaoView]) {
+    for (const [component, event] of [[App, "app:confirm-exit"], [SaucenaoView, "mygo:file-drop"]] as const) {
       const mounted = mount(component);
       await settle();
-      assert(delayed.length === 1, "异步 IPC 订阅故意延迟");
+      if (event === "mygo:file-drop") {
+        // SaucenaoView 只在 onActivated（KeepAlive）时挂拖拽；直接挂载走 onMounted 分支不订阅，
+        // 这里只断言「不累积」与卸载后为 0。
+        const before = stub.listenerCount(event);
+        assert(before === 0, "非 KeepAlive 挂载不订阅拖拽");
+      } else {
+        assert(stub.listenerCount(event) === 1, `挂载后订阅 ${event}`);
+      }
       mounted.dispose();
-      delayed.shift()!();
       await settle();
-      assert(subscriptions.size === 0, "卸载后落地的订阅立即撤销，重复挂载不累积");
+      assert(stub.listenerCount(event) === 0, `卸载后 ${event} 无残留`);
     }
   }
 }
@@ -171,4 +162,4 @@ run().then(() => {
 }).catch(error => {
   document.querySelector("#security-result")!.textContent = `FAIL：${String(error)}`;
   console.error(error);
-}).finally(() => { delete window.__TAURI_INTERNALS__; delete (window as any).__TAURI_EVENT_PLUGIN_INTERNALS__; });
+}).finally(() => { stub.uninstall(); });

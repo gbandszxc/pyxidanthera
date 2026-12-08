@@ -4,7 +4,7 @@ import PageBackButton from "../components/navigation/PageBackButton.vue";
 /**
  * 以图识图页（SauceNAO 反向图片搜索）。
  *
- * - 输入区 v2：输入卡片本体 = 拖拽热区（Tauri onDragDropEvent，任何展示模式下
+ * - 输入区 v2：输入卡片本体 = 拖拽热区（MyGo onFileDrop，任何展示模式下
  *   都可用且优先于 URL 输入），内部按展示层模式切换三态：空态（image-up 主视觉 +
  *   「选择文件」filled 主按钮 + 「使用图片 URL」小字链接）、URL 次级模式
  *   （输入框 + 搜索同行 + 「使用本地文件」小字链接切回）、已采纳态（大图预览 +
@@ -13,7 +13,7 @@ import PageBackButton from "../components/navigation/PageBackButton.vue";
  *   避免误拖烧配额）。
  * - 本地预览走仓库自建 pixiv-download 协议（默认 asset 协议未启用、CSP 不放行；
  *   协议按扩展名白名单 jpg/jpeg/png/webp/gif 读本地图片，与本页文件过滤器一致，
- *   注册见 src-tauri/src/lib.rs）；浏览器 mock 无真实路径，仅显示文件名。
+ *   由 Go 侧协议处理器注册）；浏览器 mock 无真实路径，仅显示文件名。
  * - 状态机 idle | loading | done | empty | error；key 未配置时显示引导条
  *   （不打请求），「打开设置」派发 OPEN_SETTINGS_EVENT（携带 images 分区与 Key
  *   字段 id）由 App.vue 直达设置弹窗并聚焦，「获取 API Key」走系统浏览器外链。
@@ -31,15 +31,13 @@ import PageBackButton from "../components/navigation/PageBackButton.vue";
 import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
 import { useI18n } from "vue-i18n";
-import { convertFileSrc } from "@tauri-apps/api/core";
-import { getCurrentWebview } from "@tauri-apps/api/webview";
-import { open as openDialog } from "@tauri-apps/plugin-dialog";
+import { onFileDrop } from "mygo-runtime";
+import { App } from "../mygo";
 import {
   OPEN_SETTINGS_EVENT,
   SAUCENAO_KEY_FIELD_ID,
   deleteSaucenaoHistory,
   errorMessage,
-  isTauri,
   listSaucenaoHistory,
   searchSaucenao,
   type OpenSettingsDetail,
@@ -47,6 +45,7 @@ import {
   type SaucenaoQuota,
   type SaucenaoResult,
 } from "../api/saucenao";
+import { isMyGo, protocolUrl } from "../api/host";
 import { useSettingsStore } from "../stores/settings";
 import { alignPageSizeToColumns, useGridColumns } from "../composables/useGridColumns";
 import { openInBrowser } from "../utils/pixivHooks";
@@ -67,7 +66,7 @@ const dragHover = ref(false);
 /** 输入卡片展示层模式：file = 本地主通道（空态热区），url = URL 次级入口。 */
 const inputMode = ref<"file" | "url">("file");
 
-/** 已采纳图片（Tauri 有真实路径；浏览器 mock 只记文件名）。 */
+/** 已采纳图片（MyGo 有真实路径；浏览器 mock 只记文件名）。 */
 const adopted = computed(() => filePath.value != null || fileName.value.length > 0);
 
 /** 空态热区（file 主通道 + 尚无图片）：整卡可点 = 选择文件。 */
@@ -77,12 +76,11 @@ const showEmptyZone = computed(() => inputMode.value === "file" && !adopted.valu
 const showUrlMode = computed(() => inputMode.value === "url" && !adopted.value);
 
 /**
- * Tauri 环境用仓库自建 pixiv-download 协议生成本地预览地址（默认 asset 协议未启用，
- * CSP img-src 也不放行，直用必裂；该协议按扩展名白名单读任意本地图片）；浏览器环境
- * 无路径，预览跳过。
+ * MyGo 环境用仓库自建 pixiv-download 协议生成本地预览地址（该协议按扩展名白名单读
+ * 任意本地图片）；浏览器环境无路径，预览跳过。
  */
 const previewSrc = computed(() =>
-  filePath.value && isTauri() ? convertFileSrc(filePath.value, "pixiv-download") : ""
+  filePath.value && isMyGo() ? protocolUrl("pixiv-download", filePath.value) : ""
 );
 
 function baseName(path: string): string {
@@ -106,13 +104,8 @@ function removeImage(): void {
 async function chooseFile(): Promise<void> {
   if (phase.value === "loading") return;
   try {
-    const selected = await openDialog({
-      multiple: false,
-      filters: [
-        { name: t("saucenao.fileFilterName"), extensions: ["png", "jpg", "jpeg", "gif", "webp"] },
-      ],
-    });
-    if (typeof selected === "string") adoptFile(selected);
+    const selected = await App.pickImageFile();
+    if (selected) adoptFile(selected);
   } catch {
     // 用户取消或对话框不可用：静默
   }
@@ -123,7 +116,7 @@ function onCardClick(): void {
   if (showEmptyZone.value) chooseFile();
 }
 
-// ===== 拖拽（仅 Tauri；浏览器无此 API，静默降级为仅文件选择 / URL）=====
+// ===== 拖拽（仅 MyGo；浏览器无此 API，静默降级为仅文件选择 / URL）=====
 //
 // 本页入 KeepAlive 缓存（App.vue cachedViews）：失活即摘除监听，避免在别的页面
 // 拖入图片被本页收下；激活（含首次挂载）时重新挂载并刷新一次历史。
@@ -133,20 +126,15 @@ let attachSeq = 0;
 let disposed = false;
 
 async function attachDrag(): Promise<void> {
-  if (!isTauri()) return;
+  if (!isMyGo()) return;
   const seq = ++attachSeq;
   try {
-    const unlisten = await getCurrentWebview().onDragDropEvent((event) => {
+    // MyGo 的 onFileDrop 只回报「落下」：拿到真实绝对路径，hover 态由原生壳自行绘制。
+    const unlisten = onFileDrop((drop) => {
       if (disposed || seq !== attachSeq) return;
-      if (event.payload.type === "enter") {
-        dragHover.value = true;
-      } else if (event.payload.type === "leave") {
-        dragHover.value = false;
-      } else if (event.payload.type === "drop") {
-        dragHover.value = false;
-        const path = event.payload.paths[0];
-        if (path) adoptFile(path);
-      }
+      dragHover.value = false;
+      const path = drop.paths[0];
+      if (path) adoptFile(path);
     });
     if (disposed || seq !== attachSeq) {
       unlisten();
@@ -268,7 +256,7 @@ async function refreshHistory(): Promise<void> {
 
 /** file 条目经 pixiv-download 协议现场取（同本页预览），url 条目直连。 */
 function historyThumbSrc(item: SaucenaoHistoryItem): string {
-  if (item.source_type === "file") return isTauri() ? convertFileSrc(item.source, "pixiv-download") : "";
+  if (item.source_type === "file") return isMyGo() ? protocolUrl("pixiv-download", item.source) : "";
   return item.source;
 }
 

@@ -15,8 +15,9 @@ const chrome = process.env.CHROME_PATH || path.join(process.env.ProgramFiles || 
 let server;
 try {
   await build({ root, build: { outDir, rollupOptions: { input: path.join(root, `tests/${suite}.html`) } } });
-  const config = JSON.parse(await readFile(path.join(root, "../src-tauri/tauri.conf.json"), "utf8"));
-  const csp = Object.entries(config.app.security.csp).map(([key, value]) => `${key} ${value}`).join("; ");
+  // CSP 的唯一来源是 index.html 的 <meta http-equiv="Content-Security-Policy">（MyGo 不注入 CSP）。
+  const indexHtml = await readFile(path.join(root, "index.html"), "utf8");
+  const csp = indexHtml.match(/http-equiv="Content-Security-Policy" content="([^"]+)"/)?.[1] ?? "";
   server = await preview({ root, build: { outDir }, preview: { host: "127.0.0.1", port: 0, headers: { "Content-Security-Policy": csp } } });
   const { port } = server.httpServer.address();
   const html = await new Promise((resolve, reject) => {

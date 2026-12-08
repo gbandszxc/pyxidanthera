@@ -5,6 +5,7 @@ import { createI18n } from "vue-i18n";
 import { createRouter, createMemoryHistory } from "vue-router";
 import Author from "../src/views/browse/BrowseAuthorView.vue";
 import { useAuthStore } from "../src/stores/auth";
+import { installMyGoStub } from "./mygo-stub";
 import zh from "../src/locales/zh-CN";
 import "../src/styles/main.css";
 import "../src/material";
@@ -15,22 +16,19 @@ const pinia = createPinia();
 const auth = useAuthStore(pinia); auth.userId = "1";
 let followed = false, unknown = false, calls = 0;
 let resolveWrite: (value: unknown) => void, rejectWrite: (error: Error) => void;
-window.__TAURI_INTERNALS__ = {
-  convertFileSrc: (url: string) => url,
-  invoke: async (command: string, args: Record<string, unknown> = {}) => {
-    if (command === "browse_user_profile") return { id:42, name:"测试作者", pixiv_id:"", profile_img:"", following_count:1, mypixiv_count:0, is_followed:unknown ? undefined : followed };
-    if (command === "browse_user_works") return { items:[], next_page:null };
-    if (command === "browse_user_follow") {
-      assert(args.id === 42 && typeof args.followed === "boolean", "IPC 使用目标作者与期望状态");
-      calls++;
-      return new Promise((resolve, reject) => {
-        resolveWrite = value => { followed = Boolean(args.followed); resolve(value); };
-        rejectWrite = reject;
-      });
-    }
-    throw new Error(`unexpected command: ${command}`);
-  },
-};
+installMyGoStub(async (method, args) => {
+  if (method === "Browse.UserProfile") return { id:42, name:"测试作者", pixiv_id:"", profile_img:"", following_count:1, mypixiv_count:0, is_followed:unknown ? undefined : followed };
+  if (method === "Browse.UserWorks") return { items:[], next_page:null };
+  if (method === "Browse.UserFollow") {
+    assert(args[0] === 42 && typeof args[1] === "boolean", "绑定调用使用目标作者与期望状态（位置参数）");
+    calls++;
+    return new Promise((resolve, reject) => {
+      resolveWrite = value => { followed = Boolean(args[1]); resolve(value); };
+      rejectWrite = reject;
+    });
+  }
+  throw new Error(`unexpected method: ${method}`);
+});
 async function run() {
   const router = createRouter({ history:createMemoryHistory(), routes:[{path:"/browse/author/42",component:{template:"<div/>"}}] });
   await router.push("/browse/author/42");

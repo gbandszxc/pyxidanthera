@@ -7,6 +7,7 @@ import Channel from "../src/views/browse/BrowseChannelView.vue";
 import WorkGrid from "../src/components/browse/WorkGrid.vue";
 import { useSettingsStore } from "../src/stores/settings";
 import type { BrowseChannel, BrowseWorkItem } from "../src/api/browse";
+import { installMyGoStub, type MyGoStub } from "./mygo-stub";
 import zhCN from "../src/locales/zh-CN";
 import "../src/styles/main.css";
 import "../src/material";
@@ -15,13 +16,13 @@ function assert(value: unknown, message: string): asserts value {
   if (!value) throw new Error(message);
 }
 
-const requests: { args: Record<string, unknown>; resolve: (data: BrowseChannel) => void; reject: (error: Error) => void }[] = [];
-window.__TAURI_INTERNALS__ = {
-  invoke: (_command: string, args: Record<string, unknown>) => new Promise<BrowseChannel>((resolve, reject) => {
+const requests: { args: unknown[]; resolve: (data: BrowseChannel) => void; reject: (error: Error) => void }[] = [];
+const stub: MyGoStub = installMyGoStub((method, args) => {
+  assert(method === "Browse.Channel", `频道页只调用 Browse.Channel（实际 ${method}）`);
+  return new Promise<BrowseChannel>((resolve, reject) => {
     requests.push({ args, resolve, reject });
-  }),
-  convertFileSrc: (url: string) => url,
-};
+  });
+});
 const pinia = createPinia();
 const router = createRouter({ history: createMemoryHistory(), routes: [{ path: "/", component: Channel }, { path: "/browse/ranking", component: { template: "<div/>" } }] });
 const i18n = createI18n({ legacy: false, locale: "zh-CN", messages: { "zh-CN": zhCN } });
@@ -60,7 +61,7 @@ async function run() {
   assert(Number(requests.length) === 1, "挂载发起普通频道请求");
   select("R-18");
   await tick();
-  assert(requests[1]?.args.mode === "r18", "R-18 必须请求服务端 mode=r18，加载中切换不能丢失");
+  assert(requests[1]?.args[1] === "r18", "R-18 必须请求服务端 mode=r18，加载中切换不能丢失");
   requests[1].resolve(snapshot("R-18 推荐作品", 1));
   await tick();
   assert(host.querySelectorAll(".work-card").length === 5, "推荐、排行、标签等五分区显示 R-18，不被全局关闭再次过滤");
@@ -76,7 +77,7 @@ async function run() {
   assert(router.currentRoute.value.query.mode === "daily_r18", "R-18 频道跳到 R-18 日榜");
   select("一般向");
   await tick();
-  assert(requests[2]?.args.mode === "all", "一般向请求普通频道");
+  assert(requests[2]?.args[1] === "all", "一般向请求普通频道");
   assert(!host.textContent?.includes("R-18 推荐作品"), "跨档加载不显示旧卡片");
   requests[2].resolve(snapshot("普通推荐作品", 0));
   await tick();
@@ -92,20 +93,20 @@ async function run() {
   assert(retry, "错误态提供重试入口");
   retry.click();
   await tick();
-  assert(requests[4]?.args.mode === "r18", "重试保留 R-18 服务端模式");
+  assert(requests[4]?.args[1] === "r18", "重试保留 R-18 服务端模式");
   requests[4].resolve(snapshot("重试成功作品", 1));
   await tick();
   assert(host.textContent?.includes("重试成功作品"), "重试恢复当前分区");
   props.kind = "manga";
   await tick();
-  assert(requests[5]?.args.kind === "manga" && requests[5]?.args.mode === "all", "其他频道保持独立筛选");
+  assert(requests[5]?.args[0] === "manga" && requests[5]?.args[1] === "all", "其他频道保持独立筛选");
   requests[5].resolve(snapshot("漫画普通作品", 0, { emptyNewPost: true }));
   await tick();
   assert(host.textContent?.includes("漫画普通作品"), "频道切换成功加载");
   assert(!host.textContent?.includes("最新投稿") && !host.textContent?.includes("空空如也"), "无最新投稿的漫画频道整体隐藏该板块，不显示空态");
   props.kind = "novel";
   await tick();
-  assert(requests[6]?.args.kind === "novel", "切到小说频道发起请求");
+  assert(requests[6]?.args[0] === "novel", "切到小说频道发起请求");
   requests[6].resolve(snapshot("小说普通作品", 0, { emptyNewPost: true }));
   await tick();
   assert(host.textContent?.includes("小说普通作品"), "小说频道成功加载");
@@ -134,4 +135,4 @@ run().then(() => {
 }).catch((error: unknown) => {
   output.textContent = `FAIL：${String(error)}`;
   output.setAttribute("data-status", "failed");
-}).finally(() => { app.unmount(); host.remove(); delete window.__TAURI_INTERNALS__; });
+}).finally(() => { app.unmount(); host.remove(); stub.uninstall(); });

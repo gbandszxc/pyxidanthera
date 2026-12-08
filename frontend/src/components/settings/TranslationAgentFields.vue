@@ -9,7 +9,7 @@
 import { computed } from "vue";
 import { useI18n } from "vue-i18n";
 import HelpTooltip from "../common/HelpTooltip.vue";
-import type { Settings } from "../../api/tauri";
+import type { Settings } from "../../api/host";
 import {
   TRANSLATION_AGENT_INT_RULES,
   agentFieldId,

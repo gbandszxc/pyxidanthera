@@ -80,10 +80,9 @@
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
-import { getVersion } from "@tauri-apps/api/app";
-import { openUrl } from "@tauri-apps/plugin-opener";
+import { App } from "../../mygo";
 import { useAuthStore } from "../../stores/auth";
-import { errorMessage, isTauri, type AccountEntry } from "../../api/tauri";
+import { errorMessage, isMyGo, type AccountEntry } from "../../api/host";
 import { checkAppUpdate, type UpdateCheckInfo } from "../../api/appUpdate";
 import { notify } from "../../ui/notify";
 import UpdateDialog from "./UpdateDialog.vue";
@@ -113,18 +112,18 @@ function onAvatarError() {
 watch(() => authStore.avatarUrl, () => { avatarFailed.value = false; avatarRetry.value = 0; window.clearTimeout(avatarRetryTimer); });
 
 const GITHUB_HOME = "https://github.com/gbandszxc/pixiv-tool";
-/** 版本回显动态读真实 app 版本；非 Tauri 环境读不到时保持占位符。 */
+/** 版本回显动态读真实 app 版本；非 MyGo 环境读不到时保持占位符。 */
 const appVersion = ref("--");
 let startupUpdateTimer: number | undefined;
 onMounted(async () => {
-  try { appVersion.value = await getVersion(); } catch { /* 非 Tauri 环境 */ }
+  try { appVersion.value = await App.version(); } catch { /* 非 MyGo 环境 */ }
   // 启动 3s 后静默检查一次更新：仅发现新版本时弹窗，无更新/失败完全静默。
-  if (isTauri()) startupUpdateTimer = window.setTimeout(() => {
+  if (isMyGo()) startupUpdateTimer = window.setTimeout(() => {
     checkAppUpdate().then((info) => { if (info.has_update) showUpdateDialog(info); }).catch(() => {});
   }, 3000);
 });
 onBeforeUnmount(() => { window.clearTimeout(startupUpdateTimer); window.clearTimeout(avatarRetryTimer); });
-async function openGitHub() { close(); try { await openUrl(GITHUB_HOME); } catch (error) { notify(errorMessage(error) || t("auth.githubOpenFailed")); } }
+async function openGitHub() { close(); try { await App.openExternal(GITHUB_HOME); } catch (error) { notify(errorMessage(error) || t("auth.githubOpenFailed")); } }
 
 /** 有新版本时记录信息并弹确认弹窗（手动检查与启动静默检查共用）。 */
 function showUpdateDialog(info: UpdateCheckInfo) { close(); updateDialog.value?.open(info); }

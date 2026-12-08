@@ -10,6 +10,7 @@ import { createMemoryHistory, createRouter } from "vue-router";
 import DownloadStatusBar from "../src/components/download/DownloadStatusBar.vue";
 import { useTranslationStore } from "../src/stores/translation";
 import type { NovelTranslationInput, TranslationJobEvent, TranslationJobSnapshot } from "../src/api/translation";
+import { installMyGoStub } from "./mygo-stub";
 import zhCN from "../src/locales/zh-CN";
 import enUS from "../src/locales/en-US";
 import "../src/styles/main.css";
@@ -21,9 +22,6 @@ const settle = async () => { await nextTick(); await new Promise(resolve => setT
 const jobs = new Map<string, TranslationJobSnapshot>();
 let seq = 0;
 let startCalls = 0;
-const listeners = new Set<(event: TranslationJobEvent) => void>();
-const callbacks = new Map<number, (event: unknown) => void>();
-let callbackSeq = 0;
 
 const EMPTY_COUNTS = { pages: 2, chunks: 3, translated: 0, reviewed: 0, needs_repair: 0, terms: 0 };
 const EMPTY_USAGE = { input: 0, output: 0, total: 0 };
@@ -60,42 +58,29 @@ function emit(jobId: string, patch: Partial<TranslationJobSnapshot>): void {
     counts: next.counts, current: next.current, usage: next.usage, elapsed_ms: next.elapsed_ms,
     preview: next.preview, message: next.message, error_code: next.error_code,
   };
-  for (const listener of [...listeners]) (listener as unknown as (event: unknown) => void)({ event: "translation://job", id: 1, payload });
+  stub.emit("translation:job", payload);
 }
 
-window.__TAURI_INTERNALS__ = {
-  transformCallback: (callback: (event: unknown) => void) => {
-    const id = ++callbackSeq;
-    callbacks.set(id, callback);
-    return id;
-  },
-  invoke: async (command: string, args: Record<string, any>) => {
-    if (command === "plugin:event|listen") {
-      const callback = callbacks.get(args.handler);
-      if (callback) listeners.add(callback as unknown as (event: TranslationJobEvent) => void);
-      return ++callbackSeq;
-    }
-    if (command === "plugin:event|unlisten") return null;
-    if (command === "novel_translation_jobs") return { seq, jobs: [...jobs.values()] };
-    if (command === "novel_translation_status") {
-      const found = [...jobs.values()].find(job => job.job_id === args.jobId);
-      if (!found) throw new Error("任务不存在");
-      return found;
-    }
-    if (command === "novel_translation_start") {
-      startCalls++;
-      const novelId = args.novel.novel_id;
-      const existing = [...jobs.values()].find(job => job.novel_id === novelId);
-      if (existing && !args.force) return { job: existing, already_target_language: false };
-      const created = newJob(novelId);
-      jobs.set(created.job_id, created);
-      return { job: created, already_target_language: false };
-    }
-    if (command === "novel_translation_result") return null;
-    if (command === "novel_translation_pause" || command === "novel_translation_resume" || command === "novel_translation_cancel") return null;
-    return {};
-  },
-};
+const stub = installMyGoStub(async (method, args) => {
+  if (method === "Translation.Jobs") return { seq, jobs: [...jobs.values()] };
+  if (method === "Translation.Status") {
+    const found = [...jobs.values()].find(job => job.job_id === args[0]);
+    if (!found) throw new Error("任务不存在");
+    return found;
+  }
+  if (method === "Translation.Start") {
+    startCalls++;
+    const novelId = (args[0] as { novel_id: number }).novel_id;
+    const existing = [...jobs.values()].find(job => job.novel_id === novelId);
+    if (existing && !args[1]) return { job: existing, already_target_language: false };
+    const created = newJob(novelId);
+    jobs.set(created.job_id, created);
+    return { job: created, already_target_language: false };
+  }
+  if (method === "Translation.Result") return null;
+  if (method === "Translation.Pause" || method === "Translation.Resume" || method === "Translation.Cancel") return null;
+  return {};
+});
 
 const novel = (id: number, title: string): NovelTranslationInput => ({ novel_id: id, title, tags: [], description: "", content: "アリスは微笑んだ。" });
 const jobId = (novelId: number) => `2026102400${String(novelId).padStart(4, "0")}-aaaaaa`;

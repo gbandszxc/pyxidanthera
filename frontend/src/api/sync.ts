@@ -4,7 +4,8 @@
  * 动作直接使用当前草稿值：`config` 允许覆盖未保存的地址 / 用户名 / 密码 / 同步密码，
  * 不要求先点底部「保存」。凭据只随 config 或 settings_save 上行，永不出现在返回体里。
  */
-import { invoke, isTauri } from "./tauri";
+import { isMyGo } from "./host";
+import { Sync, type SyncConfigOverride as SyncConfigOverridePayload } from "../mygo";
 import { mockSyncDownload, mockSyncTestConnection, mockSyncUpload } from "./devMock";
 
 /** 同步范围：浏览历史 / 登录状态（含多账户）/ SauceNAO API Key。 */
@@ -68,17 +69,28 @@ export interface SyncStatus {
 /** 下载导入历史后广播：浏览历史页监听后回到第 1 页重拉（同维护清理事件模式）。 */
 export const HISTORY_RESTORED_EVENT = "pixiv-tool:history-restored";
 
+/** 前端 camelCase 草稿 → 生成客户端要求的 snake_case 覆盖对象；未提供的键省略（= 沿用已保存值）。 */
+function toOverride(config?: SyncConfig): SyncConfigOverridePayload | null {
+  if (!config) return null;
+  const override: SyncConfigOverridePayload = {};
+  if (config.webdavUrl !== undefined) override.webdav_url = config.webdavUrl;
+  if (config.webdavUsername !== undefined) override.webdav_username = config.webdavUsername;
+  if (config.webdavPassword !== undefined) override.webdav_password = config.webdavPassword;
+  if (config.syncPassphrase !== undefined) override.sync_passphrase = config.syncPassphrase;
+  return override;
+}
+
 export async function syncTestConnection(config?: SyncConfig): Promise<SyncTestResult> {
-  if (!isTauri()) return mockSyncTestConnection(config);
-  return invoke<SyncTestResult>("sync_test_connection", config ? { config } : {});
+  if (!isMyGo()) return mockSyncTestConnection(config);
+  return Sync.testConnection(toOverride(config));
 }
 
 export async function syncUpload(scopes: SyncScope[], config?: SyncConfig): Promise<SyncUploadResult> {
-  if (!isTauri()) return mockSyncUpload(scopes, config);
-  return invoke<SyncUploadResult>("sync_upload", config ? { scopes, config } : { scopes });
+  if (!isMyGo()) return mockSyncUpload(scopes, config);
+  return Sync.upload(scopes, toOverride(config));
 }
 
 export async function syncDownload(scopes: SyncScope[], config?: SyncConfig): Promise<SyncDownloadResult> {
-  if (!isTauri()) return mockSyncDownload(scopes, config);
-  return invoke<SyncDownloadResult>("sync_download", config ? { scopes, config } : { scopes });
+  if (!isMyGo()) return mockSyncDownload(scopes, config);
+  return Sync.download(scopes, toOverride(config));
 }

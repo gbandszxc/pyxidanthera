@@ -5,6 +5,7 @@ import { createI18n } from "vue-i18n";
 import { createRouter, createWebHashHistory } from "vue-router";
 import moduleRouter from "../src/router";
 import App from "../src/App.vue";
+import { installMyGoStub } from "./mygo-stub";
 import zh from "../src/locales/zh-CN";
 import "../src/styles/main.css";
 import "../src/material";
@@ -47,13 +48,13 @@ async function run() {
   window.dispatchEvent(new KeyboardEvent("keydown", { key:"Escape", bubbles:true }));
   await waitFor(() => router.currentRoute.value.path === "/browse/home", "图片 Escape 返回实际来源");
   // 错误态也必须保留有效的返回，离线 IPC 不接触真实账号。
-  window.__TAURI_INTERNALS__ = { convertFileSrc: url => url, invoke:async () => { throw new Error("模拟加载失败"); } };
+  const stub = installMyGoStub(async () => { throw new Error("模拟加载失败"); });
   try {
     await push("/browse/work/illust/9000007");
     await waitFor(() => !!document.querySelector(".work-error md-outlined-button"), "错误态返回入口");
     (document.querySelector(".work-error md-outlined-button") as HTMLElement).click();
     await waitFor(() => router.currentRoute.value.path === "/browse/home", "错误态返回实际来源");
-  } finally { delete window.__TAURI_INTERNALS__; }
+  } finally { stub.uninstall(); }
 }
 run().then(() => { document.querySelector("#navigation-context-result")!.textContent = "PASS：注入路由与模块实例分离时，作者、图片、小说、搜索与下载仍逐层返回来源"; }).catch(error => { document.querySelector("#navigation-context-result")!.textContent = `FAIL：${String(error)}`; console.error(error); });
 

@@ -1,21 +1,22 @@
 /**
  * SauceNAO 以图识图 IPC 层 —— 契约见 `.subdriver/saucenao-image-search.plan.md`
- * 「契约」节（唯一权威），后端实现在 `src-tauri/src/saucenao.rs`（snake_case 返回体）。
+ * 「契约」节（唯一权威），后端实现按旧 saucenao 模块的 snake_case 返回体。
  *
  * 与 api/browse.ts 的差异：
  * - 本命令与 pixiv 登录态无关，**不做** OPEN_LOGIN_EVENT 联动，错误文案原样向上抛由视图展示；
  * - 缩略图为 saucenao 签名临时 URL，原样直连（不走 pixiv-img 代理，见视图层 referrerpolicy）。
  *
- * mock 层：`!isTauri()`（普通浏览器直接打开 dev 页）时返回确定性样例数据，
- * 仅供浏览器内视觉验收；Tauri 生产环境完全不走 mock。样例刻意按乱序排列，
+ * mock 层：`!isMyGo()`（普通浏览器直接打开 dev 页）时返回确定性样例数据，
+ * 仅供浏览器内视觉验收；MyGo 生产环境完全不走 mock。样例刻意按乱序排列，
  * 用于验收视图层跨来源按相似度降序排列；其中一条缩略图使用失效 URL，验收加载
- * 失败占位块。搜索历史不造 mock 数据：`!isTauri()` 时
+ * 失败占位块。搜索历史不造 mock 数据：`!isMyGo()` 时
  * list 返回空数组、delete/clear 返回 0（历史走真实 IPC）。
  */
-import { errorMessage, invoke, isTauri } from "./tauri";
+import { Saucenao } from "../mygo";
+import { errorMessage, isMyGo } from "./host";
 
-// 复用 tauri.ts 的基础封装，视图层可只 import 本文件。
-export { errorMessage, invoke, isTauri };
+// 复用 host.ts 的基础封装，视图层可只 import 本文件。
+export { errorMessage };
 
 /** 打开设置弹窗的自定义事件名（本页「key 未配置」引导条派发，App.vue 监听）。 */
 export const OPEN_SETTINGS_EVENT = "pixiv-tool:open-settings";
@@ -69,7 +70,7 @@ export interface SaucenaoSearchResponse {
   quota: SaucenaoQuota | null;
 }
 
-// ===== 命令封装（!isTauri() → mock）=====
+// ===== 命令封装（!isMyGo() → mock）=====
 
 /**
  * saucenao_search：以图识图搜索。
@@ -83,8 +84,8 @@ export async function searchSaucenao(
   sourceType: "file" | "url",
   source: string
 ): Promise<SaucenaoSearchResponse> {
-  if (!isTauri()) return mockSearch();
-  return invoke<SaucenaoSearchResponse>("saucenao_search", { sourceType, source });
+  if (!isMyGo()) return mockSearch();
+  return Saucenao.search(sourceType, source, null) as Promise<SaucenaoSearchResponse>;
 }
 
 // ===== 搜索历史（后端在 saucenao_search 成功后权威记录，前端不补记）=====
@@ -112,28 +113,25 @@ export interface SaucenaoHistoryItem {
  * limit 缺省 200（后端保留上限即 200 条，200 = 全量）；非法值后端报错。
  */
 export async function listSaucenaoHistory(limit?: number): Promise<SaucenaoHistoryItem[]> {
-  if (!isTauri()) return [];
-  return invoke<SaucenaoHistoryItem[]>(
-    "saucenao_history_list",
-    limit === undefined ? {} : { limit }
-  );
+  if (!isMyGo()) return [];
+  return Saucenao.historyList(limit ?? null) as Promise<SaucenaoHistoryItem[]>;
 }
 
 /** saucenao_history_delete：删除单条历史，返回实际删除条数（0 = id 不存在，幂等）。 */
 export async function deleteSaucenaoHistory(id: number): Promise<number> {
-  if (!isTauri()) return 0;
-  const res = await invoke<{ status: string; deleted: number }>("saucenao_history_delete", { id });
+  if (!isMyGo()) return 0;
+  const res = await Saucenao.historyDelete(id) as { status: string; deleted: number };
   return res.deleted;
 }
 
 /** saucenao_history_clear：清空全部搜索历史，返回清除条数。 */
 export async function clearSaucenaoHistory(): Promise<number> {
-  if (!isTauri()) return 0;
-  const res = await invoke<{ status: string; deleted: number }>("saucenao_history_clear", {});
+  if (!isMyGo()) return 0;
+  const res = await Saucenao.historyClear() as { status: string; deleted: number };
   return res.deleted;
 }
 
-// ===== mock 层（仅非 Tauri 环境生效）=====
+// ===== mock 层（仅非 MyGo 环境生效）=====
 
 const MOCK_DELAY_MS = 400;
 

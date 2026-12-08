@@ -35,7 +35,7 @@ const legacyFormRedirect = (form: "novel" | "illustration") => (to: RouteLocatio
 const legacyToolRedirect = (path: string) => (to: RouteLocation) => ({ path, query: to.query, hash: to.hash });
 
 const router = createRouter({
-  // Tauri 静态资源（tauri:// 或 asset 协议）下 hash 路由无需服务端回退，最稳。
+  // MyGo 静态资源（mygo:// 或 http://mygo.localhost）下 hash 路由无需服务端回退，最稳。
   history: createWebHashHistory(),
   routes: [
     // ===== 工具页（页签壳 ToolsView，子路由 = 顶部页签）=====

@@ -1,43 +1,44 @@
 /**
- * Tauri IPC 封装 —— 前端所有后端调用统一走这里。
+ * 宿主 IPC 封装 —— 前端所有后端调用统一经生成的 `src/mygo.ts` 客户端走这里。
  *
- * 约定（与 Rust 命令契约一致）：
- * - 调用参数用 camelCase 键；返回体保持与旧 HTTP 响应相同的 snake_case。
+ * 约定（与 MyGo 绑定服务契约一致）：
+ * - 调用参数按生成的 `Service.method(...)` 签名位置传入；可选参数缺省传 `null`。
+ * - 返回体保持与旧 HTTP 响应相同的 snake_case（Go DTO 逐字段显式 json tag）。
  * - 业务错误三种形态：
  *   a) 返回值内含 { error: string }（旧 200+error 风格，调用方自行判断）；
- *   b) invoke reject 一个 string（旧 4xx/5xx detail），统一用 errorMessage() 归一化；
- *   c) invoke reject 一个 { code, field?, message } 结构化载荷（ADR 0044，
- *      settings_save 率先采用），用 errorPayload() 取形、errorMessage() 取兜底文案。
+ *   b) 方法返回 error → MyGo 以 CallError reject（message 为 Go error 文本），统一用 errorMessage() 归一化；
+ *   c) 结构化错误 { code, field?, message }（ADR 0044）由 Go 侧把对象序列化成 error 文本（以 `{` 开头）
+ *      跨 IPC 传输，这里用 errorPayload() 还原；旧浏览器 mock 直接抛出同形对象，同样能取形。
  */
-import { invoke as tauriInvoke, convertFileSrc } from "@tauri-apps/api/core";
-import { getCurrentWindow } from "@tauri-apps/api/window";
+import { isCallError, isMyGo as runtimeIsMyGo, runtime } from "mygo-runtime";
+import { App } from "../mygo";
 
-declare global {
-  interface Window {
-    __TAURI_INTERNALS__?: unknown;
-  }
+/** 是否运行在 MyGo 窗口内（浏览器里直接打开 dev 页时为 false）。 */
+export function isMyGo(): boolean {
+  return runtimeIsMyGo();
 }
 
-/** 是否运行在 Tauri 窗口内（浏览器里直接打开 dev 页时为 false）。 */
-export function isTauri(): boolean {
-  return typeof window !== "undefined" && window.__TAURI_INTERNALS__ !== undefined;
-}
-
-function ensureTauri(): void {
-  if (!isTauri()) {
+/** 非 MyGo 环境立即抛出可读错误，便于误用定位。 */
+export function ensureHost(): void {
+  if (!isMyGo()) {
     throw new Error(
-      "未检测到 Tauri 运行环境：请在 Tauri 应用窗口中运行（开发期使用 pnpm tauri dev），不要在普通浏览器中直接打开页面。"
+      "未检测到 MyGo 运行环境：请在 MyGo 应用窗口中运行（开发期使用 `go tool mygo dev`），不要在普通浏览器中直接打开页面。"
     );
   }
 }
 
-/** invoke 薄封装：非 Tauri 环境下立即抛出可读错误，便于误用定位。 */
-export async function invoke<T = unknown>(
-  command: string,
-  args?: Record<string, unknown>
-): Promise<T> {
-  ensureTauri();
-  return tauriInvoke<T>(command, args);
+/**
+ * 自定义协议 URL（pixiv-img / pixiv-avatar / pixiv-ugoira / pixiv-download）。
+ * Windows 用 `http://<scheme>.localhost/`，其余平台用 `<scheme>://localhost/`。
+ * 路径只做一次 encodeURIComponent：后端协议处理器按单次 percent_decode 还原，
+ * 与旧宿主桥接的「单次编码」约定一致（双重编码会让 pixiv-img 白名单解析失败）。
+ * 只在 MyGo 环境调用；纯浏览器由调用方保留原有 mock 分支。
+ */
+export function protocolUrl(scheme: string, path: string): string {
+  const encoded = encodeURIComponent(path);
+  return runtime().platform === "win32"
+    ? `http://${scheme}.localhost/${encoded}`
+    : `${scheme}://localhost/${encoded}`;
 }
 
 /**
@@ -52,9 +53,28 @@ export interface StructuredError {
   message: string;
 }
 
+/** 从 JSON 文本还原结构化错误；不是 `{ code, message }` 形状返回 null。 */
+function structuredFromJson(message: string): StructuredError | null {
+  if (!message.startsWith("{")) return null;
+  try {
+    const parsed: unknown = JSON.parse(message);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+    const candidate = parsed as { code?: unknown; field?: unknown; message?: unknown };
+    if (typeof candidate.code !== "string" || typeof candidate.message !== "string") return null;
+    return {
+      code: candidate.code,
+      field: typeof candidate.field === "string" ? candidate.field : null,
+      message: candidate.message,
+    };
+  } catch {
+    return null;
+  }
+}
+
 /**
- * 从任意 reject 值提取结构化错误载荷；非 { code, message } 形状返回 null。
- * 后续命令渐进采用结构化载荷后，各调用方经此统一取形。
+ * 从任意 reject 值提取结构化错误载荷；非 `{ code, message }` 形状返回 null。
+ * 这是封装层唯一的错误解码点：Go 侧的结构化错误经 CallError.message（JSON 文本）还原，
+ * 浏览器 mock 直接抛出同形对象也在此取形。
  */
 export function errorPayload(err: unknown): StructuredError | null {
   if (err && typeof err === "object" && !Array.isArray(err)) {
@@ -67,15 +87,16 @@ export function errorPayload(err: unknown): StructuredError | null {
       };
     }
   }
+  if (isCallError(err)) return structuredFromJson(err.message);
   return null;
 }
 
 /**
  * 错误归一化：把任意错误形状转成可直接展示的 string。
- * - Tauri invoke reject 的 string → 原样（后端 4xx/5xx detail 风格）
- * - 结构化载荷（ADR 0044）→ message 兜底文案
- * - Error → message
+ * - 字符串 reject（旧 4xx/5xx detail 风格）→ 原样
+ * - 结构化载荷（ADR 0044 / Go 侧 JSON 文本）→ message 兜底文案
  * - 旧 axios 形状（err.response.data.error / .detail）→ 取 detail（过渡兼容）
+ * - CallError / Error → message
  * - 其他 → String(err)
  */
 export function errorMessage(err: unknown): string {
@@ -94,15 +115,11 @@ export function errorMessage(err: unknown): string {
   return String(err);
 }
 
-// 事件订阅原样转出（listen 内部同样依赖 Tauri 环境，调用方先用 isTauri() 判断）。
-export { listen } from "@tauri-apps/api/event";
-export type { UnlistenFn } from "@tauri-apps/api/event";
-
 /** 设置窗口原生主题（NSAppearance），深浅色模式下 webview 的
- * prefers-color-scheme 随之切换。仅 Tauri 环境可用；非 Tauri（浏览器调试）静默跳过。 */
+ * prefers-color-scheme 随之切换。仅 MyGo 环境可用；非 MyGo（浏览器调试）静默跳过。 */
 export async function setWindowTheme(theme: "light" | "dark"): Promise<void> {
-  if (!isTauri()) return;
-  await getCurrentWindow().setTheme(theme);
+  if (!isMyGo()) return;
+  await App.setTheme(theme);
 }
 
 // ===== 后端契约类型（snake_case，与 Rust 命令返回体一致）=====
@@ -177,7 +194,7 @@ export interface Settings {
   /** 小说翻译单请求超时（秒），默认 600（10 分钟），合法区间 30~3600 */
   translation_timeout_seconds: number;
   translation_extra: Record<string, unknown>;
-  // ===== 小说翻译运行参数（二级高级设置，键名与区间见 src-tauri/src/settings.rs）=====
+  // ===== 小说翻译运行参数（二级高级设置，键名与区间见旧后端 settings 模块）=====
   // 后端总是返回这些键；标为可选是为了兼容浏览器 mock 与旧响应，读取时按后端默认值兜底。
   /** 全局模型请求并发（1~16，默认 4） */
   translation_agent_global_concurrency?: number;
@@ -263,8 +280,8 @@ export interface HistoryItem {
  * 前端图片展示直接从本地文件读取，无需网络。
  */
 export function localDownloadSrc(path?: string | null): string {
-  if (!isTauri() || !path) return "";
-  return convertFileSrc(path, "pixiv-download");
+  if (!isMyGo() || !path) return "";
+  return protocolUrl("pixiv-download", path);
 }
 
 export interface HistoryListResponse {
@@ -295,7 +312,7 @@ export interface AuthLoginResponse {
   user?: AuthUserFields;
 }
 
-/** auth_login_manual：失败时 invoke reject string，成功返回 user。 */
+/** auth_login_manual：失败时方法 reject string，成功返回 user。 */
 export interface AuthLoginManualResponse {
   status: "success";
   message: string;

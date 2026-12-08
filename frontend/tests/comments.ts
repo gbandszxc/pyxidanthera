@@ -13,6 +13,7 @@ import { createApp, nextTick } from "vue";
 import { createI18n } from "vue-i18n";
 import CommentsSection from "../src/components/browse/CommentsSection.vue";
 import { OPEN_LOGIN_EVENT } from "../src/api/browse";
+import { installMyGoStub } from "./mygo-stub";
 import zh from "../src/locales/zh-CN";
 import "../src/styles/main.css";
 import "../src/material";
@@ -48,7 +49,7 @@ interface Row {
 let roots: Row[] = [];
 let rootsOffsets: number[] = [];
 let replyCalls: { commentId: unknown; page: unknown }[] = [];
-let addCalls: Record<string, unknown>[] = [];
+let addCalls: unknown[][] = [];
 let closed = false;
 let loginEvents = 0;
 let pending: { resolve: (value: unknown) => void; reject: (error: unknown) => void } | null = null;
@@ -69,31 +70,28 @@ window.addEventListener(OPEN_LOGIN_EVENT, () => {
   loginEvents += 1;
 });
 
-window.__TAURI_INTERNALS__ = {
-  convertFileSrc: (url: string) => url,
-  invoke: async (command: string, args: Record<string, unknown> = {}) => {
-    if (command === "browse_work_comments") {
-      rootsOffsets.push(Number(args.offset ?? 0));
-      return closed ? { comments: [], disabled: true } : { comments: roots, next: null };
-    }
-    if (command === "browse_comment_replies") {
-      replyCalls.push({ commentId: args.commentId, page: args.page });
-      return {
-        comments: [
-          { id: `${String(args.commentId)}-r1`, user_id: 21, user_name: "回复者", content: "既有回复" },
-        ],
-        next: null,
-      };
-    }
-    if (command === "browse_comment_add") {
-      addCalls.push(args);
-      const { promise, resolve, reject } = Promise.withResolvers<unknown>();
-      pending = { resolve, reject };
-      return await promise;
-    }
-    throw new Error(`unexpected command: ${command}`);
-  },
-};
+installMyGoStub(async (method, args) => {
+  if (method === "Browse.WorkComments") {
+    rootsOffsets.push(Number(args[2] ?? 0));
+    return closed ? { comments: [], disabled: true } : { comments: roots, next: null };
+  }
+  if (method === "Browse.CommentReplies") {
+    replyCalls.push({ commentId: args[1], page: args[2] });
+    return {
+      comments: [
+        { id: `${String(args[1])}-r1`, user_id: 21, user_name: "回复者", content: "既有回复" },
+      ],
+      next: null,
+    };
+  }
+  if (method === "Browse.CommentAdd") {
+    addCalls.push(args);
+    const { promise, resolve, reject } = Promise.withResolvers<unknown>();
+    pending = { resolve, reject };
+    return await promise;
+  }
+  throw new Error(`unexpected method: ${method}`);
+});
 
 function mount(authorId: number) {
   const host = document.createElement("div");
@@ -153,10 +151,10 @@ async function run(): Promise<void> {
   await tick();
   assert(addCalls.length === 1, "点击一次只应调用一次 browse_comment_add");
   const first = addCalls[0];
-  assert(first.kind === "illust" && first.id === 9000012, "IPC 应带作品 kind 与 id");
-  assert(first.authorId === 77, "IPC 应带作品作者 id（author_user_id）");
-  assert(first.comment === "新评论内容", "IPC 应带草稿正文");
-  assert(first.parentId === undefined, "根评论不应带 parentId");
+  assert(first[0] === "illust" && first[1] === 9000012, "绑定调用应带作品 kind 与 id（位置参数）");
+  assert(first[2] === 77, "绑定调用应带作品作者 id（author_user_id）");
+  assert(first[3] === "新评论内容", "绑定调用应带草稿正文");
+  assert(first[5] === null, "根评论 parentID 传 null（未指定）");
   assert(rootSubmit.disabled, "发送中应禁用「发表」");
   rootSubmit.click();
   await tick();
@@ -203,7 +201,7 @@ async function run(): Promise<void> {
   replySubmit.click();
   await tick();
   assert(addCalls.length === 4, "回复应调用 browse_comment_add");
-  assert(addCalls[3].parentId === "c1", "回复应带 parentId = 被回复评论 id");
+  assert(addCalls[3][5] === "c1", "回复应带 parentID = 被回复评论 id");
   assert(replyCalls.length === 0, "回复提交前不应拉取回复");
   pending!.resolve({ comment_id: "c1-r9", user_id: 77, user_name: "我", parent_id: "c1" });
   await waitFor(() => replyCalls.length === 1, "回复后应重拉该评论回复");
@@ -240,8 +238,8 @@ async function run(): Promise<void> {
   await tick();
   assert(addCalls.length === 5, "点选贴图应调用 browse_comment_add");
   assert(
-    addCalls[4].stampId === "301" && addCalls[4].comment === undefined,
-    "贴图参数应只带 stampId（不带 comment）"
+    addCalls[4][4] === "301" && addCalls[4][3] === null,
+    "贴图参数应只带 stampID（comment 传 null）"
   );
   roots = [
     {

@@ -299,7 +299,7 @@ import {
 import { useSettingsStore } from "../../stores/settings";
 import { groupRoots } from "../../router/navigation";
 import { useAuthStore } from "../../stores/auth";
-import { errorMessage, errorPayload, setWindowTheme, type Settings } from "../../api/tauri";
+import { errorMessage, errorPayload, setWindowTheme, type Settings } from "../../api/host";
 import { formatTemplatePlaceholders, ILLUST_TEMPLATE_PLACEHOLDERS, NOVEL_TEMPLATE_PLACEHOLDERS, validateFilenameTemplate, type FilenameTemplateKind } from "../../utils/filenameTemplate";
 import { clearSaucenaoHistory, listSaucenaoHistory } from "../../api/saucenao";
 import { clearBrowseSearchHistory, listBrowseSearchHistory } from "../../api/browse";
@@ -562,7 +562,7 @@ const savedSnapshot = ref("");
 const langOptions = computed(() => ["zh-CN", "en-US", "ja-JP"].map((value) => ({ label: t(`settings.languages.${value}`), value })));
 const themeOptions = computed(() => [{ label: t("settings.themes.light"), value: "light" }, { label: t("settings.themes.dark"), value: "dark" }, { label: t("settings.themes.auto"), value: "auto" }]);
 const paletteOptions = computed(() => ["pixiv", "indigo", "jade", "violet", "amber"].map(value => ({ value, label: t(`settings.palettes.${value}`) })));
-// 缩略图档位取值集合与后端白名单一致（src-tauri/src/settings.rs 的 THUMB_*_TIERS）。
+// 缩略图档位取值集合与后端白名单一致（旧后端 settings 模块的 THUMB_*_TIERS）。
 // 详情页 medium 是「接口 regular 原样」（最长边 1200），故文案与列表档的「中 · 540px」分开。
 const gridTierOptions = computed(() => ["small", "medium", "large"].map(value => ({ value, label: t(`settings.thumbTiers.${value}`) })));
 const detailTierOptions = computed(() => [{ value: "medium", label: t("settings.thumbDetailTiers.medium") }, { value: "large", label: t("settings.thumbDetailTiers.large") }, { value: "original", label: t("settings.thumbTiers.original") }]);

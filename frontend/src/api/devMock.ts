@@ -1,8 +1,8 @@
 /**
- * 浏览器视觉验收 mock 层（auth / settings）—— 仅 `!isTauri()` 时由 stores 走到这里。
+ * 浏览器视觉验收 mock 层（auth / settings）—— 仅 `!isMyGo()` 时由 stores 走到这里。
  *
  * 口径与 api/browse.ts 的 mock 一致：确定性样例数据，仅供普通浏览器直接打开 dev 页时
- * 做视觉验收，不依赖 Rust 后端；Tauri 生产环境完全不触碰本文件，mock 不含任何真实凭据
+ * 做视觉验收，不依赖 Rust 后端；MyGo 生产环境完全不触碰本文件，mock 不含任何真实凭据
  * （头像为内联 SVG data URI）。覆盖命令：auth_status / auth_accounts_list /
  * auth_logout（内存标记，刷新页面复位）/ settings_get / settings_save（内存版）。
  */
@@ -11,7 +11,7 @@ import type {
   AuthStatusResponse,
   Settings,
   StructuredError,
-} from "./tauri";
+} from "./host";
 import type { SyncConfig, SyncDownloadResult, SyncScope, SyncTestResult, SyncUploadResult } from "./sync";
 
 /** 样例账号（虚构）。 */
@@ -46,7 +46,7 @@ export function mockAuthLogout(): void {
   mockLoggedOut = true;
 }
 
-/** 内存版设置（惰性初始化：确保 Tauri 环境下加载本模块也不做任何读取）。 */
+/** 内存版设置（惰性初始化：确保 MyGo 环境下加载本模块也不做任何读取）。 */
 let mockSettings: Settings | null = null;
 
 function ensureSettings(): Settings {

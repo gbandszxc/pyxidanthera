@@ -1,8 +1,8 @@
-/** 真实更新弹窗 + 官方 IPC mock；不联网、不写更新包、不启动安装器。 */
+/** 真实更新弹窗 + 绑定调用桩；不联网、不写更新包、不启动安装器。 */
 import { createApp, h, nextTick, ref } from "vue";
 import { createPinia } from "pinia";
 import { createI18n } from "vue-i18n";
-import { mockIPC } from "@tauri-apps/api/mocks";
+import { installMyGoStub } from "./mygo-stub";
 import UpdateDialog from "../src/components/auth/UpdateDialog.vue";
 import { useTaskStore } from "../src/stores/tasks";
 import { useTranslationStore } from "../src/stores/translation";
@@ -19,29 +19,30 @@ let mode = "success", installMode = "error", cancelDownload: (() => void) | unde
 let directoryRequests = 0, downloads = 0, installs = 0;
 let finishInstall: (() => void) | undefined;
 let translationMode = "empty";
-mockIPC(async (command, payload) => {
-  if (command === "novel_translation_jobs") {
+installMyGoStub(async (method, args) => {
+  if (method === "Translation.Jobs") {
     if (translationMode === "error") throw "任务列表暂不可用";
     return { seq:0, jobs:translationMode === "active" ? [{ state:"running" }] : [] };
   }
-  if (command === "cancel_app_update") { cancelDownload?.(); return; }
-  if (command === "open_update_directory") { directoryRequests++; return; }
-  if (command === "install_app_update") {
+  if (method === "Update.Cancel") { cancelDownload?.(); return; }
+  if (method === "Update.OpenDirectory") { directoryRequests++; return; }
+  if (method === "Update.Install") {
     installs++;
     if (installMode === "error") throw "无法启动安装程序，应用未退出";
     await new Promise<void>(resolve => { finishInstall = resolve; });
     return;
   }
-  if (command !== "download_app_update") return;
+  if (method !== "Update.Download") return;
   downloads++;
-  const channel = payload!.progress as { onmessage: (value: unknown) => void };
+  const channel = args[1] as { onmessage: ((value: unknown) => void) | null };
+  const emitProgress = (value: unknown) => channel.onmessage?.(value);
   const file = "Pixiv.Tool_1.3.0_x64_en-US.msi";
-  channel.onmessage({ phase:"downloading", file_name:file, downloaded:32_000_000, total:50_000_000, bytes_per_second:2_400_000 });
+  emitProgress({ phase:"downloading", file_name:file, downloaded:32_000_000, total:50_000_000, bytes_per_second:2_400_000 });
   if (mode === "hold") return await new Promise((_, reject) => { cancelDownload = () => reject("更新下载已取消"); });
   await new Promise(resolve => setTimeout(resolve, 250));
   if (mode === "error") throw "更新包 SHA256 校验失败，请重新下载";
-  channel.onmessage({ phase:"downloading", file_name:file, downloaded:50_000_000, total:50_000_000, bytes_per_second:0 });
-  setTimeout(() => channel.onmessage({ phase:"downloading", file_name:file, downloaded:40_000_000, total:50_000_000, bytes_per_second:0 }), 50);
+  emitProgress({ phase:"downloading", file_name:file, downloaded:50_000_000, total:50_000_000, bytes_per_second:0 });
+  setTimeout(() => emitProgress({ phase:"downloading", file_name:file, downloaded:40_000_000, total:50_000_000, bytes_per_second:0 }), 50);
   return { path:`C:\\Temp\\pixiv-tool-update\\1.3.0\\${file}`, package_type:info.package_type };
 });
 const dialog = ref<InstanceType<typeof UpdateDialog>>();

@@ -14,7 +14,7 @@
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
-import { errorMessage } from "../../api/tauri";
+import { errorMessage } from "../../api/host";
 import {
   isActiveJobState,
   type ChunkPreview,

@@ -10,6 +10,7 @@ import { useAuthStore } from "../src/stores/auth";
 import { useSettingsStore } from "../src/stores/settings";
 import { readHomeCache, saveHomeCache } from "../src/utils/homeCache";
 import type { BrowseWorkItem } from "../src/api/browse";
+import { installMyGoStub, type MyGoStub } from "./mygo-stub";
 import zhCN from "../src/locales/zh-CN";
 import "../src/styles/main.css";
 import "../src/material";
@@ -25,8 +26,11 @@ const userId = `loading-test-${Date.now()}`;
 const cacheKey = "pixiv-tool-home-v1:" + userId;
 const item: BrowseWorkItem = { id: 1, kind: "illust", title: "缓存作品", author_id: 2, author_name: "作者", page_count: 1, x_restrict: 0 };
 let reply: () => Promise<unknown>;
-// 确定性 IPC：控制响应时机，图片事件手动触发，测试不访问真实账号。
-window.__TAURI_INTERNALS__ = { invoke: () => reply(), convertFileSrc: (url: string) => url };
+// 确定性绑定调用：控制响应时机，图片事件手动触发，测试不访问真实账号。
+const stub: MyGoStub = installMyGoStub(async (method) => {
+  assert(method === "Browse.HomeFeed", `首页只调用 Browse.HomeFeed（实际 ${method}）`);
+  return reply();
+});
 
 function mount(component: typeof WorkCard | typeof WorkGrid | typeof BrowseHome, props = {}) {
   const el = document.createElement("div");
@@ -132,4 +136,4 @@ run().then(() => {
   output.textContent = `FAIL：${String(err)}`;
   output.setAttribute("data-status", "failed");
   console.error(err);
-}).finally(() => { localStorage.removeItem(cacheKey); delete window.__TAURI_INTERNALS__; });
+}).finally(() => { localStorage.removeItem(cacheKey); stub.uninstall(); });

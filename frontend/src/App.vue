@@ -29,7 +29,7 @@
     <DownloadStatusBar />
     </section>
   </div>
-  <dialog ref="exitDialog" class="m3-dialog exit-dialog" aria-labelledby="exit-dialog-title" @close="showExitConfirm = false"><h2 id="exit-dialog-title">{{ t('app.exitConfirmTitle') }}</h2><p>{{ t('app.exitConfirmBody') }}</p><div class="m3-row dialog-actions"><md-text-button @click="showExitConfirm = false">{{ t('common.cancel') }}</md-text-button><md-filled-button @click="invoke('app_exit').catch(() => {})">{{ t('app.exit') }}</md-filled-button></div></dialog>
+  <dialog ref="exitDialog" class="m3-dialog exit-dialog" aria-labelledby="exit-dialog-title" @close="showExitConfirm = false"><h2 id="exit-dialog-title">{{ t('app.exitConfirmTitle') }}</h2><p>{{ t('app.exitConfirmBody') }}</p><div class="m3-row dialog-actions"><md-text-button @click="showExitConfirm = false">{{ t('common.cancel') }}</md-text-button><md-filled-button @click="exitApp">{{ t('app.exit') }}</md-filled-button></div></dialog>
   <LoginDialog v-model:show="showLoginDialog" />
   <SettingsDialog v-model:show="showSettings" :initial-section="settingsSection" :focus-field="settingsFocusField" />
   <div v-if="notification" class="m3-snackbar" role="status">{{ notification }}</div>
@@ -39,14 +39,14 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRouter, useRoute } from "vue-router";
 import { useI18n } from "vue-i18n";
-import { listen } from "@tauri-apps/api/event";
+import { App, events } from "./mygo";
 import LoginDialog from "./components/auth/LoginDialog.vue";
 import AccountMenu from "./components/auth/AccountMenu.vue";
 import SettingsDialog from "./components/settings/SettingsDialog.vue";
 import SidebarIcon, { type SidebarIconName } from "./components/navigation/SidebarIcon.vue";
 import { useAuthStore } from "./stores/auth";
 import { useSettingsStore } from "./stores/settings";
-import { invoke, isTauri, setWindowTheme } from "./api/tauri";
+import { isMyGo, setWindowTheme } from "./api/host";
 import { OPEN_LOGIN_EVENT } from "./api/browse";
 import { OPEN_SETTINGS_EVENT, type OpenSettingsDetail } from "./api/saucenao";
 import { SETTINGS_SECTIONS, type SettingsSection } from "./components/settings/sections";
@@ -183,6 +183,8 @@ function observeStickyHead(): void {
 }
 onBeforeUnmount(() => { removeBeforeEach(); removeAfterEach(); headObserver?.disconnect(); });
 const showLoginDialog = ref(false); const showSettings = ref(false); const showExitConfirm = ref(false); const exitDialog = ref<HTMLDialogElement>();
+/** 退出确认后调用宿主退出（App.Exit）；失败静默（窗口可能已销毁）。 */
+function exitApp() { void App.exit().catch(() => {}); }
 const siderCollapsed = ref(false); const notification = ref(""); let toastTimer: number | undefined; let unlistenExit: (() => void) | undefined;
 const { isPortrait } = useLayoutMode();
 const siderOverridden = ref(false);
@@ -239,7 +241,7 @@ onMounted(() => {
   resizeObserver = new ResizeObserver(entries => { const width = entries[0]?.contentRect.width ?? 0; if (lastWidth && width !== lastWidth) restoreLayout(); lastWidth = width; captureLayout(); });
   if (workspaceEl.value) resizeObserver.observe(workspaceEl.value);
   contentEl.value?.addEventListener('scroll', onContentScroll, { passive: true });
-  media.addEventListener("change", onMediaChange); authStore.fetchAccounts(); if (isTauri()) void listen("app://confirm-exit", () => { if (!disposed) showExitConfirm.value = true; }).then(fn => { if (disposed) fn(); else unlistenExit = fn; }).catch(() => {}); window.addEventListener("pixiv-tool:notify", onNotification); window.addEventListener(OPEN_LOGIN_EVENT, onOpenLogin); window.addEventListener(OPEN_SETTINGS_EVENT, onOpenSettings); observeStickyHead(); });
+  media.addEventListener("change", onMediaChange); authStore.fetchAccounts(); if (isMyGo()) { try { unlistenExit = events.appConfirmExit.on(() => { if (!disposed) showExitConfirm.value = true; }); } catch { unlistenExit = undefined; } } window.addEventListener("pixiv-tool:notify", onNotification); window.addEventListener(OPEN_LOGIN_EVENT, onOpenLogin); window.addEventListener(OPEN_SETTINGS_EVENT, onOpenSettings); observeStickyHead(); });
 onBeforeUnmount(() => { disposed = true; clearTimeout(toastTimer); layoutAnchor = undefined; if (scrollFrame) cancelAnimationFrame(scrollFrame); scrollFrame = 0; stopTasks?.(); resizeObserver?.disconnect(); window.removeEventListener('keydown', onWorkspaceKey); window.removeEventListener('pixiv-tool:image-fullscreen', onImageFullscreen); contentEl.value?.removeEventListener('scroll', onContentScroll); media.removeEventListener("change", onMediaChange); unlistenExit?.(); window.removeEventListener("pixiv-tool:notify", onNotification); window.removeEventListener(OPEN_LOGIN_EVENT, onOpenLogin); window.removeEventListener(OPEN_SETTINGS_EVENT, onOpenSettings); });
 </script>
 

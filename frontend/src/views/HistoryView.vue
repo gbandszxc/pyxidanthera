@@ -177,7 +177,7 @@ import AppPagination from "../components/common/AppPagination.vue";
 import { useHistoryStore } from "../stores/history";
 import type { HistoryCategory, HistoryItem } from "../stores/history";
 import { notify } from "../ui/notify";
-import { errorMessage, localDownloadSrc } from "../api/tauri";
+import { errorMessage, localDownloadSrc } from "../api/host";
 import { gridPageSizeOptions, useGridColumns } from "../composables/useGridColumns";
 
 const BOOK_THEMES = [

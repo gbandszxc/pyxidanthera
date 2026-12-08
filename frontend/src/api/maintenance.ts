@@ -1,4 +1,6 @@
-import { invoke, isTauri } from "./tauri";
+import { Maintenance } from "../mygo";
+import { isMyGo } from "./host";
+
 export type CacheKind = "translation" | "images";
 export interface StorageUsage { path: string; bytes: number; files: number }
 export interface MaintenanceInfo { translation: StorageUsage; images: StorageUsage; logs: StorageUsage }
@@ -9,14 +11,16 @@ const mock: MaintenanceInfo = {
   logs: { path: "D:\\Pixiv Tool\\data\\logs", bytes: 8388608, files: 2 },
 };
 let mockLogs = '[WARN] 翻译服务错误：{"code":"1301","message":"内容审核拒绝"}';
-export async function getMaintenanceInfo(): Promise<MaintenanceInfo> { return isTauri() ? invoke("maintenance_info") : structuredClone(mock); }
-export async function readLogs(): Promise<string> { return isTauri() ? invoke("read_logs") : mockLogs; }
+export async function getMaintenanceInfo(): Promise<MaintenanceInfo> {
+  return isMyGo() ? (Maintenance.info() as Promise<MaintenanceInfo>) : structuredClone(mock);
+}
+export async function readLogs(): Promise<string> { return isMyGo() ? Maintenance.readLogs() : mockLogs; }
 export async function clearCache(kind: CacheKind): Promise<void> {
-  if (isTauri()) await invoke("clear_cache", { kind });
+  if (isMyGo()) await Maintenance.clearCache(kind);
   else { mock[kind].bytes = 0; mock[kind].files = 0; }
   if (kind === "translation") window.dispatchEvent(new Event("pixiv-tool:translation-cache-cleared"));
 }
 export async function clearLogs(): Promise<void> {
-  if (isTauri()) await invoke("clear_logs");
+  if (isMyGo()) await Maintenance.clearLogs();
   else { mock.logs.bytes = 0; mock.logs.files = 0; mockLogs = ""; }
 }

@@ -1,6 +1,7 @@
 import { defineStore } from "pinia";
 import { ref } from "vue";
-import { isTauri, invoke } from "../api/tauri";
+import { Auth } from "../mygo";
+import { isMyGo } from "../api/host";
 import { mockAuthAccountsList, mockAuthLogout, mockAuthStatus } from "../api/devMock";
 import type {
   AccountEntry,
@@ -8,7 +9,7 @@ import type {
   AuthLoginResponse,
   AuthLoginManualResponse,
   AuthStatusResponse,
-} from "../api/tauri";
+} from "../api/host";
 
 export interface AuthState {
   isLoggedIn: boolean;
@@ -59,8 +60,8 @@ export const useAuthStore = defineStore("auth", () => {
   }
 
   async function checkStatus() {
-    // 非 Tauri（浏览器视觉验收）：确定性样例登录态，见 api/devMock.ts。
-    if (!isTauri()) {
+    // 非 MyGo（浏览器视觉验收）：确定性样例登录态，见 api/devMock.ts。
+    if (!isMyGo()) {
       const data = mockAuthStatus();
       applyStatus({
         isLoggedIn: data.is_logged_in,
@@ -73,7 +74,7 @@ export const useAuthStore = defineStore("auth", () => {
       return;
     }
     try {
-      const data = await invoke<AuthStatusResponse>("auth_status");
+      const data = await Auth.status() as AuthStatusResponse;
       applyStatus({
         isLoggedIn: data.is_logged_in,
         userId: data.user_id || "",
@@ -94,8 +95,8 @@ export const useAuthStore = defineStore("auth", () => {
 
     isLoggingIn.value = true;
     try {
-      // invoke 不设超时：真实浏览器登录是长阻塞，保持 loading 态直到返回。
-      const response = await invoke<AuthLoginResponse>("auth_login");
+      // 方法不设超时：真实浏览器登录是长阻塞，保持 loading 态直到返回。
+      const response = await Auth.login() as AuthLoginResponse;
       const user = response.user;
       if (response.status === "success" && user) {
         applyStatus({
@@ -122,9 +123,7 @@ export const useAuthStore = defineStore("auth", () => {
   /** 手动导入 PHPSESSID，后端会验证会话并自动获取 csrf token。 */
   async function loginWithCookie(phpsessid: string) {
     // 失败时后端 reject string（校验类错误），由视图层用 errorMessage() 展示。
-    const response = await invoke<AuthLoginManualResponse>("auth_login_manual", {
-      phpsessid: phpsessid.trim(),
-    });
+    const response = await Auth.loginManual(phpsessid.trim()) as AuthLoginManualResponse;
     const user = response.user;
     applyStatus({
       isLoggedIn: true,
@@ -140,15 +139,15 @@ export const useAuthStore = defineStore("auth", () => {
 
   /** 拉取已保存账号列表（登录 / 登出 / 切换后调用以刷新下拉）。 */
   async function fetchAccounts() {
-    // 非 Tauri（浏览器视觉验收）：样例账号列表，见 api/devMock.ts。
-    if (!isTauri()) {
+    // 非 MyGo（浏览器视觉验收）：样例账号列表，见 api/devMock.ts。
+    if (!isMyGo()) {
       const data = mockAuthAccountsList();
       accounts.value = data.accounts ?? [];
       activeAccountId.value = data.active ?? "";
       return;
     }
     try {
-      const data = await invoke<AuthAccountsResponse>("auth_accounts_list");
+      const data = await Auth.accountsList() as AuthAccountsResponse;
       accounts.value = data.accounts ?? [];
       activeAccountId.value = data.active ?? "";
     } catch {
@@ -166,7 +165,7 @@ export const useAuthStore = defineStore("auth", () => {
     }
     isSwitching.value = true;
     try {
-      await invoke("auth_account_switch", { userId: targetUserId });
+      await Auth.accountSwitch(targetUserId);
       // 先清旧身份再探测：checkStatus 一旦失败，外壳不会残留旧账号头像与 uid
       clearAuth();
       await checkStatus();
@@ -177,9 +176,9 @@ export const useAuthStore = defineStore("auth", () => {
   }
 
   async function logout() {
-    // 非 Tauri（浏览器视觉验收）：mock 退出登录，见 api/devMock.ts。
-    if (!isTauri()) mockAuthLogout();
-    else await invoke("auth_logout");
+    // 非 MyGo（浏览器视觉验收）：mock 退出登录，见 api/devMock.ts。
+    if (!isMyGo()) mockAuthLogout();
+    else await Auth.logout();
     // 有剩余账号时后端已回退到首个登录态；无账号时状态自然变为未登录。
     // 同 switchAccount：先清旧身份，checkStatus 失败时也不残留。
     clearAuth();
