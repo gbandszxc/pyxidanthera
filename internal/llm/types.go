@@ -1,6 +1,7 @@
 package llm
 
 import (
+	"encoding/json/jsontext"
 	"fmt"
 	"strings"
 )
@@ -101,6 +102,10 @@ type Message struct {
 	Name       string
 	// ToolError 标记该工具结果是否以错误收场（Anthropic 的 is_error）。
 	ToolError bool
+	// ProviderItems 是这条 assistant 消息要回放的 provider 原生项（Responses
+	// 的 reasoning / function_call 输出项，按原顺序处理）；Chat 忽略，
+	// Anthropic 使用签名 thinking 字段即可，不读该字段。
+	ProviderItems []jsontext.Value
 }
 
 // Reasoning 是协议无关的思考配置。
@@ -246,4 +251,7 @@ type Response struct {
 	ToolCalls  []ToolCall
 	Usage      *Usage
 	StopReason StopReason
+	// OutputItems 是模型本轮原始输出项（仅 Responses 协议填充），按输出
+	// 顺序保存；下一轮可把其中的 reasoning 项放入 Message.ProviderItems。
+	OutputItems []jsontext.Value
 }

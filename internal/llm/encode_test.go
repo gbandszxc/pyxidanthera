@@ -413,3 +413,50 @@ func TestTypedCapOverridesConfigDefault(t *testing.T) {
 		t.Fatalf("运行时 typed 上限应覆盖配置默认值：%v", body["max_completion_tokens"])
 	}
 }
+
+func TestAnthropicThinkingReplaySemantics(t *testing.T) {
+	request := Request{
+		Model:     "m",
+		MaxTokens: new(uint64(4096)),
+		Messages: []Message{
+			{Role: RoleUser, Text: "q"},
+			{Role: RoleAssistant, Reasoning: "thought", Text: "answer"},
+			{Role: RoleTool, ToolCallID: "call_1", Text: "r"},
+		},
+	}
+	body := encodedBody(t, FormatAnthropic, "", request)
+	blocks := asArray(asObject(asArray(body["messages"])[1])["content"])
+	if len(blocks) != 2 || asObject(blocks[0])["type"] != "text" || asObject(blocks[0])["text"] != "thought" {
+		t.Fatalf("无签名 thinking 应以 text 块回放（Rig rebuild 语义）：%v", blocks)
+	}
+
+	request.Messages[1].Signature = "sig-1"
+	body = encodedBody(t, FormatAnthropic, "", request)
+	blocks = asArray(asObject(asArray(body["messages"])[1])["content"])
+	first := asObject(blocks[0])
+	if first["type"] != "thinking" || first["thinking"] != "thought" || first["signature"] != "sig-1" {
+		t.Fatalf("带签名 thinking 应原样回放：%v", first)
+	}
+}
+
+func TestChatIgnoresProviderItems(t *testing.T) {
+	item := []byte(`{"type":"reasoning","id":"rs_1","summary":[],"encrypted_content":"enc-1"}`)
+	request := Request{
+		Model: "m",
+		Messages: []Message{
+			{Role: RoleUser, Text: "hi"},
+			{Role: RoleAssistant, ProviderItems: []jsontextValue{item}, ToolCalls: []ToolCall{
+				{ID: "call_1", Name: "add", Arguments: `{}`},
+			}},
+		},
+	}
+	body := encodedBody(t, FormatChatCompletions, "", request)
+	messages := asArray(body["messages"])
+	assistant := asObject(messages[1])
+	if _, present := assistant["reasoning_content"]; present {
+		t.Fatalf("Chat 不应读取 ProviderItems：%v", assistant)
+	}
+	if _, present := body["include"]; present {
+		t.Fatalf("Chat 不应注入 include：%v", body["include"])
+	}
+}

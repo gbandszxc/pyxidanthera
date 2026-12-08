@@ -1,6 +1,7 @@
 package llm
 
 import (
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
 	"strings"
@@ -100,7 +101,8 @@ func encodeRequestBody(format Format, defaultModel string, req Request, stream b
 		} else {
 			delete(body, "instructions")
 		}
-		input := responsesInput(req)
+		storeFalse := req.Store != nil && !*req.Store
+		input := responsesInput(req, storeFalse)
 		if input == nil {
 			return nil, protocolError("Responses 请求缺少非系统消息")
 		}
@@ -118,6 +120,16 @@ func encodeRequestBody(format Format, defaultModel string, req Request, stream b
 			return nil, protocolError(err.Error())
 		}
 		body["messages"] = messages
+	}
+
+	// Responses：按 Rig 的条件请求 reasoning 密文（store:false 或请求带
+	// reasoning 时）；用户 include 数组去重追加，不覆盖用户值。
+	if format == FormatResponses {
+		if _, present := body["reasoning"]; present {
+			includeCiphertext(body)
+		} else if flag, ok := body["store"].(bool); ok && !flag {
+			includeCiphertext(body)
+		}
 	}
 
 	// 协议收尾：流式开关与思考参数。
@@ -345,7 +357,12 @@ func responsesInstructions(req Request) string {
 
 // responsesInput 编码 input：只有一条用户文本且没有工具时用字符串（与
 // Rust 翻译路径一致），其余情况用 input items 数组。
-func responsesInput(req Request) any {
+//
+// assistant 消息的 ProviderItems 按 provider 项语义回放（Rig Responses
+// input 的等价实现）：reasoning 项原样放在对应 function_call 之前；stateless
+// （store=false）且无 encrypted_content 的 reasoning 项跳过，且紧随其后、
+// 没有文本隔开的调用项不再沿用 provider item 的 id。
+func responsesInput(req Request, storeFalse bool) any {
 	if len(req.Messages) == 1 && req.Messages[0].Role == RoleUser && len(req.Tools) == 0 {
 		if req.Messages[0].Text == "" {
 			return nil
@@ -367,6 +384,30 @@ func responsesInput(req Request) any {
 				},
 			})
 		case RoleAssistant:
+			callItems := make(map[string]jsontext.Value)
+			skippedReasoning := false
+			for _, raw := range message.ProviderItems {
+				item := rawObject(raw)
+				if item == nil {
+					continue
+				}
+				switch kind, _ := stringAt(item, "type"); kind {
+				case "reasoning":
+					if id, _ := stringAt(item, "id"); id == "" {
+						// 没有 id 的 reasoning 项无法配对，Rig 同样跳过。
+						continue
+					}
+					if storeFalse && !hasCiphertext(item) {
+						skippedReasoning = true
+						continue
+					}
+					items = append(items, raw)
+				case "function_call", "custom_tool_call":
+					if callID, ok := stringAt(item, "call_id"); ok && callID != "" {
+						callItems[callID] = raw
+					}
+				}
+			}
 			if message.Text != "" {
 				items = append(items, map[string]any{
 					"type":   "message",
@@ -377,7 +418,12 @@ func responsesInput(req Request) any {
 					},
 				})
 			}
+			dropCallItems := skippedReasoning && message.Text == ""
 			for _, call := range message.ToolCalls {
+				if raw, present := callItems[call.ID]; present && !dropCallItems {
+					items = append(items, raw)
+					continue
+				}
 				items = append(items, map[string]any{
 					"type":      "function_call",
 					"call_id":   call.ID,
@@ -474,12 +520,20 @@ func anthropicMessages(req Request) ([]any, error) {
 			appendBlocks("user", []any{map[string]any{"type": "text", "text": message.Text}})
 		case RoleAssistant:
 			blocks := make([]any, 0, len(message.ToolCalls)+2)
-			if message.Reasoning != "" && message.Signature != "" {
-				blocks = append(blocks, map[string]any{
-					"type":      "thinking",
-					"thinking":  message.Reasoning,
-					"signature": message.Signature,
-				})
+			if message.Reasoning != "" {
+				if message.Signature != "" {
+					// 同 provider 的带签名 thinking 块原样回放（Rig
+					// current_provider_items_replay_verbatim）。
+					blocks = append(blocks, map[string]any{
+						"type":      "thinking",
+						"thinking":  message.Reasoning,
+						"signature": message.Signature,
+					})
+				} else {
+					// 无签名 thinking 不保留 provider item；按 Rig 的
+					// Rebuild 语义以普通 text 块回放（pi 的规则）。
+					blocks = append(blocks, map[string]any{"type": "text", "text": message.Reasoning})
+				}
 			}
 			if message.Text != "" {
 				blocks = append(blocks, map[string]any{"type": "text", "text": message.Text})

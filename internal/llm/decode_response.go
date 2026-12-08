@@ -121,6 +121,9 @@ func decodeResponsesResponse(root map[string]any, key string) (*Response, error)
 		if item == nil {
 			continue
 		}
+		if raw := rawJSON(item); raw != nil {
+			result.OutputItems = append(result.OutputItems, raw)
+		}
 		kind, _ := stringAt(item, "type")
 		switch kind {
 		case "message":

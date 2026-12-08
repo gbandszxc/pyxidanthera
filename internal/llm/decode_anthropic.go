@@ -1,6 +1,7 @@
 package llm
 
 import (
+	"encoding/json/jsontext"
 	"strings"
 )
 
@@ -16,6 +17,8 @@ type anthropicDecoder struct {
 }
 
 func (d *anthropicDecoder) terminal() bool { return d.completed }
+
+func (d *anthropicDecoder) outputItems() []jsontext.Value { return nil }
 
 func (d *anthropicDecoder) decode(frame sseFrame) ([]Event, error) {
 	data := strings.TrimSpace(frame.data)

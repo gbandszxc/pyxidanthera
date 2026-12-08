@@ -1,6 +1,7 @@
 package llm
 
 import (
+	"encoding/json/jsontext"
 	"errors"
 	"strings"
 )
@@ -19,6 +20,8 @@ type wireDecoder interface {
 	// finalize 在流结束时收尾：输出工具调用结束、usage 与 Done；没有完成
 	// 信号时返回 ErrStreamTruncated。
 	finalize() ([]Event, error)
+	// outputItems 返回本轮原始输出项（仅 Responses 有；流提前结束时为空）。
+	outputItems() []jsontext.Value
 }
 
 func newWireDecoder(format Format, key string) wireDecoder {

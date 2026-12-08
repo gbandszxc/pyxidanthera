@@ -1,6 +1,9 @@
 package llm
 
-import "strings"
+import (
+	"encoding/json/jsontext"
+	"strings"
+)
 
 // responsesDecoder 解析 OpenAI Responses 的 `response.*` 流事件。
 type responsesDecoder struct {
@@ -11,9 +14,22 @@ type responsesDecoder struct {
 	hasUsage   bool
 	stopReason StopReason
 	completed  bool
+	// items 是已结束（output_item.done / 终态 output）的原始输出项，按输出
+	// 顺序；itemIndex 按 id 去重并允许终态回填 encrypted_content。
+	items     []jsontext.Value
+	itemIndex map[string]int
 }
 
 func (d *responsesDecoder) terminal() bool { return d.completed }
+
+// outputItems 只在协议正常结束时返回原始输出项：Rig 对提前截断的流不保留
+// provider item，这里保持一致。
+func (d *responsesDecoder) outputItems() []jsontext.Value {
+	if !d.completed {
+		return nil
+	}
+	return d.items
+}
 
 func (d *responsesDecoder) decode(frame sseFrame) ([]Event, error) {
 	data := strings.TrimSpace(frame.data)
@@ -77,6 +93,7 @@ func (d *responsesDecoder) decode(frame sseFrame) ([]Event, error) {
 		}
 	case "response.output_item.done":
 		if item := objectAt(object, "item"); item != nil {
+			d.recordItem(item)
 			if itemType, _ := stringAt(item, "type"); itemType == "function_call" {
 				index := intAt(object, "output_index", 0)
 				callID, _ := stringAt(item, "call_id")
@@ -101,6 +118,7 @@ func (d *responsesDecoder) decode(frame sseFrame) ([]Event, error) {
 		}
 	case "response.completed":
 		d.readResponseUsage(object)
+		d.recordTerminalItems(object)
 		d.stopReason = StopEnd
 		if d.sawCall {
 			d.stopReason = StopToolUse
@@ -108,6 +126,7 @@ func (d *responsesDecoder) decode(frame sseFrame) ([]Event, error) {
 		d.completed = true
 	case "response.incomplete":
 		d.readResponseUsage(object)
+		d.recordTerminalItems(object)
 		reason := incompleteReason(object)
 		if reason == "max_output_tokens" {
 			d.stopReason = StopLength
@@ -184,4 +203,38 @@ func (d *responsesDecoder) finalize() ([]Event, error) {
 	events = append(events, doneEvent(d.stopReason))
 	d.completed = true
 	return events, nil
+}
+
+// recordItem 记录一个原始输出项；同 id 的项原位更新（终态回填密文）。
+func (d *responsesDecoder) recordItem(item map[string]any) {
+	if item == nil {
+		return
+	}
+	raw := rawJSON(item)
+	if raw == nil {
+		return
+	}
+	if id, ok := stringAt(item, "id"); ok && id != "" {
+		if d.itemIndex == nil {
+			d.itemIndex = make(map[string]int)
+		}
+		if position, present := d.itemIndex[id]; present {
+			d.items[position] = raw
+			return
+		}
+		d.itemIndex[id] = len(d.items)
+	}
+	d.items = append(d.items, raw)
+}
+
+// recordTerminalItems 把终态 response.output 合并进已记录项：同 id 原位更新
+// （典型场景是终态才下发 encrypted_content），新项按终态顺序追加。
+func (d *responsesDecoder) recordTerminalItems(object map[string]any) {
+	response := objectAt(object, "response")
+	if response == nil {
+		return
+	}
+	for _, raw := range arrayAt(response, "output") {
+		d.recordItem(asObject(raw))
+	}
 }

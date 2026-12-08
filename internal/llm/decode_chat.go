@@ -1,6 +1,9 @@
 package llm
 
-import "strings"
+import (
+	"encoding/json/jsontext"
+	"strings"
+)
 
 // chatDecoder 解析 Chat Completions 的 `chat.completion.chunk` 流。
 type chatDecoder struct {
@@ -13,6 +16,8 @@ type chatDecoder struct {
 }
 
 func (d *chatDecoder) terminal() bool { return d.done }
+
+func (d *chatDecoder) outputItems() []jsontext.Value { return nil }
 
 func (d *chatDecoder) decode(frame sseFrame) ([]Event, error) {
 	data := strings.TrimSpace(frame.data)

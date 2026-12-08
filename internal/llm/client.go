@@ -2,6 +2,7 @@ package llm
 
 import (
 	"context"
+	"encoding/json/jsontext"
 	"io"
 	"sync"
 )
@@ -114,6 +115,12 @@ func (s *Stream) Next() (Event, error) {
 			s.releaseOnce()
 		}
 	}
+}
+
+// OutputItems 返回本轮原始输出项（仅 Responses 协议；流正常结束后可用）。
+// 调用方可在收到 Done 事件或 Next 返回 io.EOF 后取用；提前断流时为空。
+func (s *Stream) OutputItems() []jsontext.Value {
+	return s.decoder.outputItems()
 }
 
 // Close 关闭响应体、取消请求并释放连接；可重复调用。

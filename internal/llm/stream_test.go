@@ -1,6 +1,7 @@
 package llm
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -120,7 +121,7 @@ func TestChatStreamToolCallMerge(t *testing.T) {
 			t.Fatalf("size=%d: 事件数 = %d, want %d: %+v", size, len(events), len(want), events)
 		}
 		for index := range want {
-			if events[index] != want[index] {
+			if !reflect.DeepEqual(events[index], want[index]) {
 				t.Fatalf("size=%d: 事件 %d = %+v, want %+v", size, index, events[index], want[index])
 			}
 		}
@@ -294,7 +295,7 @@ func assertEvents(t *testing.T, events, want []Event) {
 		t.Fatalf("事件数 = %d, want %d: %+v", len(events), len(want), events)
 	}
 	for index := range want {
-		if events[index] != want[index] {
+		if !reflect.DeepEqual(events[index], want[index]) {
 			t.Fatalf("事件 %d = %+v, want %+v", index, events[index], want[index])
 		}
 	}
