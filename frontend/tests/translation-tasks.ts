@@ -161,7 +161,7 @@ async function run() {
   assert(!picker(), "点击外部关闭菜单");
   // 选择条目进入对应小说。
   statusButton()!.click(); await settle();
-  host.querySelectorAll<HTMLElement>(".picker-item")[1].click();
+  host.querySelectorAll<HTMLElement>(".picker-item-main")[1].click();
   await settle();
   assert(router.currentRoute.value.path === "/browse/work/novel/2", "选择条目进入该小说页");
   assert(!picker(), "跳转后菜单关闭");

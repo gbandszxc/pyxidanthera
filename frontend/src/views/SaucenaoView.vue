@@ -111,6 +111,13 @@ async function chooseFile(): Promise<void> {
   }
 }
 
+/** 拖离卡片（含子元素间移动）时复位悬停态：relatedTarget 仍在卡片内则保持。 */
+function onDragLeave(event: DragEvent): void {
+  const next = event.relatedTarget;
+  if (next instanceof Node && (event.currentTarget as HTMLElement).contains(next)) return;
+  dragHover.value = false;
+}
+
 /** 空态整卡可点（等价「选择文件」）；URL 模式与已采纳态卡片本体不承载点击。 */
 function onCardClick(): void {
   if (showEmptyZone.value) chooseFile();
@@ -375,6 +382,9 @@ function onThumbError(index: number): void {
       class="input-card"
       :class="{ 'is-empty': showEmptyZone, 'is-url': showUrlMode, 'is-adopted': adopted, 'drag-over': dragHover }"
       @click="onCardClick"
+      @dragenter.prevent="dragHover = true"
+      @dragover.prevent="dragHover = true"
+      @dragleave="onDragLeave"
     >
       <!-- 空态：image-up 主视觉 + 选择文件主按钮 + URL 次级入口小字链接 -->
       <template v-if="showEmptyZone">

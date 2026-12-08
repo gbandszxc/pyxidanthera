@@ -54,9 +54,10 @@ const translations = useTranslationStore(pinia);
 function assert(value: unknown, message: string): asserts value { if (!value) throw new Error(message); }
 const pause = (time = 30) => new Promise(resolve => setTimeout(resolve, time));
 async function wait(check: () => boolean) { const deadline = Date.now()+2500; while (!check()) { assert(Date.now()<deadline,"等待状态超时"); await pause(); } await nextTick(); }
-function button(text: string) { return [...document.querySelectorAll<HTMLElement>("dialog[open] md-text-button, dialog[open] md-filled-button, dialog[open] md-outlined-button")].find(el => el.textContent?.trim()===text)!; }
+function maybe(text: string) { return [...document.querySelectorAll<HTMLElement>("dialog[open] md-text-button, dialog[open] md-filled-button, dialog[open] md-outlined-button")].find(el => el.textContent?.trim()===text); }
+function button(text: string) { return maybe(text)!; }
 async function open() { dialog.value!.open(info); await nextTick(); }
-async function close() { button("取消")?.click(); button("稍后安装")?.click(); await nextTick(); }
+async function close() { maybe("取消")?.click(); maybe("稍后安装")?.click(); await nextTick(); }
 const text = () => document.querySelector("dialog")!.textContent!;
 async function run() {
   await open(); assert(text().includes("1.3.0"),"新版号缺失");
@@ -75,30 +76,30 @@ async function run() {
   const completedDownloads=downloads;
   await close(); await open(); assert(downloads===completedDownloads && button("退出并安装更新"),"稍后安装后丢失完成包");
   await pause(100); assert(text().includes("更新已下载"),"迟到进度覆盖了完成状态");
-  button("打开下载目录").click(); await pause(); assert(directoryRequests===1,"目录未打开");
+  document.querySelector<HTMLElement>("dialog[open] .update-folder")!.click(); await pause(); assert(directoryRequests===1,"目录未打开");
   button("退出并安装更新").click(); await wait(() => text().includes("应用未退出"));
-  assert(button("退出并安装更新") && button("重新下载"),"启动失败未保留恢复入口");
+  assert(button("退出并安装更新") && text().includes("无法启动安装程序"),"启动失败保留重试入口并显示错误");
   tasks.syncFailed=true;
-  button("退出并安装更新").click(); await wait(() => !!button("仍然退出并安装"));
+  button("退出并安装更新").click(); await wait(() => !!maybe("仍然退出并安装"));
   assert(button("仍然退出并安装") && installs===1,"任务状态未知时未确认或提前安装");
   await close(); tasks.syncFailed=false;
   const job={ job_id:"update-test", novel_id:123, state:"running" } as TranslationJobSnapshot;
   translations.jobs.set(job.job_id,job); translations.activeByNovel.set(job.novel_id,job.job_id);
-  await open(); button("退出并安装更新").click(); await wait(() => !!button("仍然退出并安装"));
+  await open(); button("退出并安装更新").click(); await wait(() => !!maybe("仍然退出并安装"));
   assert(button("仍然退出并安装") && installs===1,"翻译任务未触发确认");
-  button("仍然退出并安装").click(); await wait(() => installs===2 && !!button("退出并安装更新"));
+  button("仍然退出并安装").click(); await wait(() => installs===2 && !!maybe("退出并安装更新"));
   translations.jobs.clear(); translations.activeByNovel.clear();
   for (const snapshotMode of ["active", "error"]) {
     await close(); translationMode=snapshotMode; await open();
-    button("退出并安装更新").click(); await wait(() => !!button("仍然退出并安装"));
+    button("退出并安装更新").click(); await wait(() => !!maybe("仍然退出并安装"));
     assert(installs===2,"远端活跃任务或列表失败时提前安装");
   }
   translationMode="empty";
   await close(); info.platform="macos"; info.package_type="dmg"; info.latest_version="1.3.1";
-  await open(); button("下载更新").click(); await wait(() => !!button("退出并安装更新"));
+  await open(); button("下载更新").click(); await wait(() => !!maybe("退出并安装更新"));
   assert(text().includes("DMG") && text().includes("手动拖拽") && text().includes("C:\\Temp"),"macOS 指引或路径缺失");
   await close(); info.platform="linux"; info.package_type="deb"; info.latest_version="1.3.2";
-  await open(); button("下载更新").click(); await wait(() => !!button("退出并安装更新"));
+  await open(); button("下载更新").click(); await wait(() => !!maybe("退出并安装更新"));
   assert(text().includes("deb/rpm"),"Linux 指引缺失");
   installMode="hold"; button("退出并安装更新").click(); await wait(() => installs===3);
   assert(installs===3 && !button("退出并安装更新"),"安装未锁定重复操作");

@@ -117,7 +117,8 @@ function previewFor(chunkId: string) {
 }
 
 const stub = installMyGoStub(async (method, args) => {
-  if (method === "Settings.Get") return { ...settings.settings, translation_key_configured: true };
+  // 真实后端 settings_get 总带系统下载目录；桩缺省空串会让「保存前输出目录校验」拦下整表。
+  if (method === "Settings.Get") return { ...settings.settings, output_dir: "C:/mock/output", translation_key_configured: true };
   if (method === "Settings.Save") { capturedSettings = args[0] as Record<string, unknown>; return { status: "success" }; }
   if (method === "Browse.WorkDetail") return { detail_kind: "novel", item: { id: 42, kind: "novel", title: "星の帰り道 · 很长的小说标题用于窗口验收", author_id: 1, author_name: "作者", tags: ["同人", "冒险"], description: "<p>星空下的重逢。</p>", page_count: 2, x_restrict: 0 }, content: "[chapter:序章]\n\nアリスが顔を上げた。[rb:星>ほし]\n[uploadedimage:1]\n[newpage]彼女は微笑んだ。", embedded_images: { "1": "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='120' height='60'><rect fill='gray' width='120' height='60'/></svg>" }, bookmarkState: null };
   if (method === "Browse.Related") return { items: [], next_page: null };
@@ -367,7 +368,8 @@ async function run() {
   assert(previewCalls === previewsBefore, "counts 不变时同块重读命中缓存不回源");
   // counts 前进（有块译完）：store 失效该 Job 的旧预览，浮层 watch 清空重取，全部回源。
   emitJob({ counts: { ...job!.counts, translated: job!.counts.translated + 1 } });
-  await settle(); await settle();
+  // 浮层对计数跳变有 2s 尾随防抖（98e5c76），要跨过窗口才真正重取。
+  await settle(); await new Promise(resolve => setTimeout(resolve, 2100)); await settle(); await settle();
   assert(previewCalls > previewsBefore, `counts 前进后预览缓存失效并重取（before=${previewsBefore}，after=${previewCalls}）`);
 
   // ===== 问题 =====
@@ -531,6 +533,7 @@ async function run() {
   const inputIn = async (id: string, value: string) => { const element = panelHost.querySelector<HTMLElement & { value: string }>(`#${id}`); assert(element, `字段 ${id}`); element.value = value; element.dispatchEvent(new Event("input", { bubbles: true })); await settle(); };
   const setExtra = async (value: string) => { await openCategory("请求扩展"); await inputIn("translation-agent-extra", value); };
   const advancedSummary = () => panelHost.querySelector(".advanced-category")?.textContent?.trim() ?? "";
+  const advancedTitle = () => panelHost.querySelector(".advanced-title")?.textContent?.trim() ?? "";
   const entryMeta = () => panelHost.querySelector(".translation-advanced-meta")?.textContent?.trim() ?? "";
   const entryErrors = () => panelHost.querySelector(".translation-advanced-error")?.textContent?.trim() ?? "";
 
@@ -559,11 +562,15 @@ async function run() {
   assert(panelHost.querySelector("#translation-key")?.getAttribute("type") === "password", "Key 为密码字段");
   assert(panelHost.querySelector(".translation-key-chip")?.textContent?.trim() === "已保存", "已存凭据在标签行显示状态胶囊");
   await setExtra("[]"); assert(!await panel.save(), "拒绝非对象 JSON");
-  assert(advancedPage() && advancedSummary() === "请求扩展", "JSON 校验失败定位到请求扩展分类");
+  assert(advancedPage() && advancedTitle() === "请求扩展", `JSON 校验失败定位到请求扩展分类（page=${String(advancedPage())} title=${JSON.stringify(advancedTitle())}）`);
   await setExtra('{"reasoning_effort":"high","thinking":{"budget_tokens":2048}}');
   await toService();
   await input("translation-url", "https://example.com/v1"); await input("translation-model", "test-model"); await input("translation-key", "test-only-key");
-  assert(panel.hasUnsaved(), "敏感草稿进入脏检查"); assert(await panel.save(), "合法配置保存");
+  let saveNotice = "";
+  window.addEventListener("pixiv-tool:notify", event => { saveNotice = String((event as CustomEvent).detail); }, { once: true });
+  assert(panel.hasUnsaved(), "敏感草稿进入脏检查");
+  const savedOk = await panel.save();
+  assert(savedOk, `合法配置保存（notify=${JSON.stringify(saveNotice)} extra=${panelHost.querySelector("#translation-agent-extra")?.hasAttribute("error")}）`);
   assert(!advancedPage() && panelHost.querySelector(".translation-advanced-entry"), "保存成功后回到一级");
   assert(capturedSettings.translation_api_key === "test-only-key", "Key 仅通过单次写入参数发送");
   assert(!(settings.settings as unknown as Record<string, unknown>).translation_api_key && !(panelHost.querySelector("#translation-key") as any).value, "Store 和保存后字段不留 Key");
@@ -591,7 +598,7 @@ async function run() {
   panelHost.style.display = "block"; await settle();
   assert(!await panel.save(), "隐藏分类的非法值阻止保存");
   await settle();
-  assert(advancedPage() && advancedSummary() === "并发与任务预算", "保存失败定位到出错分类");
+  assert(advancedPage() && advancedTitle() === "并发与任务预算", `保存失败定位到出错分类（title=${JSON.stringify(advancedTitle())}）`);
   const badField = panelHost.querySelector("#translation-agent-global-concurrency");
   await settle();
   // Material Web 的 text field 把焦点放在内部 input 上，因此接受「内部输入框获得焦点」。
@@ -602,7 +609,7 @@ async function run() {
   await inputIn("translation-agent-global-concurrency", "9");
   const restoreGroup = findOutlinedButton("恢复本组推荐值"); assert(restoreGroup, "分类页有恢复本组推荐值"); restoreGroup.click(); await settle();
   assert((panelHost.querySelector("#translation-agent-global-concurrency") as unknown as { value: string }).value === "4", "恢复本组推荐值");
-  assert(advancedSummary() === "并发与任务预算" && entryErrors() === "", "恢复本组后本组无待修正项");
+  assert(advancedTitle() === "并发与任务预算" && entryErrors() === "", "恢复本组后本组无待修正项");
   await toIndex();
   const restoreAllButton = findOutlinedButton("恢复全部推荐值"); assert(restoreAllButton, "分类首页有恢复全部推荐值"); restoreAllButton.click(); await settle();
   const restoreConfirm = findOutlinedButton("确认恢复"); assert(restoreConfirm, "恢复全部有确认按钮"); restoreConfirm.click(); await settle();

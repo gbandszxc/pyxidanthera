@@ -5,11 +5,12 @@ import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { build, preview } from "vite";
+import { build, createServer, preview } from "vite";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const testsDir = path.join(root, "tests");
-const only = process.argv.slice(2);
+const dev = process.argv.includes("--dev");
+const only = process.argv.slice(2).filter((name) => name !== "--dev");
 const pages = (await readdir(testsDir))
   .filter((name) => name.endsWith(".html"))
   .map((name) => name.slice(0, -".html".length))
@@ -21,13 +22,21 @@ const outDir = path.join(temporary, "dist");
 const chrome = process.env.CHROME_PATH || path.join(process.env.ProgramFiles || "C:/Program Files", "Google/Chrome/Application/chrome.exe");
 let server;
 try {
-  await build({
-    root,
-    logLevel: "warn",
-    build: { outDir, rollupOptions: { input: { index: path.join(root, "index.html"), ...Object.fromEntries(pages.map((name) => [name, path.join(testsDir, `${name}.html`)])) } } },
-  });
-  server = await preview({ root, build: { outDir }, preview: { host: "127.0.0.1", port: 0 } });
-  const { port } = server.httpServer.address();
+  let port;
+  if (dev) {
+    // 原验收流程：Vite dev 服务（dev.ps1 frontend）+ 新标签打开 tests/<name>.html。
+    server = await createServer({ root, server: { host: "127.0.0.1", port: 0 }, logLevel: "error" });
+    await server.listen();
+    port = server.config.server.port;
+  } else {
+    await build({
+      root,
+      logLevel: "warn",
+      build: { outDir, rollupOptions: { input: { index: path.join(root, "index.html"), ...Object.fromEntries(pages.map((name) => [name, path.join(testsDir, `${name}.html`)])) } } },
+    });
+    server = await preview({ root, build: { outDir }, preview: { host: "127.0.0.1", port: 0 } });
+    port = server.httpServer.address().port;
+  }
   const results = [];
   for (const name of pages) {
     const html = await new Promise((resolve, reject) => {
@@ -46,7 +55,7 @@ try {
   console.log(`\n汇总：${results.length - failed.length}/${results.length} 通过${failed.length ? `，失败：${failed.map((item) => item.name).join(", ")}` : ""}`);
   if (failed.length) process.exitCode = 1;
 } finally {
-  if (server) await new Promise((resolve) => server.httpServer.close(resolve));
+  if (server) { if (dev) await server.close(); else await new Promise((resolve) => server.httpServer.close(resolve)); }
   if (path.dirname(temporary) !== path.resolve(tmpdir()) || !path.basename(temporary).startsWith("pixiv-tests-")) throw new Error("临时目录越界，拒绝清理");
   await rm(temporary, { recursive: true, force: true });
 }

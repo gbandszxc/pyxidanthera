@@ -9,7 +9,8 @@ import { fallbackPage } from "../src/router/navigation";
 import { installMyGoStub } from "./mygo-stub";
 
 function assert(value: unknown, message: string): asserts value { if (!value) throw new Error(message); }
-const settle = async () => { await nextTick(); await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))); };
+// 无头 Chrome 不保证出帧：nextTick + 宏任务即可让异步组件与 watch 落地。
+const settle = async () => { await nextTick(); await new Promise<void>(resolve => setTimeout(resolve, 30)); };
 async function waitFor(check: () => boolean) {
   const end = Date.now() + 5000;
   while (!check()) { assert(Date.now() < end, "等待页面超时"); await new Promise(resolve => setTimeout(resolve, 20)); }
@@ -42,10 +43,12 @@ async function run() {
   panel.drafts.novel.sourceId='123'; panel.drafts.novel.edited=true; panel.drafts.novel.formats=['markdown'];
   panel.open({ form:'novel', sourceType:'series', sourceId:77 }); await settle();
   assert(panel.pendingTarget && document.querySelector('.download-panel dialog[open]'), '覆盖手动来源先确认');
-  panel.pendingTarget=null; await settle();
+  const replaceDialog = () => document.querySelector<HTMLDialogElement>('.download-panel dialog')!;
+  panel.pendingTarget=null; await waitFor(() => !replaceDialog().open);
   assert(panel.drafts.novel.sourceId==='123', '取消保留原稿');
-  panel.open({ form:'novel', sourceType:'series', sourceId:77 }); await settle(); panel.confirmTarget(); await settle();
-  assert(panel.drafts.novel.sourceId==='77' && panel.drafts.novel.formats[0]==='markdown', '确认只替换来源，保留格式');
+  panel.open({ form:'novel', sourceType:'series', sourceId:77 }); await waitFor(() => replaceDialog().open);
+  panel.confirmTarget(); await settle();
+  assert(panel.drafts.novel.sourceId==='77' && panel.drafts.novel.formats[0]==='markdown', `确认只替换来源，保留格式（id=${panel.drafts.novel.sourceId} formats=${JSON.stringify(panel.drafts.novel.formats)} edited=${panel.drafts.novel.edited} pending=${String(panel.pendingTarget)}）`);
   panel.close(); panel.open(); await settle(); assert(panel.drafts.novel.sourceId==='77', '关闭重开保留草稿');
   window.dispatchEvent(new KeyboardEvent('keydown',{ key:'Escape', bubbles:true })); await settle(); assert(!panel.visible,'Escape关闭面板');
   panel.open(); await router.push('/browse/feed'); await settle(); assert(!panel.visible && panel.drafts.novel.sourceId==='77','页面导航关闭但保留草稿');
@@ -118,9 +121,9 @@ async function run() {
   assert(createCalls===1 && panel.visible && panel.error==='测试创建失败' && panel.drafts.novel.sourceId==='99','失败保留输入并阻止重复提交');
   rejectCreate=false; submit.click(); await waitFor(()=>!panel.submitting); await settle();
   assert(!panel.visible && router.currentRoute.value.path==='/browse/home','成功关闭面板不跳页');
-  stop(); await settle(); assert(stub.listenerCount('task:progress')===0 && stub.listenerCount('task:done')===0,'应用监控可完整清理');
+stop(); await settle(); assert(stub.listenerCount('task:progress')===0 && stub.listenerCount('task:done')===0,'应用监控可完整清理');
   stub.uninstall();
-  document.querySelector<HTMLElement>('.list-refresh')!.click(); await waitFor(()=>!!document.querySelector('.work-card'));
+document.querySelector<HTMLElement>('.list-refresh')!.click(); await waitFor(()=>!!document.querySelector('.work-card'));
   panel.reset(); assert(panel.drafts.novel.sourceId==='' && panel.drafts.illustration.sourceId==='' && !panel.visible,'账号重置清空两类草稿');
   tasks.tasks=[]; tasks.syncFailed=false;
   window.dispatchEvent(new CustomEvent('pixiv-tool:image-fullscreen',{detail:true})); await settle();
