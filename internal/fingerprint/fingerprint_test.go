@@ -131,7 +131,7 @@ func TestBrowserDefaultsAndOptOut(t *testing.T) {
 	if got := hdr("sec-ch-ua"); got != Chrome147SecCHUA {
 		t.Errorf("sec-ch-ua = %q", got)
 	}
-	if got := hdr("sec-ch-ua-platform"); got != `"Windows"` {
+	if got := hdr("sec-ch-ua-platform"); got != `"macOS"` {
 		t.Errorf("sec-ch-ua-platform = %q", got)
 	}
 	if got := hdr("priority"); got != "u=0, i" {

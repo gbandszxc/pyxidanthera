@@ -36,7 +36,8 @@ import (
 // pixiv/client.rs 的 USER_AGENT 常量逐字节一致。
 const Chrome147UserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/147.0.0.0 Safari/537.36"
 
-// Chrome147SecCHUA 是同一 profile 的 sec-ch-ua（Windows 桌面）。
+// Chrome147SecCHUA 是同一 profile 的 sec-ch-ua；v147 的 macOS/Linux/Windows
+// 三个平台分支在 wreq-util 里是同一个值。
 const Chrome147SecCHUA = `"Google Chrome";v="147", "Not.A/Brand";v="8", "Chromium";v="147"`
 
 // 复刻 wreq-util `chrome/http2.rs` 的 chrome147 目标参数。Chrome147 实际复用
@@ -91,13 +92,18 @@ func chrome147Profile() profiles.ClientProfile {
 	)
 }
 
-// 浏览器默认头：wreq Chrome147 的 header_initializer_with_zstd_priority 输出。
-// emulation-compression 未启用，因此不存在 accept-encoding；accept-language
-// 只是 wreq 默认值，调用方（pixiv）会覆盖为 zh-CN。
+// 浏览器默认头：wreq-util Chrome147 macOS 分支经
+// header_initializer_with_zstd_priority 的输出（`src/emulate/profile/chrome.rs:1699`、
+// `chrome/header.rs:39-58`）。平台的默认变体是 MacOS（`emulate.rs:182` 的
+// define_enum! 默认项），且 Rust 侧 `.emulation(Emulation::Chrome147)` 未调用
+// `.platform(...)`，因此实际发送 sec-ch-ua-platform = "macOS"，而 user-agent
+// 被 pixiv/client.rs 的 default_headers 覆写成 Windows UA（自相矛盾但线上在用）。
+// emulation-compression 未启用 → 没有 accept-encoding；upgrade-insecure-requests
+// 在 wreq/wreq-util 中都不存在。
 var browserDefaultHeaders = []struct{ name, value string }{
 	{"sec-ch-ua", Chrome147SecCHUA},
 	{"sec-ch-ua-mobile", "?0"},
-	{"sec-ch-ua-platform", `"Windows"`},
+	{"sec-ch-ua-platform", `"macOS"`},
 	{"user-agent", Chrome147UserAgent},
 	{"sec-fetch-dest", "document"},
 	{"sec-fetch-mode", "navigate"},
@@ -107,22 +113,24 @@ var browserDefaultHeaders = []struct{ name, value string }{
 	{"priority", "u=0, i"},
 }
 
-// defaultHeaderOrder 是 Chrome 桌面请求头的常见顺序；未列出的头由 fhttp
-// 按名称排序追加。wreq 的精确线序未在 Akamai/JA4 反射器体现，此处为最佳近似。
+// defaultHeaderOrder 复刻 wreq 的 HeaderMap 插入序（http::HeaderMap 按插入序
+// 迭代，即线上顺序）：emulation 头依次插入 → client.rs 的 default_headers 先
+// 替换已有的 user-agent/accept-language（位置不变），再把 referer、
+// x-csrf-token 追加到尾部。未列出的头由 fhttp 按名称排序追加。
 var defaultHeaderOrder = []string{
 	"sec-ch-ua",
 	"sec-ch-ua-mobile",
 	"sec-ch-ua-platform",
 	"user-agent",
-	"accept",
-	"sec-fetch-site",
-	"sec-fetch-mode",
 	"sec-fetch-dest",
+	"sec-fetch-mode",
+	"sec-fetch-site",
+	"accept",
 	"accept-language",
-	"referer",
 	"priority",
-	"cookie",
+	"referer",
 	"x-csrf-token",
+	"cookie",
 	"content-type",
 }
 
