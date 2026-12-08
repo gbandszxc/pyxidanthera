@@ -3,11 +3,13 @@ package contract
 // SyncConfigOverride 是 WebDAV 同步的命令级配置覆盖，设置弹窗草稿可直接测试 / 上传。
 //
 // 全部字段可选：非 nil 优先于已保存值，nil 读 settings / 凭据库。
+// `case:ignore` 选项保留 Rust serde alias 的行为：同时接受 snake_case（IPC 契约
+// 规定）与 camelCase（旧前端封装仍可能发送）两种键名。
 type SyncConfigOverride struct {
-	WebdavURL      *string `json:"webdav_url,omitempty"`
-	WebdavUsername *string `json:"webdav_username,omitempty"`
-	WebdavPassword *string `json:"webdav_password,omitempty"`
-	SyncPassphrase *string `json:"sync_passphrase,omitempty"`
+	WebdavURL      *string `json:"webdav_url,case:ignore,omitempty"`
+	WebdavUsername *string `json:"webdav_username,case:ignore,omitempty"`
+	WebdavPassword *string `json:"webdav_password,case:ignore,omitempty"`
+	SyncPassphrase *string `json:"sync_passphrase,case:ignore,omitempty"`
 }
 
 // SyncTestResult 是 `Sync.TestConnection` 的返回体：MKCOL 状态码 + 云端备份探测。
