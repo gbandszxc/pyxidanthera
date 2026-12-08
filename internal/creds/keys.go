@@ -2,7 +2,8 @@ package creds
 
 import "errors"
 
-// 与 Rust sync/keys.rs 一致的条目布局。
+// 与 Rust sync/keys.rs（SERVICE/ACCOUNT_*）和 translation_legacy.rs:18,66
+// （service "pixiv-tool"、account "novel-translation-api-key"）逐字一致的条目布局。
 const (
 	SyncService = "pixiv-tool.sync"
 
@@ -26,13 +27,19 @@ type SyncKeys struct {
 	legacy legacyStore
 }
 
-// NewSyncKeys 使用 mygo.Secrets 的 pixiv-tool.sync service。
+// NewSyncKeys 使用 mygo.Secrets 的 pixiv-tool.sync service，并启用旧 keyring
+// 布局的一次性迁移。
 func NewSyncKeys() *SyncKeys { return NewSyncKeysWith(newMyGoStore(SyncService)) }
 
-// NewSyncKeysWith 使用注入的 SecretStore（必须已绑定 pixiv-tool.sync）；
-// 不访问旧 keyring 布局（迁移只在默认构造函数下启用）。
+// NewSyncKeysWith 使用注入的 SecretStore（必须已绑定 pixiv-tool.sync）。服务名
+// 由调用方注入，但旧布局迁移必须同样启用：集成装配正是走这条路径，关闭迁移
+// 会让已存的 WebDAV 密码 / 同步口令被误判为未配置。
 func NewSyncKeysWith(store SecretStore) *SyncKeys {
-	return &SyncKeys{store: store, legacy: noLegacy{}}
+	return newSyncKeys(store, platformLegacy{})
+}
+
+func newSyncKeys(store SecretStore, legacy legacyStore) *SyncKeys {
+	return &SyncKeys{store: store, legacy: legacy}
 }
 
 // Read 读取条目；found=false 表示从未存储过。凭据库不可用等错误使用固定
@@ -67,15 +74,21 @@ type TranslationKey struct {
 	legacy legacyStore
 }
 
-// NewTranslationKey 使用 mygo.Secrets 的 pixiv-tool service。
+// NewTranslationKey 使用 mygo.Secrets 的 pixiv-tool service，并启用旧 keyring
+// 布局的一次性迁移。
 func NewTranslationKey() *TranslationKey {
 	return NewTranslationKeyWith(newMyGoStore(TranslationService))
 }
 
-// NewTranslationKeyWith 使用注入的 SecretStore（必须已绑定 pixiv-tool）；
-// 不访问旧 keyring 布局（迁移只在默认构造函数下启用）。
+// NewTranslationKeyWith 使用注入的 SecretStore（必须已绑定 pixiv-tool）。服务名
+// 由调用方注入，但旧布局迁移必须同样启用：集成装配正是走这条路径，关闭迁移
+// 会让已存的翻译 API Key 显示为未设置。
 func NewTranslationKeyWith(store SecretStore) *TranslationKey {
-	return &TranslationKey{store: store, legacy: noLegacy{}}
+	return newTranslationKey(store, platformLegacy{})
+}
+
+func newTranslationKey(store SecretStore, legacy legacyStore) *TranslationKey {
+	return &TranslationKey{store: store, legacy: legacy}
 }
 
 // Read 返回已配置的 Key 与是否存在。错误文案固定，不回显原文。

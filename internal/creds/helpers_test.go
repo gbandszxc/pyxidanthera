@@ -2,9 +2,31 @@ package creds
 
 import (
 	"sync"
+	"testing"
 
 	"github.com/egoist/mygo"
 )
+
+// enableLegacyAccess 打开旧布局访问，并在测试结束后恢复默认（测试进程默认关闭）。
+func enableLegacyAccess(t *testing.T) {
+	t.Helper()
+	previous := legacyAccessOverride
+	enabled := true
+	legacyAccessOverride = &enabled
+	t.Cleanup(func() { legacyAccessOverride = previous })
+}
+
+// stubLegacy 用桩替换旧布局读取/删除（不触碰任何真实凭据库）。
+func stubLegacy(t *testing.T, read func(service, account string) (string, error), del func(service, account string) error) {
+	t.Helper()
+	prevRead, prevDelete := legacyReadFor, legacyDeleteFor
+	legacyReadFor = read
+	legacyDeleteFor = del
+	t.Cleanup(func() {
+		legacyReadFor = prevRead
+		legacyDeleteFor = prevDelete
+	})
+}
 
 // fakeStore 是内存版 SecretStore，服务名由测试构造的 CookieStore/keys 持有，
 // 只按 account 索引，足以验证分片、缓存与迁移行为。

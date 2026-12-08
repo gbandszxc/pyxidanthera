@@ -7,11 +7,11 @@ import (
 )
 
 func testSyncKeys(store SecretStore, legacy legacyStore) *SyncKeys {
-	return &SyncKeys{store: store, legacy: legacy}
+	return newSyncKeys(store, legacy)
 }
 
 func testTranslationKey(store SecretStore, legacy legacyStore) *TranslationKey {
-	return &TranslationKey{store: store, legacy: legacy}
+	return newTranslationKey(store, legacy)
 }
 
 func TestSyncKeysRoundTrip(t *testing.T) {

@@ -111,9 +111,9 @@ func NewAccountManager(configDir string) *AccountManager {
 }
 
 // NewAccountManagerWith 使用注入的 SecretStore（必须已绑定
-// pixiv-tool.cookies）；不访问旧 keyring 布局，避免测试/自定义后端误读真实凭据。
+// pixiv-tool.cookies），并启用旧 keyring 布局的一次性迁移。
 func NewAccountManagerWith(configDir string, store SecretStore) *AccountManager {
-	return newAccountManager(configDir, store, noLegacy{})
+	return newAccountManager(configDir, store, platformLegacy{})
 }
 
 func newAccountManager(configDir string, store SecretStore, legacy legacyStore) *AccountManager {

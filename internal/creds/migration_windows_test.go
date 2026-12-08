@@ -59,17 +59,40 @@ func writeLegacyBlob(t *testing.T, account, service, password string) {
 	}
 }
 
-func testCredService(t *testing.T) string {
+// redirectLegacyServices 把旧布局读取/删除按 service 重定向到随机测试 service。
+// 未登记的服务一律返回「不存在」：即便测试逻辑出错，也绝不会读写用户真实条目。
+func redirectLegacyServices(t *testing.T, remap map[string]string) {
+	t.Helper()
+	stubLegacy(t,
+		func(service, account string) (string, error) {
+			target, ok := remap[service]
+			if !ok {
+				return "", mygo.ErrSecretNotFound
+			}
+			return legacyRead(target, account)
+		},
+		func(service, account string) error {
+			target, ok := remap[service]
+			if !ok {
+				return nil
+			}
+			return legacyDelete(target, account)
+		},
+	)
+}
+
+func testCredService(t *testing.T, suffix string) string {
 	t.Helper()
 	var id [12]byte
 	if _, err := rand.Read(id[:]); err != nil {
 		t.Fatalf("生成测试 service 失败: %v", err)
 	}
-	return "pixiv-tool-test-" + hex.EncodeToString(id[:]) + ".cookies"
+	return "pixiv-tool-test-" + hex.EncodeToString(id[:]) + "." + suffix
 }
 
 func TestWindowsLegacyKeyringMigration(t *testing.T) {
-	service := testCredService(t)
+	enableLegacyAccess(t)
+	service := testCredService(t, "cookies")
 	store := newMyGoStore(service)
 	payload := `{"PHPSESSID":"` + strings.Repeat("p", 4000) + `","x-csrf-token":"tok","device_token":"测试😀"}`
 	// 旧 Rust 分片按 1200 个 UTF-16 单元切（ASCII 即 1200 字节）；
@@ -155,6 +178,99 @@ func TestWindowsLegacyKeyringMigration(t *testing.T) {
 	for i := range newPartsWant {
 		if _, err := store.Get(partAccount(CookiesAccount, i+1)); !errors.Is(err, mygo.ErrSecretNotFound) {
 			t.Fatalf("清除后分片 %d 仍在: %v", i+1, err)
+		}
+	}
+}
+
+// TestWindowsLegacyKeysMigrationViaPublicConstructors 经公开构造函数验证
+// WebDAV 密码、同步口令与翻译 API Key 的旧布局迁移。旧布局读取被重定向到
+// 随机测试 service，真实 pixiv-tool* 条目一概不碰。
+func TestWindowsLegacyKeysMigrationViaPublicConstructors(t *testing.T) {
+	enableLegacyAccess(t)
+	syncService := testCredService(t, "sync")
+	translationService := testCredService(t, "translation")
+	redirectLegacyServices(t, map[string]string{
+		SyncService:        syncService,
+		TranslationService: translationService,
+	})
+
+	syncStore := newMyGoStore(syncService)
+	translationStore := newMyGoStore(translationService)
+	// 2000 字节：按 Rust 的 1200 单元上限会拆成 2 片，按新布局 2400 字节仍是单条。
+	shared := "共享-口令😀-" + strings.Repeat("p", 1980)
+	oldSyncParts := chunkPayload(shared, 1200)
+	oldTranslationParts := chunkPayload(shared+"-key", 1200)
+	if len(oldSyncParts) != 2 || len(oldTranslationParts) != 2 {
+		t.Fatalf("测试载荷应拆成 2 片: %d / %d", len(oldSyncParts), len(oldTranslationParts))
+	}
+	if len(shared) > 2560 {
+		t.Fatalf("旧条目超过 mygo MaxSecretSize: %d", len(shared))
+	}
+
+	t.Cleanup(func() {
+		for _, service := range []string{syncService, translationService} {
+			for _, account := range []string{WebDAVPasswordAccount, SyncPassphraseAccount, TranslationAPIKeyAccount} {
+				_ = legacyDelete(service, account)
+				for i := 1; i <= 3; i++ {
+					_ = legacyDelete(service, partAccount(account, i))
+				}
+			}
+		}
+		for _, account := range []string{WebDAVPasswordAccount, SyncPassphraseAccount} {
+			_ = syncStore.Delete(account)
+		}
+		_ = translationStore.Delete(TranslationAPIKeyAccount)
+	})
+
+	// 预置旧头 + 分片（与 Rust 一致：分片先写、头最后写）。
+	oldParts := map[string][]string{
+		WebDAVPasswordAccount: oldSyncParts,
+		SyncPassphraseAccount: oldSyncParts,
+	}
+	for account, parts := range oldParts {
+		for i, part := range parts {
+			writeLegacyBlob(t, partAccount(account, i+1), syncService, part)
+		}
+		writeLegacyBlob(t, account, syncService, string(marshalShardHeader(len(parts))))
+	}
+	for i, part := range oldTranslationParts {
+		writeLegacyBlob(t, partAccount(TranslationAPIKeyAccount, i+1), translationService, part)
+	}
+	writeLegacyBlob(t, TranslationAPIKeyAccount, translationService, string(marshalShardHeader(len(oldTranslationParts))))
+
+	keys := NewSyncKeysWith(syncStore)
+	for _, account := range []string{WebDAVPasswordAccount, SyncPassphraseAccount} {
+		value, found, err := keys.Read(account)
+		if err != nil || !found || value != shared {
+			t.Fatalf("公开构造函数未迁移 %s: found=%v err=%v", account, found, err)
+		}
+		if got, err := syncStore.Get(account); err != nil || string(got) != shared {
+			t.Fatalf("新布局未写入 %s: %v", account, err)
+		}
+		for i := range oldParts[account] {
+			if _, err := legacyRead(syncService, partAccount(account, i+1)); !errors.Is(err, mygo.ErrSecretNotFound) {
+				t.Fatalf("%s 旧分片 %d 未删除: %v", account, i+1, err)
+			}
+		}
+		if _, err := legacyRead(syncService, account); !errors.Is(err, mygo.ErrSecretNotFound) {
+			t.Fatalf("%s 旧主条目未删除: %v", account, err)
+		}
+	}
+
+	translation := NewTranslationKeyWith(translationStore)
+	key, found, err := translation.Read()
+	if err != nil || !found || key != shared+"-key" {
+		t.Fatalf("公开构造函数未迁移翻译 Key: found=%v err=%v", found, err)
+	}
+	if got, err := translationStore.Get(TranslationAPIKeyAccount); err != nil || string(got) != shared+"-key" {
+		t.Fatalf("新布局未写入翻译 Key: %v", err)
+	}
+	if _, err := legacyRead(translationService, TranslationAPIKeyAccount); !errors.Is(err, mygo.ErrSecretNotFound) {
+		t.Fatalf("翻译 Key 旧主条目未删除: %v", err)
+	}
+	for i := range oldTranslationParts {
+		if _, err := legacyRead(translationService, partAccount(TranslationAPIKeyAccount, i+1)); !errors.Is(err, mygo.ErrSecretNotFound) {
+			t.Fatalf("翻译 Key 旧分片 %d 未删除: %v", i+1, err)
 		}
 	}
 }

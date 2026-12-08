@@ -2,8 +2,10 @@
 //
 // Rust 版把这些数据放在 keyring 3.6.3 的系统凭据库里；迁移后的物理条目由
 // mygo.Secrets 决定（Windows target 为 {service}/{account}，macOS 与 Linux 用
-// service/account 作为钥匙串/Secret Service 属性）。旧条目在首次读取时尽力迁移，
-// 失败按「未登录 / 未配置」处理，绝不让启动失败，也绝不把凭据原文写进日志或错误文案。
+// service/account 作为钥匙串/Secret Service 属性）。旧条目在首次读取时尽力迁移
+// （所有公开构造函数，含注入式，都会启用迁移；测试二进制默认关闭对真实凭据库的
+// 旧布局访问），失败按「未登录 / 未配置」处理，绝不让启动失败，也绝不把凭据原文
+// 写进日志或错误文案。
 package creds
 
 import "github.com/egoist/mygo"

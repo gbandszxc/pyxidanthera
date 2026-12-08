@@ -67,16 +67,16 @@ func NewCookieStoreForAccount(account string) *CookieStore {
 }
 
 // NewCookieStoreWith 用注入的 SecretStore 构造默认条目存取器，service 必须
-// 已绑定为 pixiv-tool.cookies。注入实现视为测试/自定义后端，不访问旧 keyring
-// 布局，避免误读用户真实凭据；默认构造函数才启用一次性迁移。
+// 已绑定为 pixiv-tool.cookies，并启用旧 keyring 布局的一次性迁移（集成装配
+// 正是走注入路径）。
 func NewCookieStoreWith(store SecretStore) *CookieStore {
-	return newCookieStore(store, CookiesService, CookiesAccount, noLegacy{})
+	return newCookieStore(store, CookiesService, CookiesAccount, platformLegacy{})
 }
 
-// NewCookieStoreForAccountWith 用注入的 SecretStore 构造指定账号条目的存取器
-// （不访问旧 keyring 布局）。
+// NewCookieStoreForAccountWith 用注入的 SecretStore 构造指定账号条目的存取器，
+// 同样启用旧布局迁移。
 func NewCookieStoreForAccountWith(store SecretStore, account string) *CookieStore {
-	return newCookieStore(store, CookiesService, account, noLegacy{})
+	return newCookieStore(store, CookiesService, account, platformLegacy{})
 }
 
 func newCookieStore(store SecretStore, service, account string, legacy legacyStore) *CookieStore {
@@ -249,16 +249,7 @@ func (c *CookieStore) clearShardsLocked() error {
 
 // deleteLegacyLocked 删除旧布局的分片与主条目，返回首个非「不存在」错误。
 func (c *CookieStore) deleteLegacyLocked(parts int) error {
-	var firstErr error
-	for i := 1; i <= parts; i++ {
-		if err := c.legacy.delete(c.service, partAccount(c.account, i)); err != nil && !isNotFound(err) && firstErr == nil {
-			firstErr = err
-		}
-	}
-	if err := c.legacy.delete(c.service, c.account); err != nil && !isNotFound(err) && firstErr == nil {
-		firstErr = err
-	}
-	return firstErr
+	return deleteLegacyParts(c.legacy, c.service, c.account, parts)
 }
 
 // cleanupLegacyLocked 在新布局成功写入/清除后清理旧布局。旧主条目可能带分片头，
