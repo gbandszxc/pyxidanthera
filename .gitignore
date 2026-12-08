@@ -93,6 +93,15 @@ downloads/
 # --- 前端构建产物（tauri build 自动生成） ---
 frontend/dist/
 
+# ===== MyGo（Go 后端）=====
+# 开发构建产物与打包输出（mygo build 按 mygo.config.ts 的 out 写入 build/）
+/.mygo/
+/build/
+# mygo build 生成的 Windows 资源对象
+mygo_windows_*.syso
+# go build ./... 在模块根写出的二进制（需要产物时用 go build -o）
+/pixiv-tool.exe
+
 # ===== Python 临时产物 =====
 # 项目本体已无 Python 源（旧栈随 ADR 0008 移除），此处仅防临时脚本
 # 运行产生的缓存污染工作树
