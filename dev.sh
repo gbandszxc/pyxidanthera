@@ -10,22 +10,24 @@ help() {
 Usage: bash dev.sh <command>
        bash dev.sh -h | --help
 
-  dev [start|stop|restart]       Desktop dev service (default: start)
-  frontend [start|stop|restart]  Vite service on 9961 (default: start)
-  build [release|debug]   Package installers; default: release
+  dev [start|stop|restart]       Desktop dev service (mygo dev; default: start)
+  frontend [start|stop|restart]  Vite service on 9961 (bun; default: start)
+  build [release|debug]   Package installers with mygo build; default: release
   install                 Install frontend dependencies (frozen lockfile)
-  check                   Frontend type check/build + cargo check
-  test                    Rust unit and integration tests (offline)
-  test-live               Live pixiv API tests (needs a local login; serial)
+  check                   Frontend type check/build + mygo doctor/vet
+  test                    Go unit and integration tests (offline)
+  test-live               Live pixiv API tests (PIXIV_LIVE_FP/PIXIV_LIVE_PIXIV=1; serial)
+  test-ui                 Frontend acceptance pages batch (Vite dev + headless Chrome)
   logs [app|COMMAND] [-f]  Last 100 lines; -f/--follow watches new lines
-                          COMMAND: dev, frontend, build, install, check, test, test-live
+                          COMMAND: dev, frontend, build, install, check, test, test-live, test-ui
 
 No arguments show help. Extra/unknown arguments are errors (exit 2).
 Commands run from the repository, regardless of your current directory.
 Console logs: .dev/logs/<command>.log (overwritten on each invocation).
 App logs: data/logs/app.log (debug/dev data only).
-macOS/Linux: install the platform prerequisites described in docs/PACKAGING.md.
-Windows Git Bash: delegates to dev.ps1 for MSVC/Visual Studio/LLVM setup.
+Requires Go 1.27+ (with the mygo tool in go.mod) and Bun in PATH.
+macOS/Linux: install GTK 4.14+ and WebKitGTK 6.0 as described in docs/PACKAGING.md.
+Windows Git Bash: delegates to dev.ps1 (same Go/Bun toolchain).
 Services run in the background; use stop to end them, logs COMMAND -f to watch.
 Examples: bash dev.sh dev start; bash dev.sh frontend restart; bash dev.sh dev stop
 HELP
@@ -69,7 +71,7 @@ case "$command_name" in
         [[ $# -le 1 ]] || invalid
         source_name=${1:-app}
         [[ $# -eq 0 || -n $1 ]] || invalid
-        case "$source_name" in app|dev|frontend|build|install|check|test|test-live) ;; *) invalid ;; esac
+        case "$source_name" in app|dev|frontend|build|install|check|test|test-live|test-ui) ;; *) invalid ;; esac
         ;;
     dev|frontend)
         [[ $# -le 1 ]] || invalid
@@ -77,7 +79,7 @@ case "$command_name" in
         [[ $# -eq 0 || -n $1 ]] || invalid
         case "$action" in start|stop|restart) ;; *) invalid ;; esac
         ;;
-    install|check|test|test-live) [[ $# -eq 0 ]] || invalid ;;
+    install|check|test|test-live|test-ui) [[ $# -eq 0 ]] || invalid ;;
     *) invalid ;;
 esac
 # Validate before crossing the Windows native argument boundary: PS 5.1 can
@@ -87,9 +89,8 @@ case "$(uname -s)" in
         exec powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$(cygpath -w "$root/dev.ps1")" "${original_args[@]}"
         ;;
 esac
-# 固定基线（计划 §12 / ADR 0019）：非 Windows 侧优先使用 1.99.1；
-# 仓库根 rust-toolchain.toml 同时固定版本，避免 stable 静默漂移。
-export RUSTUP_TOOLCHAIN="${RUSTUP_TOOLCHAIN:-1.99.1}"
+# 固定基线（计划 §12 / ADR 0019）：后端已迁到 Go，工具链由 go.mod 的 tool 指令
+# 固定 CLI 版本（go tool mygo）；这里不再固定 Rust。
 if [[ $command_name == logs ]]; then
     if [[ $source_name == app ]]; then path="$root/data/logs/app.log"
     else path="$root/.dev/logs/$source_name.log"; fi
@@ -137,7 +138,7 @@ frontend_process() {
     while IFS= read -r entry; do
         [[ $entry == n* ]] && directory=${entry#n}
     done < <(lsof -a -p "$frontend_pid" -d cwd -Fn 2>/dev/null)
-    [[ ( $line == *vite/bin/vite.js* || $line == *node_modules/.bin/vite* ) && $directory == "$root/frontend" ]] ||
+    [[ $line == *vite* && $directory == "$root/frontend" ]] ||
         fail "Port 9961 belongs to another program/repository (PID $frontend_pid); refusing to manage it."
 }
 # Freeze each parent before taking its child snapshot, so no new children escape.
@@ -206,7 +207,7 @@ start_worker() {
         fail "$name initialization timed out; see .dev/logs/$name.log."
     fi
     printf 'Started %s (PID %s). Log: .dev/logs/%s.log\n' "$name" "$target" "$name"
-    if [[ $name == dev ]]; then printf '%s\n' 'Toolchain initialized; the Tauri window opens after Rust builds. Watch: bash dev.sh logs dev -f'; fi
+    if [[ $name == dev ]]; then printf '%s\n' 'Toolchain initialized; the app window opens after Go builds. Watch: bash dev.sh logs dev -f'; fi
 }
 start_service() {
     local name=$1 owned=false
@@ -217,11 +218,9 @@ start_service() {
         printf 'frontend is already running (adopted repository Vite PID %s).\n' "$frontend_pid"
         return
     fi
-    require pnpm
+    require bun
     if [[ $name == dev ]]; then
-        require cargo
-        require cmake
-        [[ -x $root/frontend/node_modules/.bin/tauri ]] || fail 'Local Tauri CLI missing. Run bash dev.sh install first.'
+        require go
         if [[ -z $frontend_pid ]] && ! read_record frontend; then owned=true; fi
         start_service frontend
         start_worker dev "$owned"
@@ -242,12 +241,9 @@ mkdir -p "$root/.dev/logs"
 log_path="$root/.dev/logs/$command_name.log"
 : > "$log_path"
 printf 'Log: %s\n' "$log_path"
-case "$command_name" in dev|frontend|build|install|check) require pnpm ;; esac
-case "$command_name" in dev|build|check|test|test-live) require cargo; require cmake ;; esac
-tauri="$root/frontend/node_modules/.bin/tauri"
-case "$command_name" in
-    dev|build) [[ -x $tauri ]] || fail 'Local Tauri CLI missing. Run bash dev.sh install first.' ;;
-esac
+case "$command_name" in dev|frontend|build|install|check) require bun ;; esac
+case "$command_name" in dev|build|check|test|test-live) require go ;; esac
+[[ $command_name == test-ui ]] && require node
 run() {
     local directory=$1
     shift
@@ -257,19 +253,27 @@ run() {
 }
 if [[ $worker_mode == true && $command_name == dev ]]; then printf '%s' "$$" > "$root/.dev/pids/dev.ready"; fi
 case "$command_name" in
-    dev) run "$root" "$tauri" dev --config '{"build":{"beforeDevCommand":""}}' ;;
-    frontend) run "$root/frontend" pnpm dev ;;
+    # Dev server and Vite are both managed here; mygo dev only builds and launches the app.
+    dev) run "$root" go tool mygo dev -skip-dev-command ;;
+    frontend) run "$root/frontend" bun run dev ;;
     build)
-        if [[ $mode == debug ]]; then run "$root" "$tauri" build --debug
-        else run "$root" "$tauri" build; fi
+        if [[ $mode == debug ]]; then run "$root" go tool mygo build -debug
+        else run "$root" go tool mygo build; fi
         ;;
-    install) run "$root/frontend" pnpm install --frozen-lockfile ;;
+    install) run "$root/frontend" bun install --frozen-lockfile ;;
     check)
-        run "$root/frontend" pnpm build
-        run "$root/src-tauri" cargo check --locked
+        run "$root/frontend" bun run build
+        run "$root" go tool mygo doctor
+        run "$root" go tool mygo vet
         ;;
-    test) run "$root/src-tauri" cargo test --locked ;;
+    test) run "$root" go test -count=1 ./... ;;
     # Live pixiv API tests: slow + network + real login state, so opt-in.
-    # Serial (test-threads=1) keeps the shared session under pixiv rate limits.
-    test-live) run "$root/src-tauri" cargo test --locked --test pixiv_api -- --ignored --test-threads=1 ;;
+    # Package and test parallelism get pinned to 1 to keep the shared session
+    # under pixiv rate limits.
+    test-live)
+        run "$root" env PIXIV_LIVE_FP=1 PIXIV_LIVE_PIXIV=1 \
+            go test -count=1 -p 1 -parallel 1 -timeout 30m -v -run '^TestLive' ./...
+        ;;
+    # Acceptance pages: Vite dev server in frontend/ + headless Chrome.
+    test-ui) run "$root/frontend" node tests/run.mjs --dev ;;
 esac

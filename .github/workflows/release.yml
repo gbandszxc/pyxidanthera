@@ -1,8 +1,14 @@
 # 发版流水线：手动触发、指定版本号、幂等覆盖、三平台安装包
 # 用法：仓库 Actions → Release → Run workflow → 输入版本号（semver，如 1.1.0）
-# 产物：Windows x64 + arm64 MSI / macOS universal + aarch64 DMG /
-#       Linux x64/arm64 AppImage + deb + rpm
+# 后端：go tool mygo build（MyGo 1.0，无 cgo）；前端：Bun + Vite（frontend/）
+# 产物：Windows amd64/arm64 NSIS setup exe、macOS universal/arm64 DMG、
+#       Linux amd64/arm64 deb + rpm（MyGo 不再产出 MSI / AppImage）
+# 更新：仓库 secret MYGO_UPDATER_PRIVATE_KEY 存在时，mygo build 额外生成
+#       签名归档、增量更新与 update-<os>-<arch>.json 清单，并随 Release 一起上传；
+#       不存在时只发布安装程序，日志里会给出 notice。
 # Release 正文：docs/releases/<版本>.md（存在则作为更新说明）＋ 按实际产物生成的安装包表格
+# 旧版 Tauri 用户：同一 Release 里附带旧命名的 macOS DMG / Linux deb 副本，
+#       使旧链接继续可用；Windows 旧版是 MSI，无等效副本，需手动迁移。
 # 幂等：同版本号重复执行会先删除旧 v<版本> Release 与 Tag，再重建并覆盖产物
 name: Release
 
@@ -23,13 +29,18 @@ concurrency:
 
 env:
   VERSION: ${{ github.event.inputs.version }}
+  # MyGo 的 updates.changelog 只认单文件多章节：构建前把 docs/releases/*.md
+  # 拼成临时 .dev/CHANGELOG.md（仓库的发布说明布局保持不变）。
+  MYGO_UPDATER_CHANGELOG: .dev/CHANGELOG.md
 
 jobs:
   validate:
-    name: 校验版本号
+    name: 校验版本号与发布说明
     runs-on: ubuntu-22.04
     timeout-minutes: 5
     steps:
+      - uses: actions/checkout@v4
+
       - name: semver 校验（不合法直接失败，避免白跑 40 分钟构建）
         run: |
           if ! printf '%s' "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?$'; then
@@ -38,191 +49,140 @@ jobs:
           fi
           echo "本次发布：v$VERSION"
 
+      - name: 检查发布说明与更新签名密钥
+        env:
+          UPDATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
+        run: |
+          if [ -n "$UPDATE_KEY" ]; then
+            echo "已配置 MYGO_UPDATER_PRIVATE_KEY：本次发版会签名更新并上传清单。"
+          else
+            echo "::notice::未配置 MYGO_UPDATER_PRIVATE_KEY：本次只发布安装程序，不生成更新清单；已安装应用不会收到更新。"
+          fi
+          if [ -f "docs/releases/$VERSION.md" ]; then
+            echo "发布说明：docs/releases/$VERSION.md"
+          elif [ -n "$UPDATE_KEY" ]; then
+            echo "::error::docs/releases/$VERSION.md 不存在；签名更新需要一个 ## $VERSION 章节作为更新说明。"
+            exit 1
+          else
+            echo "::warning::docs/releases/$VERSION.md 不存在，Release 正文只有安装包表格。"
+          fi
+
   build:
     name: 构建（${{ matrix.id }}）
     needs: validate
-    timeout-minutes: 90
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
         include:
-          - id: windows-x64-msi
+          - id: windows-amd64
             os: windows-latest
-            wcpu: x64
-            rust_targets: ''
-            tauri_target: ''
-            bundles: msi
-          # Windows arm64 用 GitHub 原生 arm64 runner（不交叉编译）
-          - id: windows-arm64-msi
-            os: windows-11-arm
-            wcpu: arm64
-            rust_targets: ''
-            tauri_target: ''
-            bundles: msi
-          - id: macos-universal-dmg
+            target: windows/amd64
+          - id: windows-arm64
+            os: windows-latest
+            target: windows/arm64
+          - id: macos-universal
             os: macos-latest
-            rust_targets: 'aarch64-apple-darwin,x86_64-apple-darwin'
-            tauri_target: universal-apple-darwin
-            bundles: dmg
-          - id: macos-aarch64-dmg
+            target: darwin/universal
+          - id: macos-arm64
             os: macos-latest
-            rust_targets: 'aarch64-apple-darwin'
-            tauri_target: aarch64-apple-darwin
-            bundles: dmg
-          # Linux 基线取 22.04（官方推荐的 WebKitGTK 4.1 最老基线，保证 glibc 下限）
-          - id: linux-x64
+            target: darwin/arm64
+          # Linux 基线取 22.04：产物不链接 glibc（无 cgo），运行时要求是
+          # GTK 4.14+ 与 WebKitGTK 6.0，见 Release 正文的说明
+          - id: linux-amd64
             os: ubuntu-22.04
-            rust_targets: ''
-            tauri_target: ''
-            bundles: appimage,deb,rpm
-          # arm64 用 GitHub 原生 arm64 runner 原生编译（不走交叉编译）。
-          # AppImage 的 linuxdeploy 不支持「交叉」出 ARM 包，原生 ARM 主机可以，
-          # 故这里同样出 AppImage
+            target: linux/amd64
           - id: linux-arm64
             os: ubuntu-22.04-arm
-            rust_targets: ''
-            tauri_target: ''
-            bundles: appimage,deb,rpm
+            target: linux/arm64
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
 
-      - uses: pnpm/action-setup@v4
+      # MyGo 后端不依赖 cgo：Windows 上不再需要 MSVC / LLVM / cmake / NASM，
+      # Linux 上也不需要 webkit2gtk-dev / libclang；NSIS 由 mygo build 自行下载并缓存。
+      - uses: actions/setup-go@v5
         with:
-          version: 9
+          go-version-file: go.mod
+          cache: true
 
-      - uses: actions/setup-node@v4
+      - uses: oven-sh/setup-bun@v2
         with:
-          node-version: 20
-          cache: pnpm
-          cache-dependency-path: frontend/pnpm-lock.yaml
+          bun-version: 1.4.5
 
-      - uses: dtolnay/rust-toolchain@1.99.1
-        with:
-          targets: ${{ matrix.rust_targets }}
-
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: src-tauri
-          key: ${{ matrix.id }}
-
-      - name: 安装 Linux 系统依赖（webkit2gtk-4.1 / libclang / rpm 等）
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y \
-            libwebkit2gtk-4.1-dev build-essential curl wget file \
-            libxdo-dev libssl-dev libayatana-appindicator3-dev \
-            librsvg2-dev libclang-dev cmake rpm libfuse2 xdg-utils
-          # BoringSSL 在部分平台需要 go 生成汇编；arm64 镜像不保证预装
-          command -v go >/dev/null 2>&1 || sudo apt-get install -y golang-go
-
-      - name: 安装 NASM（windows-2025-vs2026 镜像未预装，BoringSSL 汇编需要）
+      # mygo build 首次需要 NSIS 时会下载到 %LOCALAPPDATA%\mygo；缓存它，
+      # 避免每个 Windows runner 都重新下载。锁文件固定 mygo-cli，go.sum 固定 CLI。
+      - name: 缓存 NSIS
         if: runner.os == 'Windows'
-        run: choco install nasm -y --no-progress
+        uses: actions/cache@v4
+        with:
+          path: ~\AppData\Local\mygo\nsis-*
+          key: nsis-${{ hashFiles('go.sum') }}
 
       - name: 安装前端依赖
         working-directory: frontend
-        run: pnpm install --frozen-lockfile
+        run: bun install --frozen-lockfile
 
-      - name: 写入版本号（tauri.conf.json + Cargo.toml，仅本次构建，不回写仓库）
+      - name: 生成更新说明用的 CHANGELOG.md
         shell: bash
         run: |
-          python3 - <<'EOF'
-          import json, re, os
-          v = os.environ["VERSION"]
-          p = "src-tauri/tauri.conf.json"
-          with open(p, encoding="utf-8") as f:
-              c = json.load(f)
-          c["version"] = v
-          with open(p, "w", encoding="utf-8") as f:
-              f.write(json.dumps(c, indent=2) + "\n")
-          p = "src-tauri/Cargo.toml"
-          with open(p, encoding="utf-8") as f:
-              t = f.read()
-          t = re.sub(r'(?m)^version = ".*?"', f'version = "{v}"', t, count=1)
-          with open(p, "w", encoding="utf-8") as f:
-              f.write(t)
-          EOF
-          grep '"version"' src-tauri/tauri.conf.json
-          grep -m1 '^version' src-tauri/Cargo.toml
+          mkdir -p .dev
+          : > .dev/CHANGELOG.md
+          for f in docs/releases/*.md; do
+            v=$(basename "$f" .md)
+            printf '## %s\n\n' "$v" >> .dev/CHANGELOG.md
+            cat "$f" >> .dev/CHANGELOG.md
+            printf '\n\n' >> .dev/CHANGELOG.md
+          done
 
-      - name: 前端构建（类型检查 + vite build）
+      - name: mygo build
         shell: bash
-        run: pnpm -C frontend build
+        env:
+          # 有私钥才签名更新；为空时 mygo 只构建安装包并打印提示
+          MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
+          GH_TOKEN: ${{ github.token }}
+        run: go tool mygo build -platform "${{ matrix.target }}" -version "$VERSION"
 
-      - name: tauri build
+      - name: 收集发布资产并生成旧版命名副本
         shell: bash
+        env:
+          MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
         run: |
-          # tauri-cli 从 CWD 向下探测 src-tauri（不会找平级目录），必须从仓库根调用
-          # frontend/ 下的本地 CLI；beforeBuildCommand 由上一步显式完成，这里清空
-          if [ "$RUNNER_OS" = "Windows" ]; then
-            WCPU="${{ matrix.wcpu }}"
-            export LIBCLANG_PATH="C:\Program Files\LLVM\bin"
-            [ -f "/c/Program Files/LLVM/bin/libclang.dll" ] || { echo "::error::未找到 libclang.dll（btls-sys bindgen 需要）"; exit 1; }
-            # btls-sys 的 cmake 用 Ninja 生成器 + vswhere 动态发现 VS 路径导入 MSVC 环境
-            export CMAKE_GENERATOR="Ninja"
-            command -v go >/dev/null 2>&1 || { echo "::error::Go 不可用（BoringSSL 需要）"; exit 1; }
-            if [ "$WCPU" = "arm64" ]; then
-              # 原生 arm64：BoringSSL 的 win-aarch64 汇编是 GNU 汇编器语法，上游要求用
-              # Clang 汇编，此处 CMake 只会选到 MSVC 的 armasm64（汇编不了这些文件）。
-              # btls-sys 自身只在 Windows 交叉编译时关汇编，原生构建不会关，故经它的
-              # 工具链文件入口显式关闭（走 C 实现；TLS 少了 ARMv8 汇编加速，对本应用
-              # 网络 I/O 为主的负载无实质影响）。arm64 不需要 NASM（那是 x86 汇编器）。
-              VCREQ="Microsoft.VisualStudio.Component.VC.Tools.ARM64"
-              TOOLCHAIN="$GITHUB_WORKSPACE/src-tauri/cmake/btls-windows-arm64.cmake"
-              [ -f "$TOOLCHAIN" ] || { echo "::error::缺少 BoringSSL 工具链文件 $TOOLCHAIN"; exit 1; }
-              export CMAKE_TOOLCHAIN_FILE_aarch64_pc_windows_msvc="$TOOLCHAIN"
-            else
-              # x64：BoringSSL 走 NASM 汇编；windows-latest 已切到 windows-2025-vs2026
-              # 镜像（VS2026，无 VS2022 实例、未预装 NASM）
-              VCREQ="Microsoft.VisualStudio.Component.VC.Tools.x86.x64"
-              export PATH="/c/Program Files/NASM:$PATH"
-              command -v nasm >/dev/null 2>&1 || { echo "::error::NASM 不可用"; exit 1; }
-            fi
-            VSWHERE="/c/Program Files (x86)/Microsoft Visual Studio/Installer/vswhere.exe"
-            [ -f "$VSWHERE" ] || { echo "::error::未找到 vswhere"; exit 1; }
-            VSPATH=$("$VSWHERE" -latest -products '*' -requires "$VCREQ" -property installationPath | tr -d '\r' | head -1)
-            [ -n "$VSPATH" ] || VSPATH=$("$VSWHERE" -latest -products '*' -property installationPath | tr -d '\r' | head -1)
-            echo "VS 安装路径: $VSPATH"
-            [ -n "$VSPATH" ] || { echo "::error::vswhere 未找到 MSVC 工具链"; exit 1; }
-            # 引号无法穿越 MSYS→cmd 参数边界（\" 会被 cmd 当成字面量），改为生成
-            # 临时批处理执行，引号写在文件内容里由 cmd 原生解析
-            if [ "$WCPU" = "arm64" ]; then
-              printf '@echo off\r\ncall "%s\\VC\\Auxiliary\\Build\\vcvarsall.bat" arm64\r\nset\r\n' "$VSPATH" > import_msvc.cmd
-            else
-              printf '@echo off\r\ncall "%s\\VC\\Auxiliary\\Build\\vcvars64.bat"\r\nset\r\n' "$VSPATH" > import_msvc.cmd
-            fi
-            cmd //c import_msvc.cmd > msvc_env.raw 2> msvc_env.err || {
-              echo "::error::vcvars 调用失败"; tail -20 msvc_env.err; exit 1;
-            }
-            if ! grep -aq '^INCLUDE=' msvc_env.raw; then
-              echo "::error::vcvars 未生成 INCLUDE（MSVC 环境不完整）"; tail -5 msvc_env.err; exit 1
-            fi
-            # 导出为单引号字面量（Windows 环境值可能以反斜杠结尾，双引号会被转义
-            # 吞掉收尾引号）；INCLUDE/LIB 保持 Windows 格式供 cl.exe 使用
-            grep -aE '^[A-Za-z_][A-Za-z0-9_]*=' msvc_env.raw | grep -av '^PATH=' \
-              | awk -F= '{ v=substr($0, length($1)+2); sub(/\r$/, "", v); gsub(/\047/, "\047\\\\\047\047", v); printf "export %s=\047%s\047\n", $1, v }' \
-              > msvc_exports.sh
-            source msvc_exports.sh
-            # PATH 单独转成 MSYS 冒号格式（分号格式 bash 无法用于命令查找）
-            WINPATH=$(grep -a '^PATH=' msvc_env.raw | head -1 | cut -d= -f2- | tr -d '\r')
-            export PATH="$(printf '%s' "$WINPATH" | tr ';' '\n' | sed '/^$/d' | cygpath -u -f - | paste -sd: -):$PATH"
-            command -v cl.exe >/dev/null 2>&1 || { echo "::error::MSVC 环境导入失败（cl.exe 不在 PATH）"; exit 1; }
-            cl.exe 2>&1 | head -1 || true
-          fi
-          args=(--bundles "${{ matrix.bundles }}" --config '{"build":{"beforeBuildCommand":""}}')
-          [ -n "${{ matrix.tauri_target }}" ] && args+=(--target "${{ matrix.tauri_target }}")
-          frontend/node_modules/.bin/tauri build "${args[@]}"
-
-      - name: 收集安装包
-        shell: bash
-        run: |
+          set -euo pipefail
+          stage="build/$(printf '%s' '${{ matrix.target }}' | tr '/' '-')"
           mkdir -p dist
-          find src-tauri/target -path '*/bundle/*' -type f \
-            \( -name '*.msi' -o -name '*.dmg' -o -name '*.AppImage' \
-               -o -name '*.deb' -o -name '*.rpm' \) \
-            -exec cp -v {} dist/ \;
+          shopt -s nullglob
+          for f in "$stage"/*.dmg "$stage"/*-setup-*.exe "$stage"/*.deb "$stage"/*.rpm; do
+            [ -f "$f" ] && cp -v "$f" dist/
+          done
+          if [ -n "${MYGO_UPDATER_PRIVATE_KEY:-}" ]; then
+            # 更新归档、增量与清单：应用更新器读取 releases/latest/download/update-<target>.json
+            for f in "$stage"/*.tar.gz "$stage"/update-*.json "$stage"/*.delta; do
+              [ -f "$f" ] && cp -v "$f" dist/
+            done
+            ls "$stage"/update-*.json >/dev/null 2>&1 || {
+              echo "::error::已配置更新签名密钥，但 $stage 没有生成 update-*.json 清单"; exit 1;
+            }
+          else
+            echo "::notice::未配置 MYGO_UPDATER_PRIVATE_KEY：只上传安装程序，不含更新归档/清单。"
+          fi
+
+          # 旧版 Tauri 的资产名（GitHub 会把空格换成点），保留同名副本让旧链接继续可用
+          case '${{ matrix.id }}' in
+            macos-universal)
+              cp -v "$stage/pixiv-tool-$VERSION.dmg" "dist/Pixiv.Tool_${VERSION}_universal.dmg"
+              ;;
+            macos-arm64)
+              cp -v "$stage/pixiv-tool-$VERSION-arm64.dmg" "dist/Pixiv.Tool_${VERSION}_aarch64.dmg"
+              ;;
+            linux-amd64)
+              cp -v "$stage/pixiv-tool_${VERSION}_amd64.deb" "dist/Pixiv.Tool_${VERSION}_amd64.deb"
+              ;;
+            linux-arm64)
+              cp -v "$stage/pixiv-tool_${VERSION}_arm64.deb" "dist/Pixiv.Tool_${VERSION}_arm64.deb"
+              ;;
+          esac
+
           [ -n "$(ls -A dist)" ] || { echo "::error::未找到任何安装包产物"; exit 1; }
           ls -la dist/
 
@@ -237,7 +197,7 @@ jobs:
     name: 发布 Release（幂等覆盖）
     needs: build
     runs-on: ubuntu-22.04
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
 
@@ -273,18 +233,32 @@ jobs:
             --target "$GITHUB_SHA" \
             --title "Pixiv Tool v$VERSION" \
             --notes-file "$BODY" \
+            --latest \
             dist/*
           ASSETS=$(gh release view "$TAG" --json assets --jq '.assets[].name')
 
-          link() { # link <资产名正则（扩展正则，子串匹配）> <链接文字>；无匹配给 —
-            local f
-            f=$(printf '%s\n' "$ASSETS" | grep -E -- "$1" | head -1 || true)
-            if [ -n "$f" ]; then
-              printf '[%s](%s/%s)' "$2" "$BASE" "$(printf '%s' "$f" | sed 's/ /%20/g')"
+          link() { # link <完整资产名> <链接文字>；资产不存在时给 —
+            if printf '%s\n' "$ASSETS" | grep -Fqx -- "$1"; then
+              printf '[%s](%s/%s)' "$2" "$BASE" "$1"
             else
               printf '—'
             fi
           }
+
+          # MyGo 的产物名（slug=pixiv-tool）；更新后的版本号由 -version 注入
+          WIN_X64="pixiv-tool-setup-$VERSION-amd64.exe"
+          WIN_ARM64="pixiv-tool-setup-$VERSION-arm64.exe"
+          MAC_UNIVERSAL="pixiv-tool-$VERSION.dmg"
+          MAC_ARM64="pixiv-tool-$VERSION-arm64.dmg"
+          DEB_X64="pixiv-tool_${VERSION}_amd64.deb"
+          DEB_ARM64="pixiv-tool_${VERSION}_arm64.deb"
+          RPM_X64="pixiv-tool-${VERSION}-1.x86_64.rpm"
+          RPM_ARM64="pixiv-tool-${VERSION}-1.aarch64.rpm"
+          # 旧版 Tauri 资产名的副本（Windows MSI 无等效副本）
+          OLD_MAC_UNIVERSAL="Pixiv.Tool_${VERSION}_universal.dmg"
+          OLD_MAC_ARM64="Pixiv.Tool_${VERSION}_aarch64.dmg"
+          OLD_DEB_X64="Pixiv.Tool_${VERSION}_amd64.deb"
+          OLD_DEB_ARM64="Pixiv.Tool_${VERSION}_arm64.deb"
 
           {
             cat "$BODY"
@@ -293,22 +267,28 @@ jobs:
             echo
             echo "| 架构 | Windows | macOS | Linux |"
             echo "| --- | --- | --- | --- |"
-            printf '| x86-64 (64-bit) | %s | %s | %s · %s · %s |\n' \
-              "$(link '_x64_' MSI)" \
-              "$(link 'universal\.dmg' '通用 DMG')" \
-              "$(link 'amd64\.AppImage' AppImage)" \
-              "$(link '_amd64\.deb' deb)" \
-              "$(link 'x86_64\.rpm' rpm)"
-            printf '| ARM64 | %s | %s | %s · %s · %s |\n' \
-              "$(link '_arm64_' MSI)" \
-              "$(link 'aarch64\.dmg' DMG)" \
-              "$(link '(arm64|aarch64)\.AppImage' AppImage)" \
-              "$(link '_arm64\.deb' deb)" \
-              "$(link 'aarch64\.rpm' rpm)"
+            printf '| x86-64 (64-bit) | %s | %s | %s · %s |\n' \
+              "$(link "$WIN_X64" EXE)" \
+              "$(link "$MAC_UNIVERSAL" '通用 DMG')" \
+              "$(link "$DEB_X64" deb)" \
+              "$(link "$RPM_X64" rpm)"
+            printf '| ARM64 | %s | %s | %s · %s |\n' \
+              "$(link "$WIN_ARM64" EXE)" \
+              "$(link "$MAC_ARM64" DMG)" \
+              "$(link "$DEB_ARM64" deb)" \
+              "$(link "$RPM_ARM64" rpm)"
             echo
-            echo "macOS 通用 DMG 同时支持 Intel 与 Apple Silicon（Intel 机器用它即可），ARM64 一行另给 Apple Silicon 专用包。"
+            echo "macOS 通用 DMG 同时支持 Intel 与 Apple Silicon；ARM64 一行另给 Apple Silicon 专用包。"
+            echo "Linux 包要求 GTK 4.14+ 与 WebKitGTK 6.0；AppImage 已不再产出，请使用 deb / rpm。"
             echo
-            echo "安装包未做代码签名：macOS 首次打开需右键 → 打开；Windows SmartScreen 提示属正常现象。"
+            echo "安装包未做代码签名：macOS 使用 ad hoc 签名，首次打开需右键 → 打开；Windows SmartScreen 提示属正常现象。"
+            echo
+            echo "### 从旧版（Tauri）升级"
+            echo
+            echo "- **Windows**：旧版是 MSI 安装，新版只提供 NSIS 安装程序，安装位置也从 Program Files 改为当前用户的 %LOCALAPPDATA%\\Programs。请在「设置 > 应用」卸载旧版后运行上表的 EXE；旧版不会自动更新到新版。"
+            echo "- **macOS**：旧链接仍可用，旧命名的安装包副本附带在本 Release：$(link "$OLD_MAC_UNIVERSAL" '旧名通用 DMG') · $(link "$OLD_MAC_ARM64" '旧名 Apple Silicon DMG')。"
+            echo "- **Linux（deb）**：旧命名的包副本：$(link "$OLD_DEB_X64" '旧名 amd64 deb') · $(link "$OLD_DEB_ARM64" '旧名 arm64 deb')；RPM 命名与旧版一致，无需副本。"
+            echo "- 旧版用户手动安装新版后，后续版本可由应用内自动更新（Linux 通过 deb/rpm 安装的应用除外：包管理器管理的目录下应用内更新不可用，请继续用系统包管理器升级）。"
           } > release-notes.md
 
           cat release-notes.md

@@ -10,23 +10,23 @@ function Show-Help {
 Usage: ./dev.ps1 <command>
        ./dev.ps1 -h | --help
 
-  dev [start|stop|restart]       Desktop dev service (default: start)
-  frontend [start|stop|restart]  Vite service on 9961 (default: start)
-  build [release|debug]   Package installers; default: release
+  dev [start|stop|restart]       Desktop dev service (mygo dev; default: start)
+  frontend [start|stop|restart]  Vite service on 9961 (bun; default: start)
+  build [release|debug]   Package installers with mygo build; default: release
   install                 Install frontend dependencies (frozen lockfile)
-  check                   Frontend type check/build + cargo check
-  test                    Rust unit and integration tests (offline)
-  test-live               Live pixiv API tests (needs a local login; serial)
+  check                   Frontend type check/build + mygo doctor/vet
+  test                    Go unit and integration tests (offline)
+  test-live               Live pixiv API tests (PIXIV_LIVE_FP/PIXIV_LIVE_PIXIV=1; serial)
+  test-ui                 Frontend acceptance pages batch (Vite dev + headless Chrome)
   logs [app|COMMAND] [-f]  Last 100 lines; -f/--follow watches new lines
-                          COMMAND: dev, frontend, build, install, check, test, test-live
+                          COMMAND: dev, frontend, build, install, check, test, test-live, test-ui
 
 No arguments show help. Extra/unknown arguments are errors (exit 2).
 Commands run from the repository, regardless of your current directory.
 Console logs: .dev/logs/<command>.log (overwritten on each invocation).
 App logs: data/logs/app.log (debug/dev data only).
-Windows: auto-configure MSVC, Visual Studio and LLVM. Set LIBCLANG_PATH
-or VSINSTALLDIR to override discovery. Services run in the background.
-Use stop to end services; logs COMMAND -f watches their output.
+Requires Go 1.27+ (the mygo CLI comes from go.mod's tool directive) and Bun in PATH.
+Services run in the background; use stop to end services; logs COMMAND -f watches output.
 Examples: ./dev.ps1 dev start; ./dev.ps1 frontend restart; ./dev.ps1 dev stop
 '@ | Write-Host
 }
@@ -37,68 +37,14 @@ function Require-Command([string]$name) {
     }
 }
 
-function Initialize-Rust {
-    Require-Command cargo
-    if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) { return }
-    Require-Command rustup
-    # 固定基线（计划 §12 / ADR 0019）：显式指定 1.99.1 的 MSVC 工具链，
-    # 不让 stable 标签静默漂移；版本与仓库根 rust-toolchain.toml 一致。
-    $env:RUSTUP_TOOLCHAIN = '1.99.1-x86_64-pc-windows-msvc'
-    $toolchains = & rustup toolchain list
-    if ($LASTEXITCODE -ne 0) { throw 'Cannot list Rust toolchains.' }
-    if (-not ($toolchains -match '^1\.99\.1-x86_64-pc-windows-msvc(?:\s|$)')) {
-        throw 'Run: rustup toolchain install 1.99.1-x86_64-pc-windows-msvc'
-    }
-    if (-not $env:LIBCLANG_PATH) {
-        $candidates = @(
-            "$env:USERPROFILE/scoop/apps/llvm/current/bin",
-            "$env:ProgramFiles/LLVM/bin"
-        )
-        $env:LIBCLANG_PATH = $candidates | Where-Object {
-            Test-Path -LiteralPath (Join-Path $_ 'libclang.dll')
-        } | Select-Object -First 1
-    }
-    if (-not $env:LIBCLANG_PATH -or -not (Test-Path -LiteralPath (Join-Path $env:LIBCLANG_PATH 'libclang.dll'))) {
-        throw 'Set LIBCLANG_PATH to the LLVM bin directory containing libclang.dll.'
-    }
-    $env:CMAKE_GENERATOR = 'Visual Studio 17 2022'
-    # vcvars expands PATH inside cmd.exe (8191-character command-line limit).
-    # Keep inherited tool directories once, including an already initialized VS shell.
-    foreach ($name in @('PATH', 'INCLUDE', 'LIB', 'LIBPATH', '__VSCMD_PREINIT_PATH')) {
-        $value = [Environment]::GetEnvironmentVariable($name, 'Process')
-        if ($value) {
-            $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
-            $entries = @($value.Split(';') | Where-Object { $seen.Add($_.TrimEnd([char[]]@('\', '/'))) })
-            [Environment]::SetEnvironmentVariable($name, ($entries -join ';'), 'Process')
+function Initialize-Tools {
+    if (-not (Get-Command go -ErrorAction SilentlyContinue) -and $env:GOROOT) {
+        $bin = Join-Path $env:GOROOT 'bin'
+        if (Test-Path -LiteralPath (Join-Path $bin 'go.exe')) {
+            $env:PATH = "$bin;$env:PATH"
         }
     }
-    Require-Command cmake
-    if ($env:VSCMD_ARG_TGT_ARCH -eq 'x64' -and $env:VCToolsInstallDir -and $env:WindowsSdkDir -and $env:LIB -and $env:VSINSTALLDIR -and
-        $env:VCToolsInstallDir.StartsWith($env:VSINSTALLDIR.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase)) {
-        $tools = Join-Path $env:VCToolsInstallDir 'bin/Hostx64/x64'
-        if ((Test-Path -LiteralPath (Join-Path $tools 'cl.exe')) -and (Test-Path -LiteralPath (Join-Path $tools 'link.exe'))) {
-            return
-        }
-    }
-    # Import the complete VS environment, not just link.exe's directory.
-    if ($env:VSINSTALLDIR) {
-        $vs = $env:VSINSTALLDIR
-    } else {
-        $vswhere = "${env:ProgramFiles(x86)}/Microsoft Visual Studio/Installer/vswhere.exe"
-        if (-not (Test-Path -LiteralPath $vswhere)) { throw 'Install Visual Studio 2022 C++ Build Tools (vswhere missing).' }
-        $vs = & $vswhere -latest -version '[17.0,18.0)' -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
-        if ($LASTEXITCODE -ne 0 -or -not $vs) { throw 'Visual Studio 2022 C++ Build Tools not found.' }
-    }
-    $vcvars = Join-Path $vs 'VC/Auxiliary/Build/vcvars64.bat'
-    if (-not (Test-Path -LiteralPath $vcvars)) { throw "Missing VS environment script: $vcvars" }
-    $environment = & $env:ComSpec /d /c "call `"$vcvars`" >nul && set"
-    if ($LASTEXITCODE -ne 0) { throw 'Cannot initialize the Visual Studio environment.' }
-    foreach ($line in $environment) {
-        if ($line -match '^([^=]+)=(.*)$') {
-            [Environment]::SetEnvironmentVariable($matches[1], $matches[2], 'Process')
-        }
-    }
-    Require-Command cmake
+    Require-Command go
 }
 
 function Invoke-Logged([string]$executable, [string[]]$arguments, [string]$directory) {
@@ -135,7 +81,7 @@ function Get-ServiceRecord([string]$name) {
     }
     $line = "$($process.CommandLine)".Replace('\', '/')
     if ($record.external) {
-        if ($line -notmatch 'vite/bin/vite\.js') { throw "Refusing to stop changed process $($record.pid)." }
+        if ($line -notmatch 'vite') { throw "Refusing to stop changed process $($record.pid)." }
         $verified = Get-FrontendProcess
         if (-not $verified -or $verified.ProcessId -ne $record.pid) { throw 'Adopted frontend no longer matches this repository.' }
     } elseif ($line.IndexOf("$root/dev.ps1".Replace('\', '/'), [StringComparison]::OrdinalIgnoreCase) -lt 0 -or $line -notmatch "__run $name(?:\s|$)") {
@@ -159,11 +105,14 @@ function Get-FrontendProcess {
     if ($listeners.Count -eq 0) { return $null }
     if ($listeners.Count -ne 1) { throw 'Port 9961 has multiple owners; refusing to manage it.' }
     $process = Get-CimInstance Win32_Process -Filter "ProcessId=$($listeners[0])"
-    if (-not $process -or "$($process.CommandLine)".Replace('\', '/') -notmatch 'vite/bin/vite\.js') {
+    # Bun runs Vite in-process, so the command line may name vite.js, a .bin/vite
+    # shim or only bun; the served sources below are the real identity check.
+    if (-not $process -or "$($process.CommandLine)" -notmatch 'vite') {
         throw "Port 9961 belongs to another program (PID $($listeners[0])); refusing to stop it."
     }
-    # Vite started through pnpm can have only relative paths in its command line.
-    # Verify both its served source and access to this repository's package file.
+    # Vite started through a package manager can have only relative paths in its
+    # command line. Verify both its served source and access to this repository's
+    # package file.
     $response = Invoke-WebRequest 'http://localhost:9961/src/main.ts' -UseBasicParsing -TimeoutSec 3
     if ($response.Content -notmatch 'sourceMappingURL=data:application/json;base64,([A-Za-z0-9+/=]+)') {
         throw 'Port 9961 is not a verifiable repository Vite server.'
@@ -228,7 +177,7 @@ function Start-ServiceWorker([string]$name, [bool]$ownsFrontend = $false) {
         if ((Get-Date) -ge $deadline) { Stop-ServiceTree $name; throw "$name initialization timed out; see .dev/logs/$name.log." }
     } while ($true)
     Write-Host "Started $name (PID $($worker.Id)). Log: .dev/logs/$name.log"
-    if ($name -eq 'dev') { Write-Host 'Toolchain initialized; the Tauri window opens after Rust builds. Watch: ./dev.ps1 logs dev -f' }
+    if ($name -eq 'dev') { Write-Host 'Toolchain initialized; the app window opens after Go builds. Watch: ./dev.ps1 logs dev -f' }
 }
 
 function Start-ManagedService([string]$name) {
@@ -240,13 +189,9 @@ function Start-ManagedService([string]$name) {
         Write-Host "frontend is already running (adopted repository Vite PID $($vite.ProcessId))."
         return
     }
-    Require-Command pnpm
+    Require-Command bun
     if ($name -eq 'dev') {
-        # Initialize VS only inside the isolated worker, never in the caller's shell.
-        Require-Command cargo
-        Require-Command rustup
-        Require-Command cmake
-        if (-not (Test-Path -LiteralPath (Join-Path $root 'frontend/node_modules/.bin/tauri.cmd'))) { throw 'Local Tauri CLI missing. Run ./dev.ps1 install first.' }
+        Initialize-Tools
         $frontendRecord = Get-ServiceRecord 'frontend'
         $ownsFrontend = -not $vite -and -not $frontendRecord
         Start-ManagedService 'frontend'
@@ -282,7 +227,7 @@ if ($cliArgs.Count -eq 0 -or ($cliArgs.Count -eq 1 -and $cliArgs[0] -cin @('-h',
     exit 0
 }
 $command = $cliArgs[0]
-$valid = @('dev', 'frontend', 'build', 'install', 'check', 'test', 'test-live', 'logs')
+$valid = @('dev', 'frontend', 'build', 'install', 'check', 'test', 'test-live', 'test-ui', 'logs')
 $invalid = $command -cnotin $valid
 $mode = 'release'
 $source = 'app'
@@ -304,7 +249,7 @@ if ($command -cin @('dev', 'frontend')) {
     }
     if ($rest.Count -gt 1) { $invalid = $true }
     if ($rest.Count -eq 1) { $source = $rest[0] }
-    if ($source -cnotin @('app', 'dev', 'frontend', 'build', 'install', 'check', 'test', 'test-live')) { $invalid = $true }
+    if ($source -cnotin @('app', 'dev', 'frontend', 'build', 'install', 'check', 'test', 'test-live', 'test-ui')) { $invalid = $true }
 } elseif ($cliArgs.Count -ne 1) {
     $invalid = $true
 }
@@ -333,35 +278,39 @@ try {
     [IO.File]::WriteAllText($script:logPath, '', [Text.UTF8Encoding]::new($false))
     Write-Host "Log: $script:logPath"
     $frontend = Join-Path $root 'frontend'
-    $backend = Join-Path $root 'src-tauri'
-    if ($command -cin @('dev', 'frontend', 'build', 'install', 'check')) { Require-Command pnpm }
-    if ($command -cin @('dev', 'build', 'check', 'test', 'test-live')) { Initialize-Rust }
-    $tauri = Join-Path $frontend 'node_modules/.bin/tauri'
-    if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT) { $tauri += '.cmd' }
-    if ($command -cin @('dev', 'build') -and -not (Test-Path -LiteralPath $tauri)) { throw 'Local Tauri CLI missing. Run ./dev.ps1 install first.' }
+    if ($command -cin @('dev', 'frontend', 'build', 'install', 'check')) { Require-Command bun }
+    if ($command -cin @('dev', 'build', 'check', 'test', 'test-live')) { Initialize-Tools }
+    if ($command -ceq 'test-ui') { Require-Command node }
     switch -CaseSensitive ($command) {
         'dev' {
-            # A file avoids cmd.exe stripping quotes from inline JSON on PS 5.1.
-            $devConfig = Join-Path $root '.dev/tauri-dev.json'
-            [IO.File]::WriteAllText($devConfig, '{"build":{"beforeDevCommand":""}}', [Text.UTF8Encoding]::new($false))
+            # Vite is managed by this script (frontend service), so mygo dev only
+            # builds and launches the app; it still waits for devUrl to answer.
             [IO.File]::WriteAllText((Join-Path $root '.dev/pids/dev.ready'), "$PID")
-            Invoke-Logged $tauri @('dev', '--config', $devConfig) $root
+            Invoke-Logged 'go' @('tool', 'mygo', 'dev', '-skip-dev-command') $root
         }
-        'frontend' { Invoke-Logged 'pnpm' @('dev') $frontend }
+        'frontend' { Invoke-Logged 'bun' @('run', 'dev') $frontend }
         'build' {
-            $buildArgs = @('build')
-            if ($mode -ceq 'debug') { $buildArgs += '--debug' }
-            Invoke-Logged $tauri $buildArgs $root
+            $buildArgs = @('tool', 'mygo', 'build')
+            if ($mode -ceq 'debug') { $buildArgs += '-debug' }
+            Invoke-Logged 'go' $buildArgs $root
         }
-        'install' { Invoke-Logged 'pnpm' @('install', '--frozen-lockfile') $frontend }
+        'install' { Invoke-Logged 'bun' @('install', '--frozen-lockfile') $frontend }
         'check' {
-            Invoke-Logged 'pnpm' @('build') $frontend
-            Invoke-Logged 'cargo' @('check', '--locked') $backend
+            Invoke-Logged 'bun' @('run', 'build') $frontend
+            Invoke-Logged 'go' @('tool', 'mygo', 'doctor') $root
+            Invoke-Logged 'go' @('tool', 'mygo', 'vet') $root
         }
-        'test' { Invoke-Logged 'cargo' @('test', '--locked') $backend }
+        'test' { Invoke-Logged 'go' @('test', '-count=1', './...') $root }
         # Live pixiv API tests: slow + network + real login state, so opt-in.
-        # Serial (test-threads=1) keeps the shared session under pixiv rate limits.
-        'test-live' { Invoke-Logged 'cargo' @('test', '--locked', '--test', 'pixiv_api', '--', '--ignored', '--test-threads=1') $backend }
+        # Package and test parallelism get pinned to 1 to keep the shared session
+        # under pixiv rate limits.
+        'test-live' {
+            $env:PIXIV_LIVE_FP = '1'
+            $env:PIXIV_LIVE_PIXIV = '1'
+            Invoke-Logged 'go' @('test', '-count=1', '-p', '1', '-parallel', '1', '-timeout', '30m', '-v', '-run', '^TestLive', './...') $root
+        }
+        # Acceptance pages: Vite dev server in frontend/ + headless Chrome.
+        'test-ui' { Invoke-Logged 'node' @('tests/run.mjs', '--dev') $frontend }
     }
     exit 0
 } catch {
