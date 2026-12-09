@@ -162,8 +162,12 @@ func TestThreeProtocolsTwoRoundToolLoop(t *testing.T) {
 
 	results := make(map[Format][][]Event, len(parityPaths))
 	for format := range parityPaths {
+		model := "mock-model"
+		if format == FormatChatCompletions {
+			model = "commandcode/reflection/beam-contributor:free"
+		}
 		client, err := New(Options{
-			Format: format, Endpoint: server.URL + parityPaths[format], Model: "mock-model",
+			Format: format, Endpoint: server.URL + parityPaths[format], Model: model,
 			APIKey: "test-key", Timeout: 10 * time.Second, IdleTimeout: 5 * time.Second,
 		})
 		if err != nil {
@@ -203,6 +207,13 @@ func TestThreeProtocolsTwoRoundToolLoop(t *testing.T) {
 			Tools:     []Tool{addTool()},
 			MaxTokens: new(uint64(4096)),
 		}
+		if format == FormatChatCompletions {
+			for _, event := range first {
+				if event.Kind == EventReasoningDelta {
+					request.Messages[1].Reasoning += event.Text
+				}
+			}
+		}
 		if format == FormatResponses {
 			request.Store = new(false)
 			request.Reasoning = &Reasoning{Effort: "medium"}
@@ -237,6 +248,9 @@ func TestThreeProtocolsTwoRoundToolLoop(t *testing.T) {
 		t.Fatalf("Chat 第二轮消息数量不符：%v", messages)
 	}
 	assistant := asObject(messages[1])
+	if assistant["reasoning_content"] != "plan" {
+		t.Fatalf("Command Code 第二轮未原样回传思考文本：%v", assistant)
+	}
 	calls := asArray(assistant["tool_calls"])
 	if len(calls) != 1 || asObject(calls[0])["id"] != "call_1" {
 		t.Fatalf("Chat 第二轮未回传工具调用：%v", assistant)

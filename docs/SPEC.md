@@ -511,6 +511,8 @@ Job 身份 = 作品 + 原文版本 + 目标语言；内置资源版本与设置�
   `internal/llm` 统一解析 SSE 增量：正文 / 思考二分类、工具参数增量、tool call ID 与结果配对、
   推理签名 / 不透明续传字段按协议保留；Responses 的推理项在下一轮按原样回放，Anthropic
   的 thinking 块在工具循环中重建；`redacted_thinking` 暂未建模（残余差异）。
+  Chat Completions 下，Command Code Reflection 的每条助手历史消息都会携带
+  `reasoning_content`，保留模型返回的思考原文供工具调用后的下一轮请求使用。
 - **持久化与失败不发布**：每个 Job 独占 `data/translations/v2/<novel_id>/<job_id>/` 目录，
   原文、分块、草稿、审查、整体复核、会话、检查点与临时文件全部落在其中；所有产物
   「临时文件 + rename」原子提交，草稿 / 审查带版本并拒绝版本回退。覆盖、顺序、重复、空值、

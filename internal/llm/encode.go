@@ -84,7 +84,7 @@ func encodeRequestBody(format Format, defaultModel string, req Request, stream b
 	body["stream"] = stream
 	switch format {
 	case FormatChatCompletions:
-		body["messages"] = chatMessages(req)
+		body["messages"] = chatMessages(model, req)
 		if req.Store != nil {
 			body["store"] = *req.Store
 		} else {
@@ -260,7 +260,12 @@ func chatToolChoice(choice *ToolChoice) any {
 	}
 }
 
-func chatMessages(req Request) []any {
+func chatMessages(model string, req Request) []any {
+	requiresReasoning := strings.HasPrefix(model, "commandcode/reflection/")
+	reasoningField := req.ReasoningField
+	if requiresReasoning && reasoningField == "" {
+		reasoningField = "reasoning_content"
+	}
 	messages := make([]any, 0, len(req.Messages)+1)
 	if req.System != "" {
 		messages = append(messages, map[string]any{"role": "system", "content": req.System})
@@ -280,8 +285,8 @@ func chatMessages(req Request) []any {
 			if message.Text != "" {
 				wire["content"] = message.Text
 			}
-			if req.ReasoningField != "" && message.Reasoning != "" {
-				wire[req.ReasoningField] = message.Reasoning
+			if reasoningField != "" && (requiresReasoning || message.Reasoning != "") {
+				wire[reasoningField] = message.Reasoning
 			}
 			if len(message.ToolCalls) > 0 {
 				calls := make([]any, 0, len(message.ToolCalls))

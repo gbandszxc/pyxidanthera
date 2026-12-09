@@ -473,7 +473,7 @@ func TestChatIgnoresProviderItems(t *testing.T) {
 		Model: "m",
 		Messages: []Message{
 			{Role: RoleUser, Text: "hi"},
-			{Role: RoleAssistant, ProviderItems: []jsontextValue{item}, ToolCalls: []ToolCall{
+			{Role: RoleAssistant, Reasoning: "thought", ProviderItems: []jsontextValue{item}, ToolCalls: []ToolCall{
 				{ID: "call_1", Name: "add", Arguments: `{}`},
 			}},
 		},
@@ -482,7 +482,7 @@ func TestChatIgnoresProviderItems(t *testing.T) {
 	messages := asArray(body["messages"])
 	assistant := asObject(messages[1])
 	if _, present := assistant["reasoning_content"]; present {
-		t.Fatalf("Chat 不应读取 ProviderItems：%v", assistant)
+		t.Fatalf("普通 Chat 模型不应默认回放推理：%v", assistant)
 	}
 	if _, present := body["include"]; present {
 		t.Fatalf("Chat 不应注入 include：%v", body["include"])
