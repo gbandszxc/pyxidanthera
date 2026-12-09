@@ -6,12 +6,7 @@ import (
 	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
-	"net/http"
-	"net/url"
-	"slices"
-	"sort"
 	"strings"
 	"time"
 	"unicode"
@@ -501,41 +496,11 @@ func (s *Translation) Models(ctx context.Context, probe contract.TranslationProb
 	if err != nil {
 		return nil, err
 	}
-	modelsURL, err := translationModelsEndpoint(probe.APIURL, format)
-	if err != nil {
-		return nil, err
-	}
-	// 与 Rust 一致：获取模型列表固定 30 秒超时，与设置里的翻译超时无关。
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, modelsURL, nil)
-	if err != nil {
-		return nil, errors.New("翻译 API URL 无效")
-	}
-	applyTranslationProbeAuth(request, format, key, modelsURL)
-	response, err := s.doer().Do(request)
-	if err != nil {
-		return nil, errors.New("无法获取模型列表，请检查 URL 和网络，或手动填写模型 ID")
-	}
-	defer response.Body.Close()
-	if response.StatusCode < 200 || response.StatusCode > 299 {
-		return nil, fmt.Errorf(
-			"翻译服务返回 HTTP %d：%s；部分服务不提供 /models 列表，可手动填写模型 ID",
-			response.StatusCode, translationHTTPStatusHint(response.StatusCode),
-		)
-	}
-	raw, err := io.ReadAll(io.LimitReader(response.Body, translationMaxTextBytes+1))
-	if err != nil {
-		return nil, errors.New("读取翻译响应失败")
-	}
-	if len(raw) > translationMaxTextBytes {
-		return nil, errors.New("翻译响应过大")
-	}
-	var root any
-	if err := jsonv2.Unmarshal(raw, &root); err != nil {
-		return nil, errors.New("翻译服务返回格式无效")
-	}
-	return parseTranslationModels(root)
+	return llm.ListModels(ctx, s.doer(), llm.ModelListOptions{
+		Format:  format,
+		BaseURL: probe.APIURL,
+		APIKey:  key,
+	})
 }
 
 // Test 用设置草稿检测翻译接口是否可用；失败返回中文错误。
@@ -548,97 +513,19 @@ func (s *Translation) Test(ctx context.Context, probe contract.TranslationProbe)
 	if err != nil {
 		return err
 	}
-	if strings.TrimSpace(probe.Model) == "" {
+	model := strings.TrimSpace(probe.Model)
+	if model == "" {
 		return errors.New("请先填写或选择模型 ID")
 	}
-	endpoint, err := llm.CompletionEndpoint(probe.APIURL, format)
-	if err != nil {
-		return err
-	}
-	client, err := llm.New(llm.Options{
-		Format:      format,
-		Endpoint:    endpoint,
-		Model:       probe.Model,
-		APIKey:      key,
-		Timeout:     time.Duration(timeout) * time.Second,
-		IdleTimeout: time.Duration(timeout) * time.Second,
-		Session:     llm.SessionID(translationProbeSessionSeed),
-		HTTPClient:  s.doer(),
+	return llm.TestConnection(ctx, s.doer(), llm.ConnectionOptions{
+		Format:  format,
+		BaseURL: probe.APIURL,
+		Model:   model,
+		APIKey:  key,
+		Timeout: time.Duration(timeout) * time.Second,
+		Extra:   extra,
 	})
-	if err != nil {
-		return err
-	}
-
-	// 提示词与用户输入逐字对照 Rust `translation_test`；`json!("…").to_string()`
-	// 会把用户文本包成带引号的 JSON 字符串，故这里同样保留首尾引号。
-	const systemPrompt = `这是连接检测。仅返回 JSON 对象 {"ok":true}，不输出其他文字。`
-	userText := `"请确认服务可用。"`
-	defaults := llm.RequestDefaults(extra, format, len([]rune(systemPrompt))+len([]rune(userText)))
-	storeFalse := false
-	request := llm.Request{
-		System:           systemPrompt,
-		Messages:         []llm.Message{{Role: llm.RoleUser, Text: userText}},
-		MaxTokens:        defaults.MaxTokens,
-		AdditionalParams: defaults.AdditionalParams,
-	}
-	if format != llm.FormatAnthropic {
-		// Rust request_body 对 Chat / Responses 显式下发 store:false。
-		request.Store = &storeFalse
-	}
-	stream, err := client.Stream(ctx, request)
-	if err != nil {
-		return translationProbeError(err, timeout)
-	}
-	defer stream.Close()
-
-	var text strings.Builder
-	var usage llm.Usage
-	hasUsage := false
-	done := false
-	for {
-		event, nextErr := stream.Next()
-		if errors.Is(nextErr, io.EOF) {
-			break
-		}
-		if nextErr != nil {
-			return translationProbeError(nextErr, timeout)
-		}
-		switch event.Kind {
-		case llm.EventTextDelta:
-			if text.Len()+len(event.Text) > translationMaxTextBytes {
-				return errors.New("翻译响应过大")
-			}
-			text.WriteString(event.Text)
-		case llm.EventUsage:
-			usage = event.Usage
-			hasUsage = true
-		case llm.EventDone:
-			done = true
-		}
-	}
-	if !done {
-		return errors.New("翻译响应流中断（长请求可能被网络切断），请重试本页翻译")
-	}
-	if hasUsage {
-		slog.Info("连接检测 token 用量",
-			"input", usage.Input, "output", usage.Output, "total", usage.Input+usage.Output)
-	}
-	result, err := parseTranslationModelJSON(text.String())
-	if err != nil {
-		return err
-	}
-	object, _ := result.(map[string]any)
-	if ok, _ := object["ok"].(bool); !ok {
-		return errors.New("服务已响应，但未返回预期 JSON，请调整高级配置或更换模型")
-	}
-	return nil
 }
-
-// translationProbeSessionSeed 是探测请求的固定会话种子（与 Rust 相同）。
-const translationProbeSessionSeed = "pixiv-tool-probe"
-
-// translationMaxTextBytes 是单次模型响应正文上限（与 Rust 相同，4 MB）。
-const translationMaxTextBytes = 4_000_000
 
 // doer 返回探测用 HTTP 传输：默认系统代理、禁跟重定向。
 func (s *Translation) doer() llm.Doer {
@@ -717,175 +604,21 @@ func (s *Translation) probeAPIKey(draft *string) (string, error) {
 	return key, nil
 }
 
-// translationProbeTimeout 把草稿超时收敛到合法区间：0 视为设置页默认值。
-func translationProbeTimeout(seconds int64) int64 {
-	if seconds == 0 {
-		seconds = config.DefaultTranslationTimeoutSeconds
+// translationProbeTimeout 把草稿超时收敛到合法区间（Rust
+// `translation_timeout_seconds`）：字段省略（nil）用设置页默认 600 秒；显式 0
+// 与越界值一律夹到下限 / 上限。
+func translationProbeTimeout(seconds *int64) int64 {
+	value := config.DefaultTranslationTimeoutSeconds
+	if seconds != nil {
+		value = *seconds
 	}
-	if seconds < config.TranslationTimeoutMinSeconds {
-		seconds = config.TranslationTimeoutMinSeconds
+	if value < config.TranslationTimeoutMinSeconds {
+		value = config.TranslationTimeoutMinSeconds
 	}
-	if seconds > config.TranslationTimeoutMaxSeconds {
-		seconds = config.TranslationTimeoutMaxSeconds
+	if value > config.TranslationTimeoutMaxSeconds {
+		value = config.TranslationTimeoutMaxSeconds
 	}
-	return seconds
-}
-
-// translationModelsEndpoint 由完成端点推导 `/models`（Rust `models_url`）：
-// 剥掉当前协议的端点后缀，再拼 `/models`。
-func translationModelsEndpoint(baseURL string, format llm.Format) (string, error) {
-	endpoint, err := llm.CompletionEndpoint(baseURL, format)
-	if err != nil {
-		return "", err
-	}
-	parsed, err := url.Parse(endpoint)
-	if err != nil {
-		return "", errors.New("翻译 API URL 无效")
-	}
-	suffix := format.EndpointSuffix()
-	if suffix == "" || !strings.HasSuffix(parsed.Path, suffix) {
-		return "", errors.New("翻译 API URL 无效")
-	}
-	parsed.Path = strings.TrimSuffix(parsed.Path, suffix) + "/models"
-	parsed.RawPath = ""
-	return parsed.String(), nil
-}
-
-// applyTranslationProbeAuth 按协议设置鉴权头（Rust `authorized`），opencode 系
-// 网关额外带稳定会话标识。
-func applyTranslationProbeAuth(request *http.Request, format llm.Format, key, endpoint string) {
-	if format == llm.FormatAnthropic {
-		request.Header.Set("x-api-key", key)
-		request.Header.Set("anthropic-version", llm.AnthropicVersion)
-	} else {
-		request.Header.Set("authorization", "Bearer "+key)
-	}
-	if name, value, ok := llm.SessionHeaderFor(endpoint, llm.SessionID(translationProbeSessionSeed)); ok {
-		request.Header.Set(name, value)
-	}
-}
-
-// parseTranslationModels 解析 `/models` 响应（Rust `parse_models`）：data 必须是
-// 数组、至多 2000 项；id 过滤后排序去重，空列表报错。
-func parseTranslationModels(root any) ([]string, error) {
-	object, _ := root.(map[string]any)
-	data, ok := object["data"].([]any)
-	if !ok {
-		return nil, errors.New("服务未返回兼容的模型列表，可手动填写模型 ID")
-	}
-	if len(data) > 2000 {
-		return nil, errors.New("模型列表超过 2000 项，请手动填写模型 ID")
-	}
-	models := make([]string, 0, len(data))
-	for _, item := range data {
-		entry, _ := item.(map[string]any)
-		id, ok := entry["id"].(string)
-		if !ok || strings.TrimSpace(id) == "" || len(id) > 256 || translationHasControlRune(id) {
-			continue
-		}
-		models = append(models, id)
-	}
-	sort.Strings(models)
-	models = slices.Compact(models)
-	if len(models) == 0 {
-		return nil, errors.New("服务未返回可选模型，可手动填写模型 ID")
-	}
-	return models, nil
-}
-
-// parseTranslationModelJSON 解析模型输出：去掉可选 ``` 围栏后要求合法 JSON
-// （Rust `parse_model_json`）。
-func parseTranslationModelJSON(text string) (any, error) {
-	trimmed := strings.TrimSpace(text)
-	if strings.HasPrefix(trimmed, "```") {
-		index := strings.Index(trimmed, "\n")
-		if index < 0 {
-			return nil, errors.New("模型 JSON 代码块不完整")
-		}
-		tail, ok := strings.CutSuffix(trimmed[index+1:], "```")
-		if !ok {
-			return nil, errors.New("模型 JSON 代码块不完整")
-		}
-		trimmed = strings.TrimSpace(tail)
-	}
-	var value any
-	if err := jsonv2.Unmarshal([]byte(trimmed), &value); err != nil {
-		return nil, errors.New("模型未返回合法 JSON，请重试或更换模型")
-	}
-	return value, nil
-}
-
-// translationProbeError 把模型客户端错误映射为 Rust v1 探测命令的中文文案。
-func translationProbeError(err error, timeoutSeconds int64) error {
-	var apiErr *llm.Error
-	if errors.As(err, &apiErr) {
-		switch apiErr.Kind {
-		case llm.ErrorHTTP:
-			return fmt.Errorf("翻译服务返回 HTTP %d：%s", apiErr.Status, translationHTTPStatusHint(apiErr.Status))
-		case llm.ErrorStream:
-			if apiErr.Code == "1301" {
-				return errors.New("翻译服务因内容审核拒绝本页（错误码 1301），未保存本次译文")
-			}
-			return errors.New("模型请求失败，请检查模型 ID 与高级 JSON 后重试")
-		case llm.ErrorProtocol:
-			return errors.New("模型未返回合法 JSON，请重试或更换模型")
-		}
-	}
-	if translationIsTimeout(err) {
-		return fmt.Errorf("翻译请求超时（%d 秒），可降低思考深度或调大设置里的翻译超时", timeoutSeconds)
-	}
-	if errors.Is(err, llm.ErrStreamTruncated) {
-		return errors.New("翻译响应流中断（长请求可能被网络切断），请重试本页翻译")
-	}
-	if errors.As(err, &apiErr) {
-		return fmt.Errorf("无法连接翻译服务（%s），请检查 URL 与网络/代理设置", translationTransportHint(err))
-	}
-	return err
-}
-
-// translationIsTimeout 判定超时：ctx 截止或底层 net 错误超时。
-func translationIsTimeout(err error) bool {
-	if errors.Is(err, context.DeadlineExceeded) {
-		return true
-	}
-	var netErr interface{ Timeout() bool }
-	return errors.As(err, &netErr) && netErr.Timeout()
-}
-
-// translationTransportHint 把连接失败归类为可排查的成因（Rust `transport_hint`）。
-func translationTransportHint(err error) string {
-	text := strings.ToLower(err.Error())
-	switch {
-	case strings.Contains(text, "no such host"), strings.Contains(text, "dns"):
-		return "域名解析失败"
-	case strings.Contains(text, "proxy"):
-		return "代理连接失败"
-	case strings.Contains(text, "connection reset"), strings.Contains(text, "reset by peer"):
-		return "连接被重置"
-	case strings.Contains(text, "tls"), strings.Contains(text, "x509"),
-		strings.Contains(text, "certificate"), strings.Contains(text, "handshake"):
-		return "TLS 握手失败"
-	case strings.Contains(text, "connection refused"), strings.Contains(text, "connect"):
-		return "无法建立连接"
-	default:
-		return "连接失败"
-	}
-}
-
-// translationHTTPStatusHint 是状态码 → 排查方向（Rust `http_status_hint`）。
-func translationHTTPStatusHint(status int) string {
-	switch {
-	case status == 401 || status == 403:
-		return "请检查 API Key 是否有效"
-	case status == 404:
-		return "请检查 API URL 与模型 ID"
-	case status == 429:
-		return "请求过于频繁或额度不足，请稍后重试"
-	case status >= 400 && status <= 499:
-		return "请检查模型 ID、高级 JSON 与请求参数"
-	default:
-		return "服务端暂时不可用，请稍后重试"
-	}
+	return value
 }
 
 // translationHasControlRune 报告字符串是否含控制字符（Rust `char::is_control`）。

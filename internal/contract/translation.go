@@ -214,8 +214,9 @@ type TranslationProbe struct {
 	Model string `json:"model,omitempty"`
 	// Format 为空串按默认 chat_completions（Rust serde default 的等价形状）。
 	Format string `json:"format,omitempty"`
-	// TimeoutSeconds 为 0 表示用设置页默认值（Rust serde default 的等价形状）。
-	TimeoutSeconds int64 `json:"timeout_seconds,omitempty"`
+	// TimeoutSeconds 是单请求超时；省略（nil）用设置页默认值，显式值按 Rust
+	// `translation_timeout_seconds` 的夹取规则收敛到合法区间（显式 0 → 下限）。
+	TimeoutSeconds *int64 `json:"timeout_seconds,omitempty"`
 	// Extra 是额外请求参数，缺省为 `{}`。
 	Extra json.RawMessage `json:"extra,omitempty"`
 }

@@ -5,8 +5,6 @@ import (
 	"encoding/json"
 	jsonv2 "encoding/json/v2"
 	"errors"
-	"io"
-	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -18,7 +16,6 @@ import (
 	"github.com/gbandszxc/pixiv-tool/internal/browse"
 	"github.com/gbandszxc/pixiv-tool/internal/config"
 	"github.com/gbandszxc/pixiv-tool/internal/contract"
-	"github.com/gbandszxc/pixiv-tool/internal/llm"
 	"github.com/gbandszxc/pixiv-tool/internal/paths"
 	"github.com/gbandszxc/pixiv-tool/internal/store"
 	"github.com/gbandszxc/pixiv-tool/internal/translation"
@@ -486,126 +483,26 @@ func TestTranslationProbeValidation(t *testing.T) {
 	}
 }
 
-// fakeTranslationDoer 是探测请求的固定传输（不联网）。
-type fakeTranslationDoer struct {
-	respond func(*http.Request) (*http.Response, error)
-}
-
-func (f fakeTranslationDoer) Do(request *http.Request) (*http.Response, error) {
-	return f.respond(request)
-}
-
-// TestTranslationModelsProbe 保护 /models 端点拼接、Bearer 鉴权、模型列表过滤
-// 排序去重与非 2xx 文案。
-func TestTranslationModelsProbe(t *testing.T) {
-	service, _ := newTranslationFixture(t, nil)
-	ctx := context.Background()
-	key := "sk-draft"
-
-	var gotPath, gotAuth string
-	service.httpClient = fakeTranslationDoer{respond: func(request *http.Request) (*http.Response, error) {
-		gotPath = request.URL.Path
-		gotAuth = request.Header.Get("authorization")
-		body := `{"data":[{"id":"zeta"},{"id":"alpha"},{"id":"alpha"},{"id":""},{"id":"bad\u0001"},{"id":7}]}`
-		return &http.Response{
-			StatusCode: 200,
-			Header:     make(http.Header),
-			Body:       io.NopCloser(strings.NewReader(body)),
-		}, nil
-	}}
-	models, err := service.Models(ctx, contract.TranslationProbe{
-		APIURL: "https://models.example.com/v1",
-		Format: "chat_completions",
-		APIKey: &key,
-	})
-	if err != nil {
-		t.Fatalf("Models: %v", err)
+// TestTranslationProbeTimeout 保护草稿超时的 Rust 夹取语义：字段省略（nil）用
+// 设置页默认 600 秒，显式 0 与越界值夹到合法区间。
+func TestTranslationProbeTimeout(t *testing.T) {
+	cases := []struct {
+		name  string
+		input *int64
+		want  int64
+	}{
+		{"缺省", nil, config.DefaultTranslationTimeoutSeconds},
+		{"显式 0", new(int64(0)), config.TranslationTimeoutMinSeconds},
+		{"低于下限", new(int64(10)), config.TranslationTimeoutMinSeconds},
+		{"区间内", new(int64(120)), 120},
+		{"高于上限", new(int64(5000)), config.TranslationTimeoutMaxSeconds},
 	}
-	if gotPath != "/v1/models" {
-		t.Fatalf("请求路径 = %q，期望 /v1/models", gotPath)
-	}
-	if gotAuth != "Bearer sk-draft" {
-		t.Fatalf("Authorization = %q", gotAuth)
-	}
-	if len(models) != 2 || models[0] != "alpha" || models[1] != "zeta" {
-		t.Fatalf("模型列表 = %v", models)
-	}
-
-	service.httpClient = fakeTranslationDoer{respond: func(*http.Request) (*http.Response, error) {
-		return &http.Response{
-			StatusCode: 401,
-			Header:     make(http.Header),
-			Body:       io.NopCloser(strings.NewReader("")),
-		}, nil
-	}}
-	_, err = service.Models(ctx, contract.TranslationProbe{
-		APIURL: "https://models.example.com",
-		Format: "anthropic",
-		APIKey: &key,
-	})
-	want := "翻译服务返回 HTTP 401：请检查 API Key 是否有效；部分服务不提供 /models 列表，可手动填写模型 ID"
-	if err == nil || err.Error() != want {
-		t.Fatalf("HTTP 401 文案 = %v，期望 %q", err, want)
-	}
-}
-
-// TestTranslationTestProbe 保护连接检测：真实生成请求的鉴权、SSE 文本累积与
-// {"ok":true} 判定。
-func TestTranslationTestProbe(t *testing.T) {
-	service, _ := newTranslationFixture(t, nil)
-	key := "sk-draft"
-	var gotPath, gotAuth, gotBody string
-	service.httpClient = fakeTranslationDoer{respond: func(request *http.Request) (*http.Response, error) {
-		gotPath = request.URL.Path
-		gotAuth = request.Header.Get("authorization")
-		rawBody, _ := io.ReadAll(request.Body)
-		gotBody = string(rawBody)
-		stream := "data: {\"choices\":[{\"delta\":{\"content\":\"{\\\"ok\\\":true}\"}}]}\n\n" +
-			"data: [DONE]\n\n"
-		return &http.Response{
-			StatusCode: 200,
-			Header:     http.Header{"Content-Type": []string{"text/event-stream"}},
-			Body:       io.NopCloser(strings.NewReader(stream)),
-		}, nil
-	}}
-	err := service.Test(context.Background(), contract.TranslationProbe{
-		APIURL:         "https://api.example.com/v1",
-		Format:         "chat_completions",
-		Model:          "test-model",
-		APIKey:         &key,
-		TimeoutSeconds: 120,
-	})
-	if err != nil {
-		t.Fatalf("Test: %v", err)
-	}
-	if gotPath != "/v1/chat/completions" || gotAuth != "Bearer sk-draft" {
-		t.Fatalf("请求路径 / 鉴权 = %q / %q", gotPath, gotAuth)
-	}
-	if !strings.Contains(gotBody, `"stream":true`) || !strings.Contains(gotBody, `"model":"test-model"`) {
-		t.Fatalf("请求体缺少流式 / 模型字段: %s", gotBody)
-	}
-	if !strings.Contains(gotBody, "这是连接检测") {
-		t.Fatalf("请求体缺少检测提示词: %s", gotBody)
-	}
-}
-
-// TestTranslationParseModelJSON 保护模型输出围栏剥离与失败文案。
-func TestTranslationParseModelJSON(t *testing.T) {
-	value, err := parseTranslationModelJSON("```json\n{\"ok\":true}\n```")
-	if err != nil {
-		t.Fatalf("围栏解析失败: %v", err)
-	}
-	object, _ := value.(map[string]any)
-	if ok, _ := object["ok"].(bool); !ok {
-		t.Fatalf("ok 判定失败: %+v", value)
-	}
-	if _, err := parseTranslationModelJSON("```json\n{\"ok\":true"); err == nil ||
-		err.Error() != "模型 JSON 代码块不完整" {
-		t.Fatalf("不完整围栏错误 = %v", err)
-	}
-	if _, err := parseTranslationModelJSON("not json"); err == nil ||
-		err.Error() != "模型未返回合法 JSON，请重试或更换模型" {
-		t.Fatalf("非法 JSON 错误 = %v", err)
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			if got := translationProbeTimeout(test.input); got != test.want {
+				t.Fatalf("timeout = %d，期望 %d", got, test.want)
+			}
+		})
 	}
 }
 
@@ -613,7 +510,6 @@ func TestTranslationParseModelJSON(t *testing.T) {
 var (
 	_ CookieLoader              = fakeCookieLoader{}
 	_ translationSeriesExporter = (*fakeTranslationSeriesExporter)(nil)
-	_ llm.Doer                  = fakeTranslationDoer{}
 	_ agent.EventSink           = (*TranslationEventSink)(nil)
 	_ TranslationKeyReader      = translation.NewFixedCredentials("")
 )
