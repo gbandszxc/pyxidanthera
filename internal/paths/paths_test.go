@@ -57,9 +57,13 @@ func TestRepoRootFindsModule(t *testing.T) {
 // TestWindowsBaseDirPortable 保护 portable 判定：exe 同级可写时用 exe 目录。
 func TestWindowsBaseDirPortable(t *testing.T) {
 	exe := t.TempDir()
-	base := windowsBaseDir(exe, filepath.Join(t.TempDir(), "local"), t.TempDir())
+	localAppData := filepath.Join(t.TempDir(), "local")
+	base := windowsBaseDir(exe, localAppData, t.TempDir())
 	if base != exe {
 		t.Fatalf("exe 目录可写时必须 portable，实际 base=%q", base)
+	}
+	if fixed := filepath.Join(localAppData, AppName); base == fixed {
+		t.Fatalf("便携态不得落固定目录 %q", fixed)
 	}
 	for _, name := range []string{"data", "config"} {
 		if info, err := os.Stat(filepath.Join(exe, name)); err != nil || !info.IsDir() {
@@ -89,6 +93,66 @@ func TestWindowsBaseDirFallsBack(t *testing.T) {
 	want = filepath.Join(home, AppName)
 	if got != want {
 		t.Fatalf("LOCALAPPDATA 缺失时必须回退 home，实际 %q 期望 %q", got, want)
+	}
+}
+
+// TestWindowsBaseDirInstallerUsesFixedDataDir 保护安装态：`Uninstall.exe` 存在时
+// 即使 exe 同级可写也必须用固定目录，否则 NSIS 卸载的 `RMDir /r "$INSTDIR"`
+// 会连带删掉用户数据。
+func TestWindowsBaseDirInstallerUsesFixedDataDir(t *testing.T) {
+	exe := t.TempDir()
+	if err := os.WriteFile(filepath.Join(exe, "Uninstall.exe"), []byte("MZ"), 0o644); err != nil {
+		t.Fatalf("写 Uninstall.exe 失败: %v", err)
+	}
+	localAppData := filepath.Join(t.TempDir(), "local")
+	home := filepath.Join(t.TempDir(), "home")
+
+	got := windowsBaseDir(exe, localAppData, home)
+	want := filepath.Join(localAppData, AppName)
+	if got != want {
+		t.Fatalf("安装态必须用固定数据目录，实际 %q 期望 %q", got, want)
+	}
+	for _, name := range []string{"data", "config"} {
+		if _, err := os.Stat(filepath.Join(exe, name)); !os.IsNotExist(err) {
+			t.Fatalf("安装态不得在 exe 目录创建 %s（卸载会删除）: %v", name, err)
+		}
+	}
+
+	// LOCALAPPDATA 缺失时回退 home/pixiv-tool。
+	if got := windowsBaseDirWith(exe, true, "", home); got != filepath.Join(home, AppName) {
+		t.Fatalf("安装态且 LOCALAPPDATA 缺失时必须回退 home，实际 %q", got)
+	}
+}
+
+// TestWindowsBaseDirSelection 用注入的 installed 覆盖四种判定组合（不依赖环境）。
+func TestWindowsBaseDirSelection(t *testing.T) {
+	blocker := filepath.Join(t.TempDir(), "blocker")
+	if err := os.WriteFile(blocker, []byte("x"), 0o644); err != nil {
+		t.Fatalf("写阻塞文件失败: %v", err)
+	}
+	localAppData := filepath.Join(t.TempDir(), "local")
+	home := filepath.Join(t.TempDir(), "home")
+	fixed := filepath.Join(localAppData, AppName)
+	portableExe := t.TempDir()
+	installedExe := t.TempDir()
+
+	cases := []struct {
+		name         string
+		exe          string
+		installed    bool
+		localAppData string
+		home         string
+		want         string
+	}{
+		{"安装态且可写", installedExe, true, localAppData, home, fixed},
+		{"便携且可写", portableExe, false, localAppData, home, portableExe},
+		{"便携且不可写", filepath.Join(blocker, "portable"), false, localAppData, home, fixed},
+		{"安装态且 LOCALAPPDATA 缺失", installedExe, true, "", home, filepath.Join(home, AppName)},
+	}
+	for _, tc := range cases {
+		if got := windowsBaseDirWith(tc.exe, tc.installed, tc.localAppData, tc.home); got != tc.want {
+			t.Fatalf("%s：got %q want %q", tc.name, got, tc.want)
+		}
 	}
 }
 

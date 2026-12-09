@@ -3,9 +3,11 @@
 // 行为逐条照搬 Rust `src-tauri/src/paths.rs`：
 //   - dev 模式（所有平台）：锚定仓库根下的 `data` / `config`，方便开发时数据留在
 //     仓库内；仓库根由编译期写入的源码路径推断（对齐 Rust 的 CARGO_MANIFEST_DIR）。
-//   - release + Windows：优先可执行文件同级目录（zip 解压即用，portable）；若
-//     `data` / `config` 任一创建失败（MSI/NSIS 装进 Program Files 时普通用户无写
-//     权限），回退 `%LOCALAPPDATA%\pixiv-tool`（环境变量缺失时回退 home）。
+//   - release + Windows：先判安装态——exe 同级存在 `Uninstall.exe`（MyGo NSIS 必写）
+//     时固定用 `%LOCALAPPDATA%\pixiv-tool`（与旧 MSI 数据目录同名，自动复用旧数据），
+//     避免 NSIS 卸载的 `RMDir /r "$INSTDIR"` 删除安装目录内的用户数据；便携 zip
+//     （无 Uninstall.exe）仍优先 exe 同级 `data` / `config`（可写时解压即用），
+//     不可写才回退同一固定目录。`LOCALAPPDATA` 缺失时回退 home。
 //   - release + macOS：`~/Library/Application Support/pixiv-tool/{data,config}`；
 //     不用 exe 同级：.app bundle 签名/公证后只读，写入必失败。
 //   - release + Linux（及其它 Unix）：遵循 XDG，data 与 config 分开：
@@ -199,28 +201,62 @@ func exeDir() string {
 	return filepath.Dir(exe)
 }
 
-// windowsBaseDir 实现 Windows release 的 portable 判定：exe 同级的 data 与 config
-// 都必须能创建成功才用 exe 目录，否则回退 `LOCALAPPDATA/pixiv-tool`（LOCALAPPDATA
-// 缺失时用 home）。注意 Rust 的 `all` 短路语义：data 失败则不再尝试 config。
+// windowsBaseDir 实现 Windows release 的数据根判定，顺序即语义：
+//
+//  1. 安装态（exe 同级存在 `Uninstall.exe`，MyGo NSIS 必写）→ 固定目录
+//     `LOCALAPPDATA/pixiv-tool`（缺失时 home）。NSIS 默认装到
+//     `%LOCALAPPDATA%\Programs\...`（当前用户可写），但卸载段是
+//     `RMDir /r "$INSTDIR"`；若继续用「exe 同级可写即 portable」，用户数据会
+//     随卸载被整目录删除。固定目录与旧 MSI 版同名，自动复用既有用户数据。
+//  2. 便携态（无 `Uninstall.exe`）：exe 同级的 data 与 config 都能创建 → exe
+//     目录，保持 zip 解压即用；否则回退固定目录（如解压到只读位置）。
+//
+// 注意 Rust `all` 的短路语义：data 创建失败则不再尝试 config。
 func windowsBaseDir(exeDir, localAppData, home string) string {
-	portableOK := true
+	installed := fileExists(filepath.Join(exeDir, "Uninstall.exe"))
+	return windowsBaseDirWith(exeDir, installed, localAppData, home)
+}
+
+// windowsBaseDirWith 是判定核心；installed 由调用方检测，便于覆盖四种分支。
+func windowsBaseDirWith(exeDir string, installed bool, localAppData, home string) string {
+	if installed {
+		return windowsFixedBase(localAppData, home)
+	}
+	// 便携态必须保持 exe 同级数据；只有真的写不进去才退回固定目录。
+	if portableDirsWritable(exeDir) {
+		return exeDir
+	}
+	return windowsFixedBase(localAppData, home)
+}
+
+// portableDirsWritable 尝试创建 exe 同级的 data 与 config；保持 Rust `all` 的
+// 短路语义：data 失败则不再尝试 config。
+func portableDirsWritable(exeDir string) bool {
 	for _, dir := range []string{
 		filepath.Join(exeDir, "data"),
 		filepath.Join(exeDir, "config"),
 	} {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
-			portableOK = false
-			break
+			return false
 		}
 	}
-	if portableOK {
-		return exeDir
-	}
+	return true
+}
+
+// windowsFixedBase 返回安装态或被卸载器覆盖风险时的固定数据根；
+// LOCALAPPDATA 缺失时回退 home（对齐旧 Rust 的 `var_os("LOCALAPPDATA").unwrap_or_else(home)`）。
+func windowsFixedBase(localAppData, home string) string {
 	base := localAppData
 	if base == "" {
 		base = home
 	}
 	return filepath.Join(base, AppName)
+}
+
+// fileExists 判断路径是否存在（含目录）；任何 stat 失败都视为不存在。
+func fileExists(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
 }
 
 // repoRoot 推断 dev 模式的仓库根：优先用编译期写入本文件的绝对路径（Rust 用
