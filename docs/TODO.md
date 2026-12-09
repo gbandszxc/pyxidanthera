@@ -30,7 +30,6 @@
 
 ## 可选改进
 
-- [ ] **LLM 客户端层换用开源实现**：当前 `internal/llm` 为自写三协议 wire（Chat Completions / Responses / Anthropic Messages）。评估用官方 SDK 替换 wire 层、保留自建的 Agent 运行层与统一事件流（选型结论见下方评估记录）。
 - [ ] 设置界面按需改为 MyGo 原生绘制（当前设置仍为 Web，原生仅菜单）。
 - [ ] `internal/api` 的 `MYGO_GENERATE` 桩绑定分支与 `WithTasksWindowSource(func() *mygo.Window)`：降低生成绑定客户端时的窗口时序耦合。
 
@@ -38,9 +37,15 @@
 
 ### LLM 客户端选型（2026-12-09）
 
+- **结论：暂时保持自写，不替换。**
 - 现状：`internal/llm` 自写三协议请求编码、SSE 流式解码、工具调用分片合并、空闲看门狗、错误分类与脱敏，并与 Rust/Rig 的行为逐字对齐（`max_tokens` 按模型择一、Responses 推理项回放、Anthropic `redacted_thinking` / `pause_turn`、opencode 会话头）。
-- 候选：
-  - 官方 `openai/openai-go`（Chat Completions + Responses）与 `anthropics/anthropic-sdk-go`（Messages + thinking blocks）。
-  - 社区多模型层：`cloudwego/eino`、`tmc/langchaingo`。
-  - 网关类 Go 项目（如 `Wei-Shaw/sub2api`，Gin + PostgreSQL + Redis，LGPL-3.0）：是**服务端网关**而非可复用的客户端 SDK，裁剪成本高，**不适合**。
-- 待决：是否替换、替换范围（仅 wire 还是含事件归一）、以及随之需要的 ADR 修订。结论落定后更新本节。
+- 候选与判断：
+  - 官方 `openai/openai-go`（Chat Completions + Responses + 流式）与 `anthropics/anthropic-sdk-go`（Messages + thinking blocks）成熟，可替换传输与 SSE 解析。
+  - `cloudwego/eino`、`tmc/langchaingo` 等框架自带事件模型与生命周期，与现有 Agent 运行层冲突。
+  - 网关类 Go 项目（如 `Wei-Shaw/sub2api`，Gin + PostgreSQL + Redis，LGPL-3.0）是服务端网关而非客户端 SDK，许可与裁剪成本都不合适。
+- 保持自写的理由：
+  1. 三协议统一事件流是前后端与 Agent 内核的契约，任何 SDK 都不提供，适配层仍需自写。
+  2. 与 Rig 0.45 对齐的方言（输出上限字段按模型择一、Responses `include: reasoning.encrypted_content` 与推理项回放、无签名 thinking 归一、停止原因映射）官方 SDK 不覆盖。
+  3. 空闲看门狗、脱敏、opencode 会话头与非标准网关容错都是项目特有需求。
+  4. 替换需重跑并对齐 80 个 `internal/llm` 测试、26 包全仓测试与 14 个翻译端到端用例，收益不足以抵消回归风险。
+- 若将来要替换：采用混合方案——先用 httptest 夹具锁定 wire 行为，再仅用官方 SDK 替换请求构造与 SSE 帧解析，事件归一与方言层保留自写；届时新开 ADR 修订 0058。
