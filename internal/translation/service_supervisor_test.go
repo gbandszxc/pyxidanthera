@@ -132,7 +132,9 @@ func TestSupervisorPanicLandsInterruptedAndResetsRunning(t *testing.T) {
 	// 不易构造，这里直接把 supervise 的核心路径替换为一段会 panic 的运行。
 	panicService := *service
 	_ = panicService
+	done := make(chan struct{})
 	go func() {
+		defer close(done)
 		defer func() {
 			if recovered := recover(); recovered != nil {
 				handle.Running.Store(false)
@@ -159,6 +161,13 @@ func TestSupervisorPanicLandsInterruptedAndResetsRunning(t *testing.T) {
 	}
 	if _, ok := service.handle(scope.JobID); !ok {
 		t.Fatal("interrupted 是可恢复状态，应保留在注册表")
+	}
+	// transition 先更新 runtime 再落盘；goroutine 的 done 在 transition + evict
+	// 之后才关闭，等它可避免 t.TempDir 清理与后台写盘并发。
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("supervisor panic 收尾未在超时内完成")
 	}
 }
 
@@ -256,5 +265,17 @@ func TestConfirmWritesUserTermsAndResumes(t *testing.T) {
 	}
 	if manifest.ConstraintVersion != 2 {
 		t.Fatalf("约束版本应落盘，得到 %d", manifest.ConstraintVersion)
+	}
+	// Confirm 末尾会拉起真实 supervisor（测试端点不可达，仍会按重试策略写
+	// manifest / journal）。置控制位让在途运行立刻中止，并等 supervise 复位
+	// running（它在 drive 返回后才复位，此时落盘已完成），避免与 t.TempDir
+	// 清理并发。不推进任务状态，既有断言语义不变。
+	handle.Ctx.control.Cancel()
+	deadline := time.Now().Add(10 * time.Second)
+	for handle.Running.Load() && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if handle.Running.Load() {
+		t.Fatal("确认后的 supervisor 未在超时内退出")
 	}
 }
