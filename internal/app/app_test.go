@@ -49,7 +49,7 @@ func TestLogOutputFormatAndAgentDebug(t *testing.T) {
 	}
 }
 
-func TestLogRotationKeepsOneOldFile(t *testing.T) {
+func TestLogRotationReplacesCurrentFile(t *testing.T) {
 	dir := t.TempDir()
 	file, err := openRotatingFile(dir)
 	if err != nil {
@@ -59,25 +59,31 @@ func TestLogRotationKeepsOneOldFile(t *testing.T) {
 	if _, err := file.Write(chunk); err != nil {
 		t.Fatalf("写入失败: %v", err)
 	}
-	if _, err := file.Write(append(chunk, 'y')); err != nil {
+	replacement := append(chunk, 'y')
+	if _, err := file.Write(replacement); err != nil {
 		t.Fatalf("写入失败: %v", err)
 	}
 	if err := file.Close(); err != nil {
 		t.Fatalf("关闭失败: %v", err)
 	}
-	rotated, err := os.Stat(filepath.Join(dir, "app.1.log"))
+
+	entries, err := os.ReadDir(dir)
 	if err != nil {
-		t.Fatalf("轮转文件不存在: %v", err)
+		t.Fatalf("读取日志目录失败: %v", err)
 	}
-	if rotated.Size() != int64(len(chunk)) {
-		t.Fatalf("轮转文件大小 = %d，期望 %d", rotated.Size(), len(chunk))
+	if len(entries) != 1 || entries[0].Name() != "app.log" {
+		names := make([]string, 0, len(entries))
+		for _, entry := range entries {
+			names = append(names, entry.Name())
+		}
+		t.Fatalf("轮转后目录应只含 app.log，实际: %v", names)
 	}
-	current, err := os.Stat(filepath.Join(dir, "app.log"))
+	raw, err := os.ReadFile(filepath.Join(dir, "app.log"))
 	if err != nil {
-		t.Fatalf("当前日志不存在: %v", err)
+		t.Fatalf("读取当前日志失败: %v", err)
 	}
-	if current.Size() != int64(len(chunk)+1) {
-		t.Fatalf("当前日志大小 = %d，期望 %d", current.Size(), len(chunk)+1)
+	if !bytes.Equal(raw, replacement) {
+		t.Fatalf("当前日志应只含超限后写入的内容，实际 %d 字节，期望 %d 字节", len(raw), len(replacement))
 	}
 }
 

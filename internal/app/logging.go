@@ -13,8 +13,8 @@ import (
 	"sync/atomic"
 )
 
-// MaxLogFileSize 是单个日志文件的上限（8 MiB）；超过后轮转为 app.1.log，
-// 只保留一份旧文件（对应 Rust tauri-plugin-log 的 KeepOne 策略）。
+// MaxLogFileSize 是单个日志文件的上限（8 MiB）；超过后删除当前日志并重建。
+// 对应 Rust tauri-plugin-log 的 KeepOne 策略：remove_file 后重建，不保留备份。
 const MaxLogFileSize int64 = 8 << 20
 
 // LogOutput 是应用日志句柄：logger 由全部领域包共享，Flush 供维护服务在
@@ -77,32 +77,30 @@ func openRotatingFile(dir string) (*rotatingFile, error) {
 	return &rotatingFile{dir: dir, path: path, file: handle}, nil
 }
 
-// Write 追加一条日志；当前文件加上本条超过上限时先轮转。
+// Write 追加一条日志；当前文件加上本条超过上限时先删除重建。
 func (r *rotatingFile) Write(p []byte) (int, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if info, err := r.file.Stat(); err == nil && info.Size() > 0 && info.Size()+int64(len(p)) > MaxLogFileSize {
-		// 轮转失败时继续写当前文件：日志不能因磁盘细节而丢失。
+		// 删除失败时继续写当前文件：日志不能因磁盘细节而丢失。
 		_ = r.rotateLocked()
 	}
 	return r.file.Write(p)
 }
 
-// rotateLocked 把当前日志改名为 app.1.log（替换旧文件）并重建 app.log。
+// rotateLocked 删除当前日志并重建 app.log；旧内容不保留（KeepOne）。
 // 调用方必须持有 mu。
 func (r *rotatingFile) rotateLocked() error {
 	if err := r.file.Close(); err != nil {
 		return err
 	}
-	rotated := filepath.Join(r.dir, "app.1.log")
-	_ = os.Remove(rotated)
-	renameErr := os.Rename(r.path, rotated)
+	removeErr := os.Remove(r.path)
 	handle, err := os.OpenFile(r.path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
 	if err != nil {
 		return err
 	}
 	r.file = handle
-	return renameErr
+	return removeErr
 }
 
 // Sync 把文件内容刷到磁盘。
