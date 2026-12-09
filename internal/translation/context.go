@@ -215,6 +215,12 @@ func (c *JobContext) isUnknownBlocked(chunkID string) bool {
 	return blocked
 }
 
+func (c *JobContext) hasUnknownBlocks() bool {
+	c.unknownMu.Lock()
+	defer c.unknownMu.Unlock()
+	return len(c.unknownBlocked) > 0
+}
+
 // blockUnknown 标记块结果未知；后续派发不再自动请求，直到用户手动恢复任务。
 func (c *JobContext) blockUnknown(chunkID string) {
 	c.unknownMu.Lock()

@@ -553,7 +553,7 @@ func normalizeExportFormats(formats []string) []string {
 // Preview 返回浮层预览（原文 / 译文对照）。
 func (s *TranslationService) Preview(ctx context.Context, jobID, chunkID string) (ChunkPreview, error) {
 	if handle, ok := s.handle(jobID); ok {
-		return PreviewFromIO(handle.Ctx.io, chunkID)
+		return previewFromStore(handle.Ctx.store, chunkID)
 	}
 	manifest, corrupt, err := s.findManifest(jobID)
 	if err != nil {
@@ -567,7 +567,29 @@ func (s *TranslationService) Preview(ctx context.Context, jobID, chunkID string)
 	if err != nil {
 		return ChunkPreview{}, err
 	}
-	return PreviewFromIO(NewStoreIo(store), chunkID)
+	return previewFromStore(store, chunkID)
+}
+
+func previewFromStore(store *agent.JobStore, chunkID string) (ChunkPreview, error) {
+	preview, err := PreviewFromIO(NewStoreIo(store), chunkID)
+	if err != nil || preview.DraftVersion == 0 {
+		return preview, err
+	}
+	versions, ok := readJSONAt[PhaseVersions](store, phasesPath)
+	if !ok {
+		versions = DefaultPhaseVersions()
+	}
+	if !stampedAt(store, "draft", chunkID, versions.Translate) {
+		preview.Translated = preview.Translated[:0]
+		preview.DraftVersion = 0
+		preview.NeedsRepair = false
+		preview.Reviewed = false
+		preview.Review = nil
+	} else if !stampedAt(store, "review", chunkID, versions.Review) {
+		preview.Reviewed = false
+		preview.Review = nil
+	}
+	return preview, nil
 }
 
 // Constraints 返回约束浮层只读查询：读 `preparation/constraints.json` 与 manifest 状态。

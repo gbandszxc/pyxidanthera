@@ -440,7 +440,8 @@ Job 身份 = 作品 + 原文版本 + 目标语言；内置资源版本与设置�
   `ok|permanent|budget_exhausted|unknown_outcome|content_refused|skipped|...`；只有
   `permanent` / `budget_exhausted` 这类全局错误把整批标为 `fatal`，单块 `unknown_outcome`
   与 `content_refused` 只标记该块并继续返回其他块。结果未知且不自动重放的块会被记住，后续
-  派发直接短路为 `unknown_outcome`；用户手动恢复任务时清空该记忆。内容拒绝重试 1 次后记入
+  派发直接短路为 `unknown_outcome`，协调者也不能通过重置阶段使其他块的产物失效；用户手动恢复任务时清空该记忆。
+  预览只展示当前阶段版本的草稿和审查结论，过期产物继续保留在磁盘。内容拒绝重试 1 次后记入
   `refused_chunks`（manifest + 内存镜像），后续派发短路且 **resume 不清空**；用户经
   `Translation.SkipChunks` 显式跳过（移入 `skipped_chunks` 并自动继续）或重新发起任务才解除。
   skipped 块不参与待办 / 完成判据 / 收尾计数；合并校验用活跃块子集，产物中跳过块回退原文，

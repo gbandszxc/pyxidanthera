@@ -12,7 +12,7 @@ import (
 func resetPhaseTool(ctx *JobContext) agent.Tool {
 	return agent.Tool{
 		Name:        "reset_phase",
-		Description: "按依赖使目标阶段及下游产物失效；保留上游产物，不清预算与重试记录。",
+		Description: "按依赖使目标阶段及下游产物失效；保留上游产物，不清预算与重试记录。若有结果未知的块，继续处理其他块并等待用户恢复任务。",
 		Parameters: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -32,6 +32,9 @@ func resetPhaseTool(ctx *JobContext) agent.Tool {
 			phase, err := resetPhaseArg(args)
 			if err != nil {
 				return "", err
+			}
+			if ctx.hasUnknownBlocks() {
+				return "", toolError("unknown_outcome", "部分块的请求结果未知，保留现有产物，继续处理未阻塞的块；阻塞块等待用户继续任务")
 			}
 			reason, _ := args["reason"].(string)
 			versions := resetPhaseVersions(ctx, phase)

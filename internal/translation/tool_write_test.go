@@ -559,6 +559,37 @@ func TestResetPhaseInvalidatesDownstreamAndPreservesUpstream(t *testing.T) {
 	}
 }
 
+func TestUnknownOutcomePreservesDraftAndPreviewTracksReset(t *testing.T) {
+	ctx := newToolFixture(t)
+	id, order, segments := simpleChunk("c0001", 1, "p001-l000-s0", "こんにちは")
+	seedChunk(t, ctx, id, order, segments...)
+	if _, err := toolRun(t, submitTranslationTool(ctx, id), map[string]any{
+		"chunk_id": id,
+		"segments": []any{map[string]any{"id": "p001-l000-s0", "text": "你好"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	reset := resetPhaseTool(ctx)
+	args := map[string]any{"phase": "translate"}
+	ctx.blockUnknown("c0002")
+	if _, err := toolRun(t, reset, args); toolErrorCode(t, err) != "unknown_outcome" {
+		t.Fatalf("结果未知时不能舍弃整阶段草稿：%v", err)
+	}
+	if preview, err := previewFromStore(ctx.store, id); err != nil || len(preview.Translated) != 1 {
+		t.Fatalf("其他块的草稿应仍然有效：%+v, %v", preview, err)
+	}
+	ctx.clearUnknownBlocks()
+	if _, err := toolRun(t, reset, args); err != nil {
+		t.Fatal(err)
+	}
+	if preview, err := previewFromStore(ctx.store, id); err != nil || len(preview.Translated) != 0 || len(preview.Segments) != 1 {
+		t.Fatalf("旧版本草稿不应标为已译，仍可预览原文：%+v, %v", preview, err)
+	}
+	if _, found, err := readDraft(ctx, id); err != nil || !found {
+		t.Fatalf("旧草稿文件应保留：found=%v err=%v", found, err)
+	}
+}
+
 func TestSubmitTranslationRejectsStructureErrorsWithoutWriting(t *testing.T) {
 	ctx := newToolFixture(t)
 	chunkID, order, segments := simpleChunk("c0001", 1, "p001-l000-s0", "こんにちは")
