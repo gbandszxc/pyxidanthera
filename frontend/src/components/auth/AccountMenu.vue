@@ -18,7 +18,7 @@
     <div v-if="show" class="menu-backdrop" @click="close()" />
     <Transition name="menu">
       <div v-if="show" ref="popover" class="menu-popover" role="menu" :aria-label="t('auth.accounts')" tabindex="-1" @keydown="onMenuKeydown">
-        <p v-if="!authStore.accounts.length" class="menu-hint" role="none">{{ t('auth.notLoggedInHint') }}</p>
+        <p v-if="!authStore.isLoggedIn && !authStore.accounts.length" class="menu-hint" role="none">{{ t('auth.notLoggedInHint') }}</p>
         <button v-for="account in authStore.accounts" :key="account.user_id" role="menuitem" class="menu-item" :disabled="authStore.isSwitching || account.user_id === authStore.activeAccountId" @click="switchAccount(account.user_id)">
           <img v-if="account.avatar_url" class="avatar avatar-image" :src="account.avatar_url" alt="" />
           <span v-else class="avatar">{{ accountInitial(account) }}</span>

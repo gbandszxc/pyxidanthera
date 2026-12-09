@@ -62,6 +62,8 @@ import { resetChannelManual } from "./components/browse/r18Filter";
 const router = useRouter(); const route = useRoute(); const { t } = useI18n();
 const authStore = useAuthStore(); const settingsStore = useSettingsStore();
 const authReady = authStore.checkStatus();
+// 登录校验可能补登记旧账号，完成后再读取账号索引。
+void authReady.then(() => authStore.fetchAccounts());
 const contentEl = ref<HTMLElement>(); const workspaceEl = ref<HTMLElement>();
 usePageScroll(contentEl);
 const panel = useDownloadPanelStore(); const taskStore = useTaskStore();
@@ -241,7 +243,7 @@ onMounted(() => {
   resizeObserver = new ResizeObserver(entries => { const width = entries[0]?.contentRect.width ?? 0; if (lastWidth && width !== lastWidth) restoreLayout(); lastWidth = width; captureLayout(); });
   if (workspaceEl.value) resizeObserver.observe(workspaceEl.value);
   contentEl.value?.addEventListener('scroll', onContentScroll, { passive: true });
-  media.addEventListener("change", onMediaChange); authStore.fetchAccounts(); if (isMyGo()) { try { unlistenExit = events.appConfirmExit.on(() => { if (!disposed) showExitConfirm.value = true; }); } catch { unlistenExit = undefined; } } window.addEventListener("pixiv-tool:notify", onNotification); window.addEventListener(OPEN_LOGIN_EVENT, onOpenLogin); window.addEventListener(OPEN_SETTINGS_EVENT, onOpenSettings); observeStickyHead(); });
+  media.addEventListener("change", onMediaChange); if (isMyGo()) { try { unlistenExit = events.appConfirmExit.on(() => { if (!disposed) showExitConfirm.value = true; }); } catch { unlistenExit = undefined; } } window.addEventListener("pixiv-tool:notify", onNotification); window.addEventListener(OPEN_LOGIN_EVENT, onOpenLogin); window.addEventListener(OPEN_SETTINGS_EVENT, onOpenSettings); observeStickyHead(); });
 onBeforeUnmount(() => { disposed = true; clearTimeout(toastTimer); layoutAnchor = undefined; if (scrollFrame) cancelAnimationFrame(scrollFrame); scrollFrame = 0; stopTasks?.(); resizeObserver?.disconnect(); window.removeEventListener('keydown', onWorkspaceKey); window.removeEventListener('pixiv-tool:image-fullscreen', onImageFullscreen); contentEl.value?.removeEventListener('scroll', onContentScroll); media.removeEventListener("change", onMediaChange); unlistenExit?.(); window.removeEventListener("pixiv-tool:notify", onNotification); window.removeEventListener(OPEN_LOGIN_EVENT, onOpenLogin); window.removeEventListener(OPEN_SETTINGS_EVENT, onOpenSettings); });
 </script>
 
