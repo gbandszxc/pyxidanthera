@@ -270,6 +270,8 @@ export interface StoryBible {
  * SyncConfigOverride 是 WebDAV 同步的命令级配置覆盖，设置弹窗草稿可直接测试 / 上传。
  *
  * 全部字段可选：非 nil 优先于已保存值，nil 读 settings / 凭据库。
+ * `case:ignore` 选项保留 Rust serde alias 的行为：同时接受 snake_case（IPC 契约
+ * 规定）与 camelCase（旧前端封装仍可能发送）两种键名。
  */
 export interface SyncConfigOverride {
   webdav_url?: string;
@@ -376,7 +378,10 @@ export interface TranslationProbe {
   model?: string;
   /** Format 为空串按默认 chat_completions（Rust serde default 的等价形状）。 */
   format?: string;
-  /** TimeoutSeconds 为 0 表示用设置页默认值（Rust serde default 的等价形状）。 */
+  /**
+   * TimeoutSeconds 是单请求超时；省略（nil）用设置页默认值，显式值按 Rust
+   * `translation_timeout_seconds` 的夹取规则收敛到合法区间（显式 0 → 下限）。
+   */
   timeout_seconds?: number;
   /** Extra 是额外请求参数，缺省为 `{}`。 */
   extra?: unknown;
@@ -434,7 +439,7 @@ export interface UploadSummary {
 /**
  * Translation 是整篇小说翻译的绑定服务。
  *
- * 契约桩阶段不持有任何依赖字段；无参构造合法，方法统一返回「尚未装配」。
+ * 依赖由集成单元通过选项注入；无参构造合法，全部方法返回「尚未装配」。
  */
 export const Translation = {
   /** Cancel 取消 Job（终态）。 */
@@ -457,7 +462,13 @@ export const Translation = {
    * `{"error":{"code":"translation_incomplete","field":"seriesId","message":…}}`。
    */
   exportSeries: bind<[number, string[]], unknown>("Translation.ExportSeries", (seriesID: number, formats: string[]) => [seriesID, formats]),
-  /** Get 读取 v1 只读译文缓存（bible + pages）。 */
+  /**
+   * Get 读取 v1 只读译文缓存（bible + pages）。
+   *
+   * 输入校验与 Rust `pages(&novel)` 同规则；没有缓存时返回空书（bible 空、
+   * pages 空对象），损坏文件按「无缓存」处理——内部 translate 兼容层以
+   * ReadLatestBook 容错读取最新可读版本。
+   */
   get: bind<[NovelInput], TranslationBook>("Translation.Get", (novel: NovelInput) => [novel]),
   /** GrantBudget 追加手动模型调用预算，返回更新后的预算快照。 */
   grantBudget: bind<[string, number], BudgetSnapshot>("Translation.GrantBudget", (jobID: string, amount: number) => [jobID, amount]),
@@ -489,7 +500,7 @@ export const Translation = {
 
 /**
  * Auth 是认证与登录态管理的绑定服务；返回体为原样 JSON（`{is_logged_in}`、
- * `{status,message,user}`、`{active,accounts}` 等），形状由实现单元构造。
+ * `{status,message,user}`、`{active,accounts}` 等）。
  */
 export const Auth = {
   /** AccountSwitch 切换到指定账号：写入凭据、更新索引并失效会话缓存。 */
@@ -502,13 +513,17 @@ export const Auth = {
   loginManual: bind<[string], unknown>("Auth.LoginManual", (phpsessid: string) => [phpsessid]),
   /** Logout 清除登录态；必要时回退账号并返回 `{status,fallback_applied,warning?}`。 */
   logout: bind<[], unknown>("Auth.Logout", () => []),
-  /** Status 返回登录态（`{"is_logged_in":…}`；未登录为 `{is_logged_in:false}`）。 */
+  /** Status 查询登录态（`{"is_logged_in":…}`；未登录为 `{is_logged_in:false}`）。 */
   status: bind<[], unknown>("Auth.Status", () => []),
 } as const;
 
 /**
  * Browse 是 pixiv 浏览端点的绑定服务；全部方法返回原样 JSON，业务失败时返回中文错误
  * （未登录文案含「登录」关键字，前端据此识别）。
+ *
+ * 每个方法对应 Rust `browse_api_cmds.rs` 的一个命令：先做参数粗校验（未登录也能
+ * 先暴露参数错误），再做登录守卫（PHPSESSID 非空，否则逐字透传
+ * `browse.NotLoggedIn`），最后委托领域包。
  */
 export const Browse = {
   /** BookmarkAdd 添加收藏（restrict: 0=公开 / 1=非公开），返回 `{bookmarkId}`。 */
@@ -542,15 +557,32 @@ export const Browse = {
   ranking: bind<[string, string, number, string | null], unknown>("Browse.Ranking", (kind: string, mode: string, page: number, date: string | null) => [kind, mode, page, date]),
   /** Related 返回相关作品；limit 可选。 */
   related: bind<[string, number, number | null], unknown>("Browse.Related", (kind: string, id: number, limit: number | null) => [kind, id, limit]),
-  /** Search 返回搜索结果；order / mode / sMode / searchType / usersIRI 可选。 */
+  /**
+   * Search 返回搜索结果；order / mode / sMode / searchType / usersIRI 可选。
+   * 第一页成功时自动记录浏览搜索历史（翻页与补取计数不记录）。
+   */
   search: bind<[string, string, string | null, string | null, string | null, string | null, number, string | null], unknown>("Browse.Search", (kind: string, word: string, order: string | null, mode: string | null, sMode: string | null, searchType: string | null, page: number, usersIRI: string | null) => [kind, word, order, mode, sMode, searchType, page, usersIRI]),
-  /** UgoiraFrames 读取动图帧序列（缓存优先，未命中则下载 zip 解包）。 */
+  /**
+   * UgoiraFrames 读取动图帧序列（缓存优先，未命中则下载 zip 解包）。
+   * 返回 `{"frames":[{src,delay}],"width":null,"height":null}`：帧图尺寸由前端按
+   * naturalWidth 读取，后端不解码图片；src 为 `pixiv-ugoira` 协议 URL。
+   */
   ugoiraFrames: bind<[number], unknown>("Browse.UgoiraFrames", (artworkID: number) => [artworkID]),
-  /** UserFollow 关注 / 取消关注作者（followed=true 为关注）。 */
+  /**
+   * UserFollow 关注 / 取消关注作者（followed=true 为关注）。
+   *
+   * 关注编排对齐 ADR 0055：取消关注不涉及人机验证；关注时先取人机验证配置
+   * （失败不阻塞），配置要求 / 测试钩子强制时先铸 token 携带直发；否则先不带
+   * token 发送，400 时铸 token 重试一次；仍 400（或铸 token 失败）统一回退为
+   * 引导浏览器手动关注的文案。
+   */
   userFollow: bind<[number, boolean], unknown>("Browse.UserFollow", (id: number, followed: boolean) => [id, followed]),
   /** UserProfile 返回作者信息。 */
   userProfile: bind<[number], unknown>("Browse.UserProfile", (id: number) => [id]),
-  /** UserSearch 搜索用户；creatorOnly 仅 kind=user 有语义。 */
+  /**
+   * UserSearch 搜索用户；creatorOnly 仅 kind=user 有语义（缺省 true）。
+   * 第一页成功时记录搜索历史（kind=user，s_mode 缺省 s_usr）。
+   */
   userSearch: bind<[string, string | null, boolean | null, number], unknown>("Browse.UserSearch", (word: string, sMode: string | null, creatorOnly: boolean | null, page: number) => [word, sMode, creatorOnly, page]),
   /** UserWorks 返回作者作品列表（id, kind, page, 可选 order）。 */
   userWorks: bind<[number, string, number, string | null], unknown>("Browse.UserWorks", (id: number, kind: string, page: number, order: string | null) => [id, kind, page, order]),
@@ -573,11 +605,11 @@ export const Tasks = {
    * pages（0 起页码数组）仅在 illustration + single 时生效。
    */
   create: bind<[string, string, string[], string | null, number[]], unknown>("Tasks.Create", (sourceType: string, sourceID: string, formats: string[], category: string | null, pages: number[]) => [sourceType, sourceID, formats, category, pages]),
-  /** Delete 删除单个任务。 */
+  /** Delete 删除单个任务（进行中任务先 cancel）。 */
   delete: bind<[string], unknown>("Tasks.Delete", (taskID: string) => [taskID]),
   /** DeleteCompleted 删除全部已完成任务。 */
   deleteCompleted: bind<[], unknown>("Tasks.DeleteCompleted", () => []),
-  /** DeleteMany 批量删除任务。 */
+  /** DeleteMany 批量删除任务（进行中任务先 cancel）；空列表 / 有不存在 → reject。 */
   deleteMany: bind<[string[]], unknown>("Tasks.DeleteMany", (taskIDs: string[]) => [taskIDs]),
   /** List 返回任务列表，可按 category（novel / illustration）过滤。 */
   list: bind<[string | null], unknown>("Tasks.List", (category: string | null) => [category]),
@@ -585,7 +617,7 @@ export const Tasks = {
   pause: bind<[string], unknown>("Tasks.Pause", (taskID: string) => [taskID]),
   /** Resume 继续任务。 */
   resume: bind<[string], unknown>("Tasks.Resume", (taskID: string) => [taskID]),
-  /** RetryFailed 只重试失败项。 */
+  /** RetryFailed 只重试失败项（返回新任务 id）。 */
   retryFailed: bind<[string], unknown>("Tasks.RetryFailed", (taskID: string) => [taskID]),
 } as const;
 
@@ -593,32 +625,42 @@ export const Tasks = {
 export const Settings = {
   /**
    * Get 返回全部设置字段，并附带 translation_key_configured /
-   * translation_key_error / webdav_configured / sync_passphrase_configured 等派生标志。
+   * translation_key_error / webdav_password_configured / sync_passphrase_configured 等派生标志。
    */
   get: bind<[], unknown>("Settings.Get", () => []),
   /**
    * Save 以 partial JSON 更新设置（只更新出现的键）；webdavPassword / syncPassphrase
    * 是独立凭据写入参数：省略 = 保持，空串 = 删除。校验 / 保存失败返回结构化错误
-   * `{code, field, message}`（实现单元返回 *ipcerr.Error）。
+   * `{code, field, message}`（ADR 0044）。
    */
   save: bind<[unknown, string | null, string | null], unknown>("Settings.Save", (settings: unknown, webdavPassword: string | null, syncPassphrase: string | null) => [settings, webdavPassword, syncPassphrase]),
 } as const;
 
 /** Maintenance 是维护动作的绑定服务（日志 / 缓存）。 */
 export const Maintenance = {
-  /** ClearCache 清理缓存；kind 为 translation 或 images。 */
+  /**
+   * ClearCache 清理缓存；kind 为 translation 或 images，其它值拒绝。
+   * 翻译缓存在清理前要求没有在途翻译；图片缓存正被 imgproxy 使用，行为照搬 Rust
+   * （不设门，Windows 上打开中的文件删除失败会回报「清理缓存失败」）。
+   */
   clearCache: bind<[string], unknown>("Maintenance.ClearCache", (kind: string) => [kind]),
-  /** ClearLogs 清空日志目录下当前及轮转的 .log 文件，返回 `{"status":"success"}`。 */
+  /**
+   * ClearLogs 清空日志目录下当前及轮转的 .log 文件，返回 `{"status":"success"}`。
+   * 采用截断而不是删除，保留活动 logger 的文件句柄（后续日志仍能追加）。
+   */
   clearLogs: bind<[], unknown>("Maintenance.ClearLogs", () => []),
-  /** Info 返回维护信息（数据 / 配置 / 缓存目录与占用等 JSON）。 */
+  /** Info 返回维护信息：翻译 / 图片两个缓存目录与日志目录的路径、占用字节数与文件数。 */
   info: bind<[], unknown>("Maintenance.Info", () => []),
-  /** ReadLogs 返回当前日志文件尾部文本。 */
+  /**
+   * ReadLogs 返回当前日志文件（logs/app.log）尾部文本：最多 64 KiB / 200 行，
+   * 并做凭据脱敏（Cookie / Authorization / API Key / token / 口令不出现）。
+   */
   readLogs: bind<[], string>("Maintenance.ReadLogs", () => []),
 } as const;
 
 /**
  * Sync 是 WebDAV 同步的绑定服务；失败返回结构化错误 `{code, field, message}`
- * （实现单元返回 *ipcerr.Error）。
+ * （领域层返回 *ipcerr.Error，错误码与前端 `sync.errors.*` 逐字对应）。
  */
 export const Sync = {
   /** Download 下载 → 解密 → 按所选范围合并写回。 */
@@ -631,43 +673,54 @@ export const Sync = {
 
 /** Saucenao 是 SauceNAO 以图搜图与搜索历史的绑定服务。 */
 export const Saucenao = {
-  /** HistoryClear 清空搜索历史。 */
+  /** HistoryClear 清空搜索历史，返回 `{status,deleted}`。 */
   historyClear: bind<[], unknown>("Saucenao.HistoryClear", () => []),
-  /** HistoryDelete 删除单条搜索历史。 */
+  /** HistoryDelete 删除单条搜索历史，返回 `{status,deleted}`。 */
   historyDelete: bind<[number], unknown>("Saucenao.HistoryDelete", (id: number) => [id]),
-  /** HistoryList 返回最近的搜索历史（limit 可选）。 */
+  /** HistoryList 返回最近的搜索历史（limit 可选，缺省 200）。 */
   historyList: bind<[number | null], SaucenaoSearchHistoryRow[]>("Saucenao.HistoryList", (limit: number | null) => [limit]),
-  /** Search 以图搜源；sourceType 决定 source 是 URL 还是本地路径，numres 可选。 */
+  /**
+   * Search 以图搜源；sourceType 决定 source 是 URL 还是本地路径，numres 可选。
+   * 成功路径的历史记录在领域层完成。
+   */
   search: bind<[string, string, number | null], unknown>("Saucenao.Search", (sourceType: string, source: string, numres: number | null) => [sourceType, source, numres]),
 } as const;
 
 /** History 是浏览 / 下载历史查询的绑定服务。 */
 export const History = {
-  /** List 返回历史列表（`{items,total,page,page_size}`）；keyword 可选。 */
+  /**
+   * List 返回历史列表（`{items,total,page,page_size}`）；keyword 可选。
+   *
+   * category 只接受 all / novel / illustration，未知分类由 store 层返回
+   * 「未知历史分类: x」（Rust 同文案），绑定层据此 reject。
+   */
   list: bind<[string, number, number, string | null], unknown>("History.List", (category: string, page: number, pageSize: number, keyword: string | null) => [category, page, pageSize, keyword]),
 } as const;
 
 /** BrowseHistory 是浏览历史与搜索历史的绑定服务。 */
 export const BrowseHistory = {
-  /** Clear 清空浏览历史。 */
+  /** Clear 清空浏览历史，返回删除条数。 */
   clear: bind<[], unknown>("BrowseHistory.Clear", () => []),
-  /** List 分页返回浏览历史；kind 可选。 */
+  /** List 分页返回浏览历史（页码从 1 起）；kind 省略 = 全部，否则 illust / manga / novel。 */
   list: bind<[number, number, string | null], unknown>("BrowseHistory.List", (page: number, pageSize: number, kind: string | null) => [page, pageSize, kind]),
-  /** Record 记录一次浏览访问。 */
+  /** Record 记录一次浏览访问（同 kind+work_id 覆写并按新访问时间置顶）。 */
   record: bind<[string, number, string, number, string, string | null, number, number], unknown>("BrowseHistory.Record", (kind: string, workID: number, title: string, authorID: number, authorName: string, cover: string | null, pageCount: number, xRestrict: number) => [kind, workID, title, authorID, authorName, cover, pageCount, xRestrict]),
-  /** SearchClear 清空浏览搜索历史。 */
+  /** SearchClear 清空浏览搜索历史，返回清除条数。 */
   searchClear: bind<[], unknown>("BrowseHistory.SearchClear", () => []),
-  /** SearchDelete 删除单条浏览搜索历史。 */
+  /** SearchDelete 删除单条浏览搜索历史，返回删除条数（0 = id 不存在，幂等）。 */
   searchDelete: bind<[number], unknown>("BrowseHistory.SearchDelete", (id: number) => [id]),
-  /** SearchList 返回最近的浏览搜索历史（limit 可选）。 */
+  /** SearchList 返回最近的浏览搜索历史（最新在前）；limit 省略 = 表内保留上限 200。 */
   searchList: bind<[number | null], BrowseSearchHistoryRow[]>("BrowseHistory.SearchList", (limit: number | null) => [limit]),
 } as const;
 
 /** Library 是本地文库（小说 / 插画）的删除、打开与逐页保存绑定服务。 */
 export const Library = {
-  /** IllustSavePage 保存作品指定页（page 从 1 起）。 */
+  /** IllustSavePage 保存作品指定页（0 起）；与抓取任务共用落盘 / 历史 upsert 路径。 */
   illustSavePage: bind<[number, number], unknown>("Library.IllustSavePage", (artworkID: number, page: number) => [artworkID, page]),
-  /** IllustSavedPages 返回作品已保存的页码列表。 */
+  /**
+   * IllustSavedPages 返回作品已保存的页码（0 起，升序）与是否 ugoira。
+   * 无记录 → `{"pages":[],"ugoira":false}`。
+   */
   illustSavedPages: bind<[number], unknown>("Library.IllustSavedPages", (artworkID: number) => [artworkID]),
   /** IllustrationDelete 删除单个插画作品。 */
   illustrationDelete: bind<[number, boolean], unknown>("Library.IllustrationDelete", (artworkID: number, deleteFile: boolean) => [artworkID, deleteFile]),
@@ -681,9 +734,15 @@ export const Library = {
   novelsBatchDelete: bind<[number[], boolean], unknown>("Library.NovelsBatchDelete", (novelIDs: number[], deleteFile: boolean) => [novelIDs, deleteFile]),
   /** NovelsDeleteAll 删除全部小说。 */
   novelsDeleteAll: bind<[boolean], unknown>("Library.NovelsDeleteAll", (deleteFile: boolean) => [deleteFile]),
-  /** OpenIllustrationFolder 在文件管理器中打开作品目录。 */
+  /** OpenIllustrationFolder 在文件管理器中打开插画所在目录（saved_paths[0] 优先）。 */
   openIllustrationFolder: bind<[number], unknown>("Library.OpenIllustrationFolder", (artworkID: number) => [artworkID]),
-  /** OpenNovelFile 用系统默认程序打开小说文件；kind 为 txt / md / epub，缺省取已下载格式。 */
+  /**
+   * OpenNovelFile 在系统文件管理器中定位小说文件。
+   *
+   * kind ∈ {txt, md, epub} 可选：缺省 / txt / md 走「txt 优先 md 兜底」链
+   * （epub 不插队）；epub 仅读 novels.epub_path，缺失或文件不存在 →
+   * `{"error":"文件不存在"}`，不开下载目录兜底。
+   */
   openNovelFile: bind<[number, string | null], unknown>("Library.OpenNovelFile", (novelID: number, kind: string | null) => [novelID, kind]),
 } as const;
 
@@ -692,13 +751,16 @@ export const Library = {
  * 页面不允许直接调用 mygo 宿主 API，一律走这里。
  */
 export const App = {
-  /** Exit 退出应用（成功退出确认后调用）。 */
+  /**
+   * Exit 退出应用（成功退出确认后调用）。装配层注入的退出动作负责刷新日志并
+   * 绕过关闭 / 退出拦截，避免与确认流程互相等待。
+   */
   exit: bind<[], void>("App.Exit", () => []),
   /**
-   * OpenExternal 用系统默认程序打开外链；仅允许 http/https 且禁止 userinfo，
+   * OpenExternal 用系统默认程序打开外链；仅允许 http/https 且禁止用户信息，
    * 非法 URL 返回中文错误。
    */
-  openExternal: bind<[string], void>("App.OpenExternal", (url: string) => [url]),
+  openExternal: bind<[string], void>("App.OpenExternal", (rawURL: string) => [rawURL]),
   /** PickDirectory 打开目录选择对话框；取消返回空串。 */
   pickDirectory: bind<[string | null], string>("App.PickDirectory", (defaultPath: string | null) => [defaultPath]),
   /** PickImageFile 打开图片文件选择对话框（png/jpg/jpeg/gif/webp）；取消返回空串。 */

@@ -1,0 +1,112 @@
+package app
+
+import (
+	"bytes"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+
+	"github.com/gbandszxc/pixiv-tool/internal/config"
+)
+
+func TestLogOutputFormatAndAgentDebug(t *testing.T) {
+	dir := t.TempDir()
+	output, err := NewLogOutput(dir, false)
+	if err != nil {
+		t.Fatalf("打开日志失败: %v", err)
+	}
+	debugEnabled := false
+	output.SetAgentDebug(func() bool { return debugEnabled })
+	output.Logger.Debug("novel=1 job=abc agent=main phase=prepare event=probe-disabled")
+	output.Logger.Debug("普通包的调试日志应被丢弃")
+	debugEnabled = true
+	output.Logger.Debug("novel=1 job=abc agent=main phase=prepare event=probe")
+	output.Logger.Info("hello", "k", "v")
+	output.Flush()
+	if err := output.Close(); err != nil {
+		t.Fatalf("关闭日志失败: %v", err)
+	}
+
+	raw, err := os.ReadFile(filepath.Join(dir, "app.log"))
+	if err != nil {
+		t.Fatalf("读取日志失败: %v", err)
+	}
+	text := string(raw)
+	linePattern := regexp.MustCompile(`(?m)^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3} \[INFO\] \[app\] hello k=v$`)
+	if !linePattern.MatchString(text) {
+		t.Fatalf("日志格式不符合约定:\n%s", text)
+	}
+	if !strings.Contains(text, "[DEBUG] [agent] novel=1") || !strings.Contains(text, "event=probe\n") {
+		t.Fatalf("详细诊断开启后 agent 调试日志未写入:\n%s", text)
+	}
+	if strings.Contains(text, "probe-disabled") {
+		t.Fatalf("详细诊断关闭时仍写入了 agent 调试日志:\n%s", text)
+	}
+	if strings.Contains(text, "普通包的调试日志") {
+		t.Fatalf("非 agent 调试日志不应写入:\n%s", text)
+	}
+}
+
+func TestLogRotationKeepsOneOldFile(t *testing.T) {
+	dir := t.TempDir()
+	file, err := openRotatingFile(dir)
+	if err != nil {
+		t.Fatalf("打开日志失败: %v", err)
+	}
+	chunk := bytes.Repeat([]byte("x"), 4<<20)
+	if _, err := file.Write(chunk); err != nil {
+		t.Fatalf("写入失败: %v", err)
+	}
+	if _, err := file.Write(append(chunk, 'y')); err != nil {
+		t.Fatalf("写入失败: %v", err)
+	}
+	if err := file.Close(); err != nil {
+		t.Fatalf("关闭失败: %v", err)
+	}
+	rotated, err := os.Stat(filepath.Join(dir, "app.1.log"))
+	if err != nil {
+		t.Fatalf("轮转文件不存在: %v", err)
+	}
+	if rotated.Size() != int64(len(chunk)) {
+		t.Fatalf("轮转文件大小 = %d，期望 %d", rotated.Size(), len(chunk))
+	}
+	current, err := os.Stat(filepath.Join(dir, "app.log"))
+	if err != nil {
+		t.Fatalf("当前日志不存在: %v", err)
+	}
+	if current.Size() != int64(len(chunk)+1) {
+		t.Fatalf("当前日志大小 = %d，期望 %d", current.Size(), len(chunk)+1)
+	}
+}
+
+func TestSettingsStoreSnapshotIsIsolated(t *testing.T) {
+	store := NewSettingsStore(config.Default())
+
+	snapshot := store.Snapshot()
+	snapshot.OutputFormats[0] = "pdf"
+	snapshot.TranslationModels = append(snapshot.TranslationModels, "leaked")
+	snapshot.TranslationExtra = append(snapshot.TranslationExtra, ' ')
+	if got := store.Snapshot(); got.OutputFormats[0] != "txt" || len(got.TranslationModels) != 0 || string(got.TranslationExtra) != "{}" {
+		t.Fatalf("修改快照影响了内部状态: %+v", got)
+	}
+
+	next := config.Default()
+	next.MaxWaitSeconds = 99
+	next.OutputFormats = []string{"epub"}
+	port := int64(7777)
+	next.BackendPort = &port
+	store.Replace(next)
+	next.MaxWaitSeconds = 1
+	next.OutputFormats[0] = "html"
+	port = 8888
+	got := store.Snapshot()
+	if got.MaxWaitSeconds != 99 || got.OutputFormats[0] != "epub" || got.BackendPort == nil || *got.BackendPort != 7777 {
+		t.Fatalf("替换后仍与调用方共享状态: %+v", got)
+	}
+	*got.BackendPort = 9999
+	if current := store.Snapshot(); current.BackendPort == nil || *current.BackendPort != 7777 {
+		t.Fatalf("修改快照的指针字段影响了内部状态: %+v", current)
+	}
+}

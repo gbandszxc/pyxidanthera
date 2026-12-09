@@ -1,17 +1,56 @@
 package main
 
 import (
+	"context"
+	"errors"
+	"fmt"
 	"log"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"sync/atomic"
 
 	"github.com/egoist/mygo"
 
+	"github.com/gbandszxc/pixiv-tool/internal/agent"
 	"github.com/gbandszxc/pixiv-tool/internal/api"
+	hostapp "github.com/gbandszxc/pixiv-tool/internal/app"
+	authdom "github.com/gbandszxc/pixiv-tool/internal/auth"
+	"github.com/gbandszxc/pixiv-tool/internal/browse"
+	"github.com/gbandszxc/pixiv-tool/internal/config"
+	"github.com/gbandszxc/pixiv-tool/internal/contract"
+	"github.com/gbandszxc/pixiv-tool/internal/crawl"
+	"github.com/gbandszxc/pixiv-tool/internal/creds"
+	"github.com/gbandszxc/pixiv-tool/internal/imgproxy"
+	"github.com/gbandszxc/pixiv-tool/internal/paths"
+	"github.com/gbandszxc/pixiv-tool/internal/pixiv"
+	"github.com/gbandszxc/pixiv-tool/internal/saucenao"
+	settingsdom "github.com/gbandszxc/pixiv-tool/internal/settings"
+	"github.com/gbandszxc/pixiv-tool/internal/store"
+	syncdom "github.com/gbandszxc/pixiv-tool/internal/sync"
+	"github.com/gbandszxc/pixiv-tool/internal/translation"
+	"github.com/gbandszxc/pixiv-tool/internal/ugoira"
+	"github.com/gbandszxc/pixiv-tool/internal/update"
 )
 
 func main() {
-	// 装配区：契约桩阶段以无参构造固定 13 个绑定服务；集成单元改为带选项注入，
-	// 并在 App.WhenReady 里用 App.Protocol.Handle 注册四个图片/下载自定义协议、
-	// 挂设置菜单与关闭确认。
+	// `mygo generate` / `mygo dev` / `mygo build` 以 MYGO_GENERATE 运行应用，
+	// 只写 TypeScript 客户端后退出。此时不打开数据库、不读设置文件，直接按契约
+	// 桩绑定 13 个服务，保证生成结果与生产装配的方法集一致。
+	if os.Getenv("MYGO_GENERATE") != "" {
+		bindContractServices()
+		if err := mygo.App.Run(); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
+	if err := run(); err != nil {
+		log.Fatal(err)
+	}
+}
+
+// bindContractServices 绑定契约桩阶段的 13 个无参服务，仅供客户端生成使用。
+func bindContractServices() {
 	mygo.Bind(
 		api.NewTranslation(),
 		api.NewAuth(),
@@ -27,23 +66,241 @@ func main() {
 		api.NewApp(),
 		api.NewUpdate(),
 	)
+}
 
-	mygo.App.WhenReady(func() {
-		win := mygo.NewWindow(mygo.WindowOptions{
-			Title:     "Pixiv Tool",
-			Width:     1200,
-			Height:    800,
-			MinWidth:  960,
-			MinHeight: 640,
-			URL:       "/",
-		})
-		// 页面 <title> 是 pixiv-tool；Tauri 版窗口标题固定为产品名，这里同样拦截页面标题更新。
-		win.Page().OnPageTitleUpdated(func(e *mygo.TitleEvent) {
-			e.PreventDefault()
-		})
+// run 装配并启动完整应用：基础目录与日志 → 设置 / 凭据 / 数据库 → 网络与缓存
+// → 领域服务 → 绑定服务 → 宿主窗口、协议、菜单与退出确认。
+func run() error {
+	dev := mygo.IsDev()
+	appPaths := paths.AppPaths(dev)
+
+	logOutput, err := hostapp.NewLogOutput(appPaths.LogsDir, dev)
+	flushLogs := func() {}
+	if err != nil {
+		log.Printf("初始化日志失败，改用 stderr: %v", err)
+		slog.SetDefault(slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo})))
+	} else {
+		slog.SetDefault(logOutput.Logger)
+		flushLogs = logOutput.Flush
+		defer func() { _ = logOutput.Close() }()
+	}
+
+	version := hostapp.ResolveVersion()
+	mygo.App.SetVersion(version)
+
+	// 设置快照：磁盘由 settings.Service 保存，内存由 SettingsStore 原子替换。
+	loadedSettings := hostapp.LoadSettings(appPaths.ConfigDir)
+	settingsState := hostapp.NewSettingsStore(loadedSettings)
+
+	cookieStore := creds.NewCookieStore()
+	accounts := creds.NewAccountManager(appPaths.ConfigDir)
+	syncKeys := creds.NewSyncKeys()
+	translationKey := creds.NewTranslationKey()
+
+	ctx := context.Background()
+	db, err := store.Open(ctx, appPaths.DBFile())
+	if err != nil {
+		return fmt.Errorf("初始化数据库: %w", err)
+	}
+	defer func() { _ = db.Close() }()
+
+	settingsService := settingsdom.NewService(
+		settingsdom.WithPaths(appPaths.ConfigDir, appPaths.DataDir),
+		settingsdom.WithSettingsSnapshot(settingsState.Snapshot),
+		settingsdom.WithSettingsReplace(settingsState.Replace),
+		settingsdom.WithTranslationKeyStore(translationKey),
+		settingsdom.WithSyncKeyStore(syncKeys),
+	)
+
+	// 图片缓存上限在设置保存成功后原子更新：图片协议是高频路径，不每次复制
+	// 整份设置快照；监听在落盘成功后执行，与实时读取语义一致。
+	var imageCacheMaxBytes atomic.Int64
+	imageCacheMaxBytes.Store(imgproxy.MaxCacheBytes(loadedSettings.ImageCacheMaxMib))
+	settingsService.RegisterListener("image-cache-limit", nil, func(_ context.Context, _, next *config.Settings) error {
+		if next != nil {
+			imageCacheMaxBytes.Store(imgproxy.MaxCacheBytes(next.ImageCacheMaxMib))
+		}
+		return nil
 	})
 
-	if err := mygo.App.Run(); err != nil {
-		log.Fatal(err)
+	// 30 分钟会话缓存必须由认证与浏览共用：登录 / 切号 / 登出后由认证服务失效。
+	session := pixiv.NewSessionCache(pixiv.SessionTTL)
+	// 图片代理使用无 cookie 客户端（CDN 不需要凭据，且不得携带登录态）。
+	imageClient, err := pixiv.NewClient(nil)
+	if err != nil {
+		slog.Warn("创建图片下载客户端失败，图片代理将惰性重试", "err", err)
 	}
+	imageProxyOptions := []imgproxy.Option{
+		imgproxy.WithDataDir(appPaths.DataDir),
+		imgproxy.WithMaxBytes(imageCacheMaxBytes.Load),
+	}
+	if imageClient != nil {
+		imageProxyOptions = append(imageProxyOptions, imgproxy.WithClient(imageClient))
+	}
+	imageProxy := imgproxy.New(imageProxyOptions...)
+	ugoiraService := ugoira.New(filepath.Join(appPaths.DataDir, "cache", "img"))
+
+	generation := agent.NewCacheGeneration(0)
+
+	var host *hostapp.Host
+	// 事件出口只发给主窗口；窗口在 WhenReady 中创建，此前事件静默丢弃。
+	sink := api.NewTranslationEventSink(func() *mygo.Window {
+		if host == nil {
+			return nil
+		}
+		return host.Window()
+	}, settingsService)
+	translationService := translation.WithSink(appPaths, settingsService, generation, sink)
+	translationGate := hostapp.TranslationCacheGate{Service: translationService}
+	if logOutput != nil {
+		// Rust 的 set_diagnostic 在 Info / Debug 之间切全局门限；这里按翻译服务的
+		// 会话开关放行 / 拦截 agent target 的 DEBUG 记录。
+		logOutput.SetAgentDebug(translationService.Diagnostic)
+	}
+
+	authService := authdom.New(
+		authdom.WithPaths(appPaths),
+		authdom.WithCookies(cookieStore),
+		authdom.WithAccounts(accounts),
+		authdom.WithSessionCache(session),
+		authdom.WithTaskLister(db),
+	)
+
+	taskManager := crawl.NewTaskManager(
+		db,
+		appPaths.DataDir,
+		crawl.WithAPIFactory(func(cookies map[string]string) (*pixiv.API, error) {
+			client, err := pixiv.NewClient(cookies)
+			if err != nil {
+				return nil, err
+			}
+			return pixiv.NewAPI(client), nil
+		}),
+	)
+
+	syncService := syncdom.NewService(
+		syncdom.WithDB(db),
+		syncdom.WithAccounts(accounts),
+		syncdom.WithCookieStore(cookieStore),
+		syncdom.WithSyncKeys(syncKeys),
+		syncdom.WithSettings(settingsService),
+		syncdom.WithSessionInvalidator(session.Invalidate),
+	)
+
+	saucenaoService := saucenao.New(
+		saucenao.WithSettings(settingsService),
+		saucenao.WithDB(db),
+	)
+
+	// 浏览类命令每次按当前 Cookie 重建客户端（与 Rust build_browse_api 一致），
+	// 但始终复用同一个会话缓存；翻译系列导出同样走这条登录守卫。
+	browseProvider := func() (*browse.API, error) {
+		cookies, err := cookieStore.Load()
+		if err != nil {
+			return nil, err
+		}
+		if cookies["PHPSESSID"] == "" {
+			return nil, errors.New(browse.NotLoggedIn)
+		}
+		client, err := pixiv.NewClient(cookies)
+		if err != nil {
+			return nil, fmt.Errorf("创建 pixiv 客户端失败: %w", err)
+		}
+		return browse.New(client, session), nil
+	}
+
+	updateService := update.New(
+		update.WithCurrentVersion(func() string { return version }),
+		update.WithRelaunch(func() {
+			if host != nil {
+				host.Relaunch()
+			}
+		}),
+	)
+
+	host = hostapp.New(hostapp.Config{
+		Settings:    settingsService,
+		Translation: translationService,
+		ImageProxy:  imageProxy,
+		Ugoira:      ugoiraService,
+		Update:      updateService,
+		FlushLogs:   flushLogs,
+		ConfirmExit: func(window *mygo.Window) {
+			_ = api.AppConfirmExit.Emit(window, contract.ConfirmExit{})
+		},
+	})
+
+	settingsValue := func() config.Settings {
+		if snapshot := settingsService.Snapshot(); snapshot != nil {
+			return *snapshot
+		}
+		return *config.Default()
+	}
+
+	mygo.Bind(
+		api.NewTranslation(
+			api.WithTranslationService(translationService),
+			api.WithTranslationBrowseProvider(browseProvider),
+			api.WithTranslationCookies(cookieStore),
+			api.WithTranslationDB(db),
+			api.WithTranslationKeyReader(translationKey),
+		),
+		api.NewAuth(api.WithAuthService(authService)),
+		api.NewBrowse(
+			api.WithBrowseCookies(cookieStore),
+			api.WithBrowseSession(session),
+			api.WithBrowseUgoira(ugoiraService),
+			api.WithBrowseDB(db),
+			api.WithBrowseTokenMinter(authService),
+		),
+		api.NewSettings(api.WithSettingsService(settingsService)),
+		api.NewMaintenance(
+			api.WithMaintenancePaths(appPaths),
+			api.WithTranslationCacheGate(translationGate),
+			api.WithMaintenanceSensitiveValues(func() []string {
+				snapshot := settingsService.Snapshot()
+				if snapshot == nil || snapshot.SaucenaoAPIKey == "" {
+					return nil
+				}
+				return []string{snapshot.SaucenaoAPIKey}
+			}),
+			api.WithLogFlush(flushLogs),
+		),
+		api.NewSync(api.WithSyncService(syncService)),
+		api.NewSaucenao(api.WithSaucenaoService(saucenaoService)),
+		api.NewHistory(api.WithHistoryDB(db)),
+		api.NewBrowseHistory(api.WithBrowseHistoryDB(db)),
+		api.NewLibrary(
+			api.WithLibraryDB(db),
+			api.WithLibraryPaths(appPaths),
+			api.WithLibraryCookies(cookieStore),
+			api.WithLibrarySettings(settingsValue),
+		),
+		api.NewApp(
+			api.WithAppVersionSource(func() string { return version }),
+			api.WithAppWindowSource(host.Window),
+			api.WithAppExit(host.Exit),
+		),
+		api.NewUpdate(api.WithUpdateService(updateService)),
+	)
+
+	if err := host.Install(); err != nil {
+		return fmt.Errorf("安装宿主能力失败: %w", err)
+	}
+
+	mygo.App.WhenReady(func() {
+		window := host.CreateMainWindow()
+		// Tasks 需要主窗口作为事件目标；生成客户端时由契约桩路径覆盖同一服务。
+		mygo.Bind(api.NewTasks(
+			api.WithTasksManager(taskManager),
+			api.WithTasksCookies(cookieStore),
+			api.WithTasksSettings(settingsValue),
+			api.WithTasksWindow(window),
+		))
+		// 启动恢复在绑定之后执行：未结束的翻译任务标记为 interrupted。
+		host.StartRecovery(ctx)
+		slog.Info("Pixiv Tool 启动完成", "dev", dev, "version", version)
+	})
+
+	return mygo.App.Run()
 }
