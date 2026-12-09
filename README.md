@@ -1,14 +1,14 @@
 <div align="center">
 
-<img src="src-tauri/icons/icon.png" width="128" alt="pixiv-tool 图标" />
+<img src="resources/icon.png" width="128" alt="pixiv-tool 图标" />
 
 # pixiv-tool
 
 [![Version](https://img.shields.io/github/v/release/gbandszxc/pixiv-tool?label=version)](../../releases)
 ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey)
-![Tauri](https://img.shields.io/badge/Tauri-2-24C8DB?logo=tauri&logoColor=white)
+![MyGo](https://img.shields.io/badge/MyGo-1.0-EE7C3C)
+![Go](https://img.shields.io/badge/Go-1.27-00ADD8?logo=go&logoColor=white)
 ![Vue](https://img.shields.io/badge/Vue-3-42B883?logo=vuedotjs&logoColor=white)
-![Rust](https://img.shields.io/badge/Rust-1.99.1-DEA584?logo=rust&logoColor=white)
 
 **简体中文** | [English](README.en.md) | [日本語](README.ja.md)
 
@@ -63,7 +63,7 @@ pixiv-tool 是一款跨平台 PC 端第三方 Pixiv 客户端。支持插画、�
 - **多账号**：登录优先使用独立 Chrome / Edge 窗口提取 Cookie，未安装时回退内置登录窗；随时切换与退出
 - **凭据安全**：Cookie 与 API Key 只进系统凭据存储（Windows Credential Manager / macOS Keychain / Linux Secret Service），绝不落库、绝不出现在界面与日志中
 - **WebDAV 同步**：浏览历史、登录态与 SauceNAO Key 加密同步到你的网盘，手动触发、端到端加密
-- **应用内更新**：检查更新、下载并引导安装，无需手动重装
+- **应用内更新**：检查更新后下载签名增量包，校验通过后重启生效，无需手动重装（deb / rpm 安装由系统包管理器升级）
 
 ## 📦 安装
 
@@ -71,53 +71,68 @@ pixiv-tool 是一款跨平台 PC 端第三方 Pixiv 客户端。支持插画、�
 
 | 平台 | 安装包 |
 |---|---|
-| Windows x64 / arm64 | `.msi` |
-| macOS universal / aarch64 | `.dmg` |
-| Linux x64 / arm64 | `.AppImage` / `.deb` / `.rpm` |
+| Windows x64 / arm64 | `.exe`（当前用户安装，无需管理员权限） |
+| macOS universal / Apple Silicon | `.dmg` |
+| Linux x64 / arm64 | `.deb` / `.rpm` |
 
-> Linux 说明：运行需预装 `webkit2gtk`（Ubuntu/Debian：`sudo apt install libwebkit2gtk-4.1-dev`）；登录功能目前在 Windows / macOS 上完整支持，Linux 未实机验证。
+> 系统要求：Windows 10 / 11（需要 WebView2 Runtime，Windows 11 已内置）；macOS 12 或更高版本；Linux 需要 GTK 4.14+ 与 WebKitGTK 6.0（Ubuntu / Debian：`sudo apt install libwebkitgtk-6.0-4`）。Linux 的登录流程尚未实机验证。
+
+> **从旧版升级**：Windows 旧版（Tauri 构建）使用 MSI 安装包，新版只提供 EXE 安装程序，旧版无法自动更新到新版；请先在「设置 → 应用」卸载旧版，再运行新版安装程序。旧版的数据目录与登录态会被新版直接沿用，无需迁移；应用内更新从本版本起改为签名增量，下载后重启生效，不再调用外部安装程序。macOS / Linux 的旧命名安装包在 Release 中保留副本，可直接覆盖安装。
 
 ## 🔨 从源码构建
 
-**前置条件**：Node.js 18+ 与 [pnpm](https://pnpm.io/)；cmake（全平台，用于编译 BoringSSL）；LLVM/libclang（Windows 构建必需）。Rust 版本由仓库 `rust-toolchain.toml` 固定，`rustup` 会自动就位。
+**前置条件**：Go 1.27+ 与 [Bun](https://bun.sh)。MyGo 不使用 cgo，无需 C / C++ 工具链；MyGo CLI 由 `go.mod` 的 `tool` 指令固定版本（`go tool mygo`），不需要全局安装。
 
 ```bash
 # Windows（PowerShell）
 .\dev.ps1 install      # 安装前端依赖
-.\dev.ps1 dev start    # 启动开发服务：Vite + Rust 热重载 + 应用窗口
+.\dev.ps1 dev start    # 启动开发服务：Vite + mygo dev + 应用窗口
 
-# macOS / Linux（Git Bash / Bash）
-./dev.sh install
-./dev.sh dev start
+# macOS / Linux（Bash）
+bash ./dev.sh install
+bash ./dev.sh dev start
 ```
 
 其余常用操作：
 
 ```bash
-.\dev.ps1 test         # Rust 单测 + IPC 冒烟（全离线）
-.\dev.ps1 check        # 前端类型检查 + cargo check
+.\dev.ps1 check        # 前端类型检查/构建 + mygo doctor/vet
+.\dev.ps1 test         # Go 单元与集成测试（全离线）
 .\dev.ps1 build        # 打包 release 安装包
 .\dev.ps1 logs dev -f  # 跟踪开发日志
 ```
 
-完整脚本用法以 `.\dev.ps1 -h` 输出为准；打包细节见 [docs/PACKAGING.md](docs/PACKAGING.md)。
+脚本子命令：`install` / `dev` / `frontend` / `build` / `check` / `test` / `test-live` / `test-ui` / `logs`。也可以直接调用由 `go.mod` 固定版本的 CLI：`go tool mygo dev`、`go tool mygo build`、`go tool mygo generate`、`go tool mygo doctor`、`go tool mygo vet`。完整脚本用法以 `.\dev.ps1 -h` / `bash ./dev.sh -h` 输出为准；打包、更新签名与发版流程见 [docs/PACKAGING.md](docs/PACKAGING.md)。
 
 ## 🏗️ 技术架构
 
-Tauri 2 单进程：Rust 后端 + Vue 3 / TypeScript 前端经 IPC 直连，**无本地 HTTP 服务、无固定端口、无额外后端进程**；抓取链路使用 wreq 的浏览器 TLS 指纹伪装，小说翻译运行在 Rig 通用 Agent 内核上。
+MyGo 1.0 单进程应用：Go 1.27 后端与 Vue 3 / TypeScript / @material/web 前端经绑定服务直连，前端依赖与构建由 Bun 管理，**无本地 HTTP 服务、无固定端口、无额外后端进程**。pixiv 抓取链路使用 `tls-client` 复刻浏览器的 TLS / HTTP2 指纹；数据存在 SQLite；小说翻译运行在自写的三协议 wire 与 Agent 内核上；应用内更新由 `mygo.Updater` 提供签名与增量支持。
 
-详细的架构设计、数据模型与 IPC 契约不在 README 重复展开，请直接阅读真相源 [docs/SPEC.md](docs/SPEC.md)。
+详细的架构设计、数据模型与绑定契约不在 README 重复展开，请直接阅读真相源 [docs/SPEC.md](docs/SPEC.md)。
+
+## 🗂️ 数据与凭据
+
+| 平台 | 数据 / 配置 |
+|---|---|
+| Windows 安装版 | `%LOCALAPPDATA%\pixiv-tool\{data,config}` |
+| Windows 便携版（zip） | 可执行文件同级 `data` / `config` |
+| macOS | `~/Library/Application Support/pixiv-tool/{data,config}` |
+| Linux | `$XDG_DATA_HOME/pixiv-tool/data`、`$XDG_CONFIG_HOME/pixiv-tool/config` |
+| 开发模式 | 仓库根 `data/`、`config/` |
+
+登录态、翻译 API Key、WebDAV 密码与同步口令只保存在系统凭据存储，不写入数据库或配置文件。从旧版升级时，旧数据目录与系统凭据库条目会被直接沿用（Windows 均为 `%LOCALAPPDATA%\pixiv-tool`，无需复制）；应用内更新与安装版卸载都不会删除数据。
 
 ## 📚 文档
 
 | 文档 | 内容 |
 |---|---|
-| [docs/SPEC.md](docs/SPEC.md) | 项目规格唯一真相源：范围 / 架构 / 数据模型 / IPC / 风险登记 |
+| [docs/SPEC.md](docs/SPEC.md) | 项目规格唯一真相源：范围 / 架构 / 数据模型 / IPC 契约 / 风险登记 |
 | [GLOSSARY.md](GLOSSARY.md) | 领域术语表 |
 | [DESIGN.md](DESIGN.md) | 前端视觉与交互规范（Material 3 token 体系） |
 | [docs/PIXIV-API.md](docs/PIXIV-API.md) | pixiv 接口契约事实源 |
-| [docs/PACKAGING.md](docs/PACKAGING.md) | 打包 / 分发 / 构建环境 / 签名 |
-| [docs/adr/](docs/adr/) | 架构决策记录（ADR 0001 – 0055） |
+| [docs/PACKAGING.md](docs/PACKAGING.md) | 打包 / 分发 / 构建环境 / 更新签名 / 发版流程 |
+| [docs/THIRD-PARTY.md](docs/THIRD-PARTY.md) | 第三方依赖与许可署名 |
+| [docs/adr/](docs/adr/) | 架构决策记录（ADR 0001 – 0060） |
 | [docs/research/](docs/research/) | 外部接口调研证据档案 |
 | [AGENTS.md](AGENTS.md) | AI 协作入口（agent 改动前必读） |
 
@@ -126,5 +141,3 @@ Tauri 2 单进程：Rust 后端 + Vue 3 / TypeScript 前端经 IPC 直连，**�
 - 本工具仅供个人在本地整理**自己有权访问**的内容，请遵守 pixiv 用户协议与你所在地的法律法规；不得用于批量抓取、二次分发或商业用途
 - 项目与 pixiv（pixiv Inc.）官方无任何关联
 - 本地优先、隐私默认：不集成错误上报与遥测，登录凭据仅保存在本机系统凭据存储中
-
-

@@ -5,6 +5,28 @@
 
 ## Language
 
+### 宿主与前端契约
+
+**宿主层 (Host Layer)**:
+由 MyGo 运行时与 `internal/app` 构成的应用外壳：窗口、菜单、系统对话框、通知、自定义协议、退出流程与日志。领域包不依赖它；对前端可见的能力只在 `internal/api` 暴露、在 `main.go` 装配。
+_Avoid_: 后端进程（应用是单进程，没有独立后端）
+
+**绑定服务 (Binding Service)**:
+用 `mygo.Bind` 注册给前端的 Go 类型；前端经生成的客户端以 `Service.method(...)` 调用，服务名即类型名、方法名转 lowerCamel。定义与装配只在 `internal/api` 与 `main.go`。
+_Avoid_: 命令（旧 IPC 语义）、RPC 控制器、接口层
+
+**带类型事件 (Typed Event)**:
+用 `mygo.NewEvent[T](name)` 声明、`Emit` 到主窗口的推送；载荷是 Go 结构体，前端经生成的 `events.<name>.on` 订阅。事件只允许发给主窗口，禁止 `Broadcast`。
+_Avoid_: 广播、全局事件总线、WebSocket
+
+**通道 (Channel)**:
+`*mygo.Channel[T]`，只能作为绑定方法的参数，在一次调用内按顺序回传流式数据（如更新下载进度）；页面停止监听会取消该次调用的上下文。
+_Avoid_: 事件（事件跨调用推送）、WebSocket
+
+**自定义协议 (Custom Protocol)**:
+用 `mygo.Protocol.Handle` 注册的 `http.Handler`，页面以 `pixiv-img://…` 等 scheme 读取（Windows 上呈现为 `http://pixiv-img.localhost/…`）。图片代理、头像、ugoira 帧与本地已下载图片都走它；它不是本地 HTTP 服务。
+_Avoid_: 本地服务器、端口、代理进程
+
 ### 作品与来源
 
 **作品 (Work)**:
@@ -152,8 +174,8 @@ _Avoid_: 验证码破解、自动过验证
 ### 整篇翻译
 
 **整篇翻译 (Whole-novel Translation)**:
-以整篇小说为单位的翻译功能：Rig Agent 内核上的 Job 流水线（ADR 0034 / 0035）；设置与界面入口沿用「小说翻译」名称。
-_Avoid_: 单页翻译（v1 旧实现，命令入口已移除）
+以整篇小说为单位的翻译功能：自写 Agent 内核上的 Job 流水线（ADR 0035 / 0058）；设置与界面入口沿用「小说翻译」名称。
+_Avoid_: 单页翻译（v1 旧实现）
 
 **翻译 Job (Job)**:
 一篇作品一次完整翻译的工作单元；身份 = 作品 + 原文版本 + 目标语言，独占缓存目录并拥有全部产物。系列内各话各自成 Job。
@@ -263,8 +285,8 @@ _Avoid_: 与审查问题混用
 用户显式跳过的被拒块；不参与待办、完成判据与收尾计数。
 _Avoid_: 忽略
 
-**翻译缓存世代 (Cache Generation)**:
-缓存清理后递增的世代号；旧世代的迟到写入被直接拒绝，不重建已删除的 Job 目录。
+**缓存世代 (Cache Generation)**:
+缓存清理后递增的世代号；旧世代的迟到写入被直接拒绝，不重建已删除的 Job 目录。当前用于翻译缓存。
 _Avoid_: 版本号（约束 / 草稿 / 审查各有自己的版本）
 
 **v1 旧缓存 (Legacy Cache)**:

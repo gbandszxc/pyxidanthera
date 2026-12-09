@@ -1,14 +1,14 @@
 <div align="center">
 
-<img src="src-tauri/icons/icon.png" width="128" alt="pixiv-tool アイコン" />
+<img src="resources/icon.png" width="128" alt="pixiv-tool アイコン" />
 
 # pixiv-tool
 
 [![Version](https://img.shields.io/github/v/release/gbandszxc/pixiv-tool?label=version)](../../releases)
 ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey)
-![Tauri](https://img.shields.io/badge/Tauri-2-24C8DB?logo=tauri&logoColor=white)
+![MyGo](https://img.shields.io/badge/MyGo-1.0-EE7C3C)
+![Go](https://img.shields.io/badge/Go-1.27-00ADD8?logo=go&logoColor=white)
 ![Vue](https://img.shields.io/badge/Vue-3-42B883?logo=vuedotjs&logoColor=white)
-![Rust](https://img.shields.io/badge/Rust-1.99.1-DEA584?logo=rust&logoColor=white)
 
 [简体中文](README.md) | [English](README.en.md) | **日本語**
 
@@ -61,7 +61,7 @@ pixiv の読み取り専用コンテンツを独自 UI で表示し、日々の�
 - **マルチアカウント**：ログインは独立した Chrome / Edge ウィンドウから Cookie を抽出する方式を優先し、未インストール時は内蔵ログインウィンドウへフォールバック。いつでも切り替え・ログアウト可能
 - **資格情報の安全確保**：Cookie と API キーは OS の資格情報ストア（Windows Credential Manager / macOS Keychain / Linux Secret Service）にのみ保存。データベースにも入らず、UI やログに表示されることもありません
 - **WebDAV 同期**：閲覧履歴・ログイン状態・SauceNAO キーを暗号化して自分のクラウドドライブへ同期。手動トリガー、エンドツーエンド暗号化
-- **アプリ内アップデート**：更新の確認・ダウンロード・インストール案内まで完結。手動での再インストールは不要です
+- **アプリ内アップデート**：署名付きの差分パッケージをダウンロードし、検証後に再起動で適用。手動での再インストールは不要です（deb / rpm インストールはシステムのパッケージマネージャーで更新）
 
 ## 📦 インストール
 
@@ -69,42 +69,56 @@ pixiv の読み取り専用コンテンツを独自 UI で表示し、日々の�
 
 | プラットフォーム | インストーラー |
 |---|---|
-| Windows x64 / arm64 | `.msi` |
-| macOS universal / aarch64 | `.dmg` |
-| Linux x64 / arm64 | `.AppImage` / `.deb` / `.rpm` |
+| Windows x64 / arm64 | `.exe`（現在のユーザー向け、管理者権限不要） |
+| macOS universal / Apple Silicon | `.dmg` |
+| Linux x64 / arm64 | `.deb` / `.rpm` |
 
-> Linux について：実行には `webkit2gtk` が必要です（Ubuntu/Debian：`sudo apt install libwebkit2gtk-4.1-dev`）。ログイン機能は現在 Windows / macOS で完全に動作します。Linux は実機での検証がまだです。
+> 動作要件：Windows 10 / 11（WebView2 Runtime が必要。Windows 11 には同梱）；macOS 12 以降；Linux は GTK 4.14+ と WebKitGTK 6.0 が必要です（Ubuntu / Debian：`sudo apt install libwebkitgtk-6.0-4`）。Linux のログイン機能は実機での検証がまだです。
+
+> **旧版からのアップグレード**：以前の Windows 版（Tauri ビルド）は MSI で配布していたため、EXE インストーラーのみを提供する新版へは自動更新できません。「設定 → アプリ」で旧版をアンインストールしてから、新しいインストーラーを実行してください。データディレクトリとログイン状態はそのまま引き継がれるため、移行作業は不要です。アプリ内アップデートは署名付き差分に変わり、再起動で適用されます（外部インストーラーは起動しません）。macOS / Linux では旧アセット名のインストーラーも Release に残しているため、上書きインストールできます。
 
 ## 🔨 ソースからビルド
 
-**前提条件**：Node.js 18 以上と [pnpm](https://pnpm.io/)。cmake（全プラットフォーム、BoringSSL のビルドに必要）。LLVM/libclang（Windows ビルドでは必須）。Rust のバージョンはリポジトリの `rust-toolchain.toml` で固定されており、`rustup` が自動で揃えてくれます。
+**前提条件**：Go 1.27 以上と [Bun](https://bun.sh)。MyGo は cgo を使わないため、C / C++ ツールチェーンは不要です。MyGo CLI は `go.mod` の `tool` ディレクティブで固定されており（`go tool mygo`）、グローバルインストールは不要です。
 
 ```bash
 # Windows（PowerShell）
 .\dev.ps1 install      # フロントエンド依存をインストール
-.\dev.ps1 dev start    # 開発サーバー起動：Vite + Rust ホットリロード + アプリウィンドウ
+.\dev.ps1 dev start    # 開発サービス起動：Vite + mygo dev + アプリウィンドウ
 
-# macOS / Linux（Git Bash / Bash）
-./dev.sh install
-./dev.sh dev start
+# macOS / Linux（Bash）
+bash ./dev.sh install
+bash ./dev.sh dev start
 ```
 
 その他のよく使う操作：
 
 ```bash
-.\dev.ps1 test         # Rust 単体テスト + IPC スモークテスト（完全オフライン）
-.\dev.ps1 check        # フロントエンド型チェック + cargo check
+.\dev.ps1 check        # フロントエンド型チェック/ビルド + mygo doctor/vet
+.\dev.ps1 test         # Go の単体・統合テスト（完全オフライン）
 .\dev.ps1 build        # リリース用インストーラーをパッケージ
 .\dev.ps1 logs dev -f  # 開発ログを追跡
 ```
 
-スクリプトの詳細は `.\dev.ps1 -h` の出力を参照してください。パッケージングの詳細は [docs/PACKAGING.md](docs/PACKAGING.md) をご覧ください。
+スクリプトのサブコマンド：`install` / `dev` / `frontend` / `build` / `check` / `test` / `test-live` / `test-ui` / `logs`。`go.mod` で固定された CLI を直接呼ぶこともできます：`go tool mygo dev`、`go tool mygo build`、`go tool mygo generate`、`go tool mygo doctor`、`go tool mygo vet`。スクリプトの詳細は `.\dev.ps1 -h` / `bash ./dev.sh -h` の出力を参照してください。パッケージング、更新署名、リリース手順は [docs/PACKAGING.md](docs/PACKAGING.md) にあります。
 
 ## 🏗️ アーキテクチャ
 
-Tauri 2 の単一プロセス構成：Rust バックエンドと Vue 3 / TypeScript フロントエンドが IPC で直接つながり、**ローカル HTTP サーバー・固定ポート・常駐バックエンドプロセスは一切ありません**。スクレイピングには wreq によるブラウザ TLS フィンガープリント偽装を使用し、小説翻訳は Rig 汎用 Agent カーネル上で動作します。
+MyGo 1.0 の単一プロセス構成：Go 1.27 バックエンドと Vue 3 / TypeScript / @material/web フロントエンドがバインドサービスを介して直接つながり、フロントエンドの依存管理とビルドは Bun が担当します。**ローカル HTTP サーバー・固定ポート・常駐バックエンドプロセスは一切ありません**。pixiv の取得には `tls-client` でブラウザの TLS / HTTP2 フィンガープリントを再現し、データは SQLite に保存します。小説翻訳は自作の 3 プロトコル wire と Agent カーネル上で動作し、アプリ内アップデートは `mygo.Updater` が署名と差分を提供します。
 
-アーキテクチャの詳細、データモデル、IPC 契約は README では繰り返しません。真の情報源である [docs/SPEC.md](docs/SPEC.md) を直接ご覧ください。
+アーキテクチャの詳細、データモデル、バインド契約は README では繰り返しません。真の情報源である [docs/SPEC.md](docs/SPEC.md) を直接ご覧ください。
+
+## 🗂️ データと資格情報
+
+| プラットフォーム | データ / 設定 |
+|---|---|
+| Windows インストール版 | `%LOCALAPPDATA%\pixiv-tool\{data,config}` |
+| Windows ポータブル版（zip） | 実行ファイルと同じ階層の `data` / `config` |
+| macOS | `~/Library/Application Support/pixiv-tool/{data,config}` |
+| Linux | `$XDG_DATA_HOME/pixiv-tool/data`、`$XDG_CONFIG_HOME/pixiv-tool/config` |
+| 開発モード | リポジトリ直下の `data/`、`config/` |
+
+ログイン状態・翻訳 API キー・WebDAV パスワード・同期パスフレーズは OS の資格情報ストアにのみ保存され、データベースや設定ファイルには書き込まれません。アップグレード時は旧データディレクトリとシステム資格情報ストアの旧エントリがそのまま引き継がれます（Windows はどちらも `%LOCALAPPDATA%\pixiv-tool` のため、コピーは不要です）。アプリ内アップデートとインストール版のアンインストールでは、このデータは削除されません。
 
 ## 📚 ドキュメント
 
@@ -112,12 +126,13 @@ Tauri 2 の単一プロセス構成：Rust バックエンドと Vue 3 / TypeScr
 
 | ドキュメント | 内容 |
 |---|---|
-| [docs/SPEC.md](docs/SPEC.md) | プロジェクト仕様の唯一の情報源：範囲 / アーキテクチャ / データモデル / IPC / リスク登録 |
+| [docs/SPEC.md](docs/SPEC.md) | プロジェクト仕様の唯一の情報源：範囲 / アーキテクチャ / データモデル / IPC 契約 / リスク登録 |
 | [GLOSSARY.md](GLOSSARY.md) | ドメイン用語集 |
 | [DESIGN.md](DESIGN.md) | フロントエンドのビジュアル・インタラクション仕様（Material 3 トークン体系） |
 | [docs/PIXIV-API.md](docs/PIXIV-API.md) | Pixiv エンドポイント契約の事実源 |
-| [docs/PACKAGING.md](docs/PACKAGING.md) | パッケージング / 配布 / ビルド環境 / 署名 |
-| [docs/adr/](docs/adr/) | アーキテクチャ決定記録（ADR 0001 – 0055） |
+| [docs/PACKAGING.md](docs/PACKAGING.md) | パッケージング / 配布 / ビルド環境 / 更新署名 / リリース手順 |
+| [docs/THIRD-PARTY.md](docs/THIRD-PARTY.md) | サードパーティ依存とライセンス表記 |
+| [docs/adr/](docs/adr/) | アーキテクチャ決定記録（ADR 0001 – 0060） |
 | [docs/research/](docs/research/) | 外部 API 調査のエビデンスアーカイブ |
 | [AGENTS.md](AGENTS.md) | AI コラボレーションの入口（agent が変更前に必読） |
 

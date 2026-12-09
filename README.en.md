@@ -1,14 +1,14 @@
 <div align="center">
 
-<img src="src-tauri/icons/icon.png" width="128" alt="pixiv-tool icon" />
+<img src="resources/icon.png" width="128" alt="pixiv-tool icon" />
 
 # pixiv-tool
 
 [![Version](https://img.shields.io/github/v/release/gbandszxc/pixiv-tool?label=version)](../../releases)
 ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey)
-![Tauri](https://img.shields.io/badge/Tauri-2-24C8DB?logo=tauri&logoColor=white)
+![MyGo](https://img.shields.io/badge/MyGo-1.0-EE7C3C)
+![Go](https://img.shields.io/badge/Go-1.27-00ADD8?logo=go&logoColor=white)
 ![Vue](https://img.shields.io/badge/Vue-3-42B883?logo=vuedotjs&logoColor=white)
-![Rust](https://img.shields.io/badge/Rust-1.99.1-DEA584?logo=rust&logoColor=white)
 
 [简体中文](README.md) | **English** | [日本語](README.ja.md)
 
@@ -61,7 +61,7 @@ A native interface over Pixiv's read-only content, covering the everyday browsin
 - **Multi-account**: login prefers a separate Chrome / Edge window to extract cookies, with a built-in login window as fallback; switch or sign out at any time
 - **Credential safety**: cookies and API keys go only into the OS credential store (Windows Credential Manager / macOS Keychain / Linux Secret Service) — never into the database, never shown in the UI or logs
 - **WebDAV sync**: encrypt and sync view history, login sessions, and your SauceNAO key to your own cloud drive — manual, end-to-end encrypted
-- **In-app updates**: check for updates, download, and be walked through installing — no manual reinstalls
+- **In-app updates**: check, download a signed incremental update, and restart to apply it — no manual reinstall (deb / rpm installs are upgraded by the system package manager)
 
 ## 📦 Installation
 
@@ -69,42 +69,56 @@ Grab the installer for your platform from [Releases](../../releases):
 
 | Platform | Installer |
 |---|---|
-| Windows x64 / arm64 | `.msi` |
-| macOS universal / aarch64 | `.dmg` |
-| Linux x64 / arm64 | `.AppImage` / `.deb` / `.rpm` |
+| Windows x64 / arm64 | `.exe` (per-user install, no administrator rights) |
+| macOS universal / Apple Silicon | `.dmg` |
+| Linux x64 / arm64 | `.deb` / `.rpm` |
 
-> Note for Linux: `webkit2gtk` is required at runtime (Ubuntu/Debian: `sudo apt install libwebkit2gtk-4.1-dev`). Login currently works fully on Windows / macOS; Linux hasn't been verified on real hardware yet.
+> Requirements: Windows 10 / 11 (WebView2 Runtime; included in Windows 11); macOS 12 or later; Linux needs GTK 4.14+ and WebKitGTK 6.0 (Ubuntu / Debian: `sudo apt install libwebkitgtk-6.0-4`). The Linux login flow has not been verified on real hardware.
+
+> **Upgrading from older builds**: the previous Windows release (built with Tauri) shipped an MSI, while this build only provides an EXE installer, so the old version cannot update itself. Uninstall the old version in Settings → Apps, then run the new installer. Your data directory and login state are reused as-is, so nothing needs migrating. In-app updates now use signed deltas and apply on restart instead of running an external installer. On macOS / Linux the old asset names are still published in each release, so the new package can be installed over the old one.
 
 ## 🔨 Building from source
 
-**Prerequisites**: Node.js 18+ with [pnpm](https://pnpm.io/); cmake (all platforms, for building BoringSSL); LLVM/libclang (required on Windows). The Rust version is pinned by the repo's `rust-toolchain.toml`, so `rustup` sets it up automatically.
+**Prerequisites**: Go 1.27+ and [Bun](https://bun.sh). MyGo does not use cgo, so no C / C++ toolchain is required; the MyGo CLI is pinned by the `tool` directive in `go.mod` (`go tool mygo`) and does not need a global install.
 
 ```bash
 # Windows (PowerShell)
 .\dev.ps1 install      # Install frontend dependencies
-.\dev.ps1 dev start    # Start dev server: Vite + Rust hot-reload + app window
+.\dev.ps1 dev start    # Start dev services: Vite + mygo dev + app window
 
-# macOS / Linux (Git Bash / Bash)
-./dev.sh install
-./dev.sh dev start
+# macOS / Linux (Bash)
+bash ./dev.sh install
+bash ./dev.sh dev start
 ```
 
 Other common tasks:
 
 ```bash
-.\dev.ps1 test         # Rust unit tests + IPC smoke tests (fully offline)
-.\dev.ps1 check        # Frontend type check + cargo check
+.\dev.ps1 check        # Frontend type check/build + mygo doctor/vet
+.\dev.ps1 test         # Go unit and integration tests (fully offline)
 .\dev.ps1 build        # Package a release installer
 .\dev.ps1 logs dev -f  # Tail dev logs
 ```
 
-For the full script reference, run `.\dev.ps1 -h`; packaging details live in [docs/PACKAGING.md](docs/PACKAGING.md).
+Script subcommands: `install` / `dev` / `frontend` / `build` / `check` / `test` / `test-live` / `test-ui` / `logs`. You can also call the CLI pinned by `go.mod` directly: `go tool mygo dev`, `go tool mygo build`, `go tool mygo generate`, `go tool mygo doctor`, `go tool mygo vet`. For the full script reference, run `.\dev.ps1 -h` / `bash ./dev.sh -h`; packaging, update signing, and the release workflow live in [docs/PACKAGING.md](docs/PACKAGING.md).
 
 ## 🏗️ Architecture
 
-A single-process Tauri 2 app: a Rust backend and a Vue 3 / TypeScript front end talk directly over IPC — **no local HTTP server, no fixed ports, no extra backend processes**. Scraping uses wreq's browser TLS fingerprint impersonation, and novel translation runs on the Rig general-purpose agent kernel.
+A single-process MyGo 1.0 app: a Go 1.27 backend and a Vue 3 / TypeScript / @material/web front end talk directly through bound services, with Bun managing frontend dependencies and builds — **no local HTTP server, no fixed ports, no extra backend processes**. Scraping uses `tls-client` to reproduce the browser's TLS / HTTP2 fingerprint; data lives in SQLite; novel translation runs on a self-written three-protocol wire and agent kernel; in-app updates are provided by `mygo.Updater` with signing and deltas.
 
-Architecture details, the data model, and IPC contracts aren't repeated here — go straight to the source of truth, [docs/SPEC.md](docs/SPEC.md).
+Architecture details, the data model, and binding contracts aren't repeated here — go straight to the source of truth, [docs/SPEC.md](docs/SPEC.md).
+
+## 🗂️ Data & credentials
+
+| Platform | Data / config |
+|---|---|
+| Windows installed build | `%LOCALAPPDATA%\pixiv-tool\{data,config}` |
+| Windows portable build (zip) | `data` / `config` next to the executable |
+| macOS | `~/Library/Application Support/pixiv-tool/{data,config}` |
+| Linux | `$XDG_DATA_HOME/pixiv-tool/data`, `$XDG_CONFIG_HOME/pixiv-tool/config` |
+| Development | `data/` and `config/` in the repository root |
+
+Login state, translation API keys, WebDAV passwords, and sync passphrases are stored only in the OS credential store — never in the database or config files. On upgrade, the legacy data directory and the entries in the system credential store are reused in place (both are `%LOCALAPPDATA%\pixiv-tool` on Windows, so nothing needs copying). In-app updates and uninstalling the installed build never delete this data.
 
 ## 📚 Documentation
 
@@ -112,12 +126,13 @@ Architecture details, the data model, and IPC contracts aren't repeated here —
 
 | Document | Contents |
 |---|---|
-| [docs/SPEC.md](docs/SPEC.md) | Single source of truth: scope / architecture / data model / IPC / risk register |
+| [docs/SPEC.md](docs/SPEC.md) | Single source of truth: scope / architecture / data model / IPC contract / risk register |
 | [GLOSSARY.md](GLOSSARY.md) | Domain glossary |
 | [DESIGN.md](DESIGN.md) | Frontend visual & interaction spec (Material 3 token system) |
 | [docs/PIXIV-API.md](docs/PIXIV-API.md) | Pixiv endpoint contract reference |
-| [docs/PACKAGING.md](docs/PACKAGING.md) | Packaging / distribution / build environment / signing |
-| [docs/adr/](docs/adr/) | Architecture decision records (ADR 0001 – 0055) |
+| [docs/PACKAGING.md](docs/PACKAGING.md) | Packaging / distribution / build environment / update signing / release workflow |
+| [docs/THIRD-PARTY.md](docs/THIRD-PARTY.md) | Third-party dependencies and license notices |
+| [docs/adr/](docs/adr/) | Architecture decision records (ADR 0001 – 0060) |
 | [docs/research/](docs/research/) | Captured evidence from external API research |
 | [AGENTS.md](AGENTS.md) | Entry point for AI collaboration (required reading before agent changes) |
 
