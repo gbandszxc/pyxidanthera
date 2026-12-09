@@ -62,57 +62,13 @@ AI agent 动本仓库前的入口。先读本文件，再按「文档地图」�
 
 ---
 
-## MyGo 参考（自查入口）
+## MyGo 参考
 
-本项目锁定 MyGo `v1.0.0-beta.7`：`go.mod` 的 `require` 与 `tool github.com/egoist/mygo/cmd/mygo`，CLI 一律 `go tool mygo`（全局 `mygo` 可能是旧版）。**1.0 仍是预发布**——`@latest` 解析到 `0.11.x`，升级必须写显式版本并跑全仓回归。
+MyGo 是用 Go 构建桌面应用的框架：窗口显示系统 webview 中的网页（本项目），或由 MyGo 用 `ui` 包原生绘制；无 cgo，整个应用几 MB。版本 `v1.0.0-beta.7`，CLI 一律 `go tool mygo`。
 
-### 官方文档（在线）
-
-- 索引：`https://mygo.run/llms.txt`（全部文档页与每页摘要）；全文：`https://mygo.run/llms-full.txt`
-- 单页：中文 `https://mygo.run/zh/docs/<page>.md`，英文 `https://mygo.run/docs/<page>.md`
-- 中文只覆盖 20 个顶层页（`app` / `bindings` / `frontend` / `windows` / `menus` / `native` / `distribution` / `updates` / `cli` / `configuration` / `github-actions` / `plugins` 等）；`ui/*`（原生 UI）、`plugins/*`、`mobile/*`、`rfc/*` 只有英文。
-- 官方仓库 `https://github.com/egoist/mygo`；示例见模块缓存 `examples/`（hello、todo、frameless、native、menus、vibrancy 等 40+）。
-
-### 本机离线参考（模块缓存，clone 后无需联网）
-
-- 根：`C:/Users/gbandszxc/go/pkg/mod/github.com/egoist/mygo@v1.0.0-beta.7/`
-- 框架自带的 `AGENTS.md`、`docs/`（英文全量）、`docs-zh/`（中文 20 页）、`examples/`
-- 关键源码（行号以 beta.7 为准）：
-  - 绑定与 IPC：`ipc.go:111 Bind`、`:122 BindAs`、`:707 BindWindowControls`、`channel.go`、`bridge.go`
-  - 窗口与页面：`window.go:64 WindowOptions`、`:601 NewWindow`、`page.go:296 PageOptions`、`session.go:93 NewEphemeralSession`
-  - 自定义协议：`protocol.go:32 Protocol`
-  - 应用生命周期：`app.go:107 App`（`WhenReady:179` / `Run:120` / `Exit:247` / `SetVersion:436`）、`login.go:102 Relaunch`
-  - 更新器：`updater.go:58 Updater`
-  - 机密存储：`secrets.go:48 Secrets`（`Set` / `Get` / `Delete`）
-  - 对话框：`dialog.go:15 Dialog`（`Open:143` / `Message:249`）
-  - 外壳与通知：`modules.go:31 Shell`（`OpenExternal` / `OpenPath` / `ShowItemInFolder`）、`:1196 NewNotification`
-  - 系统代理：`netproxy/netproxy.go:66 Proxy`、`:82 Transport`
-  - 原生 UI 与插件：`ui/`、`style/`、`plugins/`（sqlite、updater、fetch、websocket、watch、terminal、automation、imagepicker、preferences 等）
-- 注意：`.subdriver/research/mygo-framework.md` 是本机调研档案、**不入库**，不要把它当作可引用的真相源。
-
-### 本项目与 MyGo 的对接点
-
-| 能力 | 位置 |
-|---|---|
-| `mygo.Bind` 绑定 13 个服务 | `main.go`、`internal/api/*.go` |
-| 生成 TypeScript 客户端 | `frontend/src/mygo.ts`（`go tool mygo generate`；`main.go` 的 `MYGO_GENERATE` 分支用桩绑定） |
-| `mygo.Protocol.Handle` 注册四个协议 | `internal/app/host.go` |
-| 窗口 / `OnClose` / `BindWindowControls` / 首帧主题 | `internal/app/host.go` |
-| `PageOptions` / `NewEphemeralSession` / `OnWillNavigate` | `internal/auth/**` |
-| `mygo.Secrets` | `internal/creds/**` |
-| `mygo.Updater` | `internal/update/update.go` |
-| `netproxy` 系统代理 | `internal/fingerprint`、`internal/sync`、`internal/saucenao` |
-| `mygo.Dialog` 文件选择 | `internal/api/app.go` |
-| `mygo.NewNotification` | `internal/app/host.go`、`internal/api/translation.go` |
-| 原生菜单 | `internal/app/menu.go` |
-
-### 已知边界（踩过的坑）
-
-- MyGo **不注入 CSP、也没有 CSP 配置项**：页面 CSP 靠 `frontend/index.html` 的 meta；桥接脚本是文档开始注入的 user script，不受页面 meta CSP 约束。
-- `WindowOptions.Hidden` 的窗口**永不 Show**，且后台计时器默认被节流（`PageOptions.BackgroundThrottling`）；需要跑定时脚本的窗口不要隐藏，用可见但不抢焦点（`DisableFocus`）+ `ThrottlingOff`。
-- `mygo build` 每次都会重新生成 `frontend/src/mygo.ts`：改过 `internal/api` 的方法或注释后要提交重新生成的客户端，否则每次构建都会产生脏文件。
-- 安装态不要用 exe 同级目录存数据（NSIS 卸载执行 `RMDir /r "$INSTDIR"`）；本项目由 `internal/paths` 以 `Uninstall.exe` 判定安装态，见 SPEC §5.4。
-- 原生 UI 的 1.0 retained 模型与旧 immediate-mode 完全不同：写视图前读 `docs/ui/migration.md` 与 `docs/rfc/retained-ui.md`（仅英文）。
+- 文档索引：`https://mygo.run/llms.txt`（全文 `https://mygo.run/llms-full.txt`）；单页 `https://mygo.run/zh/docs/<page>.md`
+- 生态与示例：`https://awesomemygo.dev/`；仓库 `https://github.com/egoist/mygo`
+- 本项目的对接点、关键源码位置与已踩边界：`docs/MYGO.md`
 
 ## 文档地图（真相源 + 维护时机）
 
@@ -128,6 +84,7 @@ AI agent 动本仓库前的入口。先读本文件，再按「文档地图」�
 | `docs/PIXIV-API.md` | pixiv 接口契约事实源（端点 / 参数 / 分页 / 实现与测试映射 / 维护矩阵） | 任何 pixiv 端点、参数、响应解析、分页语义变化时，与 `internal/pixiv`、`internal/browse` 的用例同批更新 |
 | `docs/research/` | 外部接口调研证据档案（pixiv 只读浏览 API 等） | 补充新的抓包 / 实测证据；契约或分页语义变化改 `docs/PIXIV-API.md` 并回填勘误 |
 | `docs/releases/<版本>.md` | 各版本 Release 的更新说明正文（发版 CI 读取后拼上安装包表格） | 每次发版前新建该版本文件；改 CI 正文拼装逻辑时同批更新 |
+| `docs/MYGO.md` | MyGo 集成参考：对接点、关键源码位置与已踩边界（框架本身的索引在 `AGENTS.md` 的「MyGo 参考」） | 升级 MyGo、新增宿主能力接入点、或踩到新的框架边界时更新 |
 | `docs/TODO.md` | 迁移后的待办与遗留事项（发版前必做、未实测行为、已知边界差异、可选改进） | 完成一项删除一项；新增已知差异或未验证项时追加 |
 | `docs/agents/` | skills 配置：issue tracker / triage 标签 / domain 导航 | 改 issue 路径或编号规则、triage 标签、领域文档布局 |
 | `PRODUCT.md` | 产品定位、目标用户、范围边界 | 产品定位或用户可见范围变化 |
