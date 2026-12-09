@@ -124,12 +124,14 @@ func mintFollowToken(ctx context.Context, service *Service, siteKey string) (str
 	defer service.mintMu.Unlock()
 
 	script := strings.ReplaceAll(mintJSTemplate, mintSiteKeyMark, jsStringLiteral(siteKey))
+	// 可见但不抢焦点的小窗（对齐 Rust `.focused(false).center()` 与 ADR 0055：
+	// 隐藏窗在 macOS 上 JS 执行不确定，脚本靠 setTimeout 轮询会超时）。
 	handle, err := service.opener.Open(ctx, windowSpec{
 		Title:         mintWindowTitle,
 		URL:           mintPageURL,
 		Width:         mintWindowWidth,
 		Height:        mintWindowHeight,
-		Hidden:        true,
+		DisableFocus:  true,
 		PreloadScript: script,
 	})
 	if err != nil {

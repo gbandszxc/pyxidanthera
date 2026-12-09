@@ -31,12 +31,19 @@ const (
 )
 
 // windowSpec 是创建认证专用窗口的参数；真实实现见 mygoWindowOpener。
+//
+// 认证窗口一律「可见」：MyGo 的 Hidden 窗永不 Show，其页面计时器受
+// BackgroundThrottling 节流（macOS 还可能整页挂起），reCAPTCHA 铸造脚本
+// 全靠 setTimeout 轮询，隐藏窗会直接超时（ADR 0055 已把隐藏窗列为弃选）。
+//
+// DisableFocus 用于 reCAPTCHA 铸造窗：小窗可见但不抢用户焦点（对齐 Rust
+// `.focused(false).center()`）；登录窗需要用户输入，保持抢焦点。
 type windowSpec struct {
 	Title         string
 	URL           string
 	Width         int
 	Height        int
-	Hidden        bool
+	DisableFocus  bool
 	PreloadScript string
 }
 
@@ -90,18 +97,29 @@ func createAuthWindow(spec windowSpec, session *mygo.Session) (window *mygo.Wind
 			err = fmt.Errorf("窗口创建失败: %v", recovered)
 		}
 	}()
-	return mygo.NewWindow(mygo.WindowOptions{
-		Title:  spec.Title,
-		URL:    spec.URL,
-		Width:  spec.Width,
-		Height: spec.Height,
-		Hidden: spec.Hidden,
+	return mygo.NewWindow(windowOptionsFor(spec, session)), nil
+}
+
+// windowOptionsFor 把 windowSpec 转成 MyGo 建窗选项（纯函数，可离线断言）。
+//
+// 不设 X/Y 时 MyGo 自动居中（platformOptions 的 X==0&&Y==0 → Center）；
+// 关键约束：
+//   - 永不用 Hidden：隐藏窗永不 Show，页面计时器被节流，铸造脚本会超时；
+//   - BackgroundThrottling 关闭：窗口被遮挡 / 失焦时脚本照常按原速运行。
+func windowOptionsFor(spec windowSpec, session *mygo.Session) mygo.WindowOptions {
+	return mygo.WindowOptions{
+		Title:        spec.Title,
+		URL:          spec.URL,
+		Width:        spec.Width,
+		Height:       spec.Height,
+		DisableFocus: spec.DisableFocus,
 		Page: mygo.PageOptions{
-			Session:       session,
-			Untrusted:     true,
-			PreloadScript: spec.PreloadScript,
+			Session:              session,
+			Untrusted:            true,
+			PreloadScript:        spec.PreloadScript,
+			BackgroundThrottling: mygo.ThrottlingOff,
 		},
-	}), nil
+	}
 }
 
 // mygoWindowHandle 把 *mygo.Window 适配成 windowHandle。
