@@ -76,6 +76,7 @@ AI agent 动本仓库前的入口。先读本文件，再按「文档地图」�
 | `docs/PIXIV-API.md` | pixiv 接口契约事实源（端点 / 参数 / 分页 / 实现与测试映射 / 维护矩阵） | 任何 pixiv 端点、参数、响应解析、分页语义变化时，与 `internal/pixiv`、`internal/browse` 的用例同批更新 |
 | `docs/research/` | 外部接口调研证据档案（pixiv 只读浏览 API 等） | 补充新的抓包 / 实测证据；契约或分页语义变化改 `docs/PIXIV-API.md` 并回填勘误 |
 | `docs/releases/<版本>.md` | 各版本 Release 的更新说明正文（发版 CI 读取后拼上安装包表格） | 每次发版前新建该版本文件；改 CI 正文拼装逻辑时同批更新 |
+| `docs/TODO.md` | 迁移后的待办与遗留事项（发版前必做、未实测行为、已知边界差异、可选改进） | 完成一项删除一项；新增已知差异或未验证项时追加 |
 | `docs/agents/` | skills 配置：issue tracker / triage 标签 / domain 导航 | 改 issue 路径或编号规则、triage 标签、领域文档布局 |
 | `PRODUCT.md` | 产品定位、目标用户、范围边界 | 产品定位或用户可见范围变化 |
 | `README.md` / `README.en.md` / `README.ja.md` | 用户入口：安装、构建、数据位置 | 用户可见的安装 / 升级 / 构建方式变化 |
