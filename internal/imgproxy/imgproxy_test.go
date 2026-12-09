@@ -3,12 +3,14 @@ package imgproxy
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -333,6 +335,53 @@ func TestCoalesceCancelledWaiterDoesNotCancelSharedFetch(t *testing.T) {
 		defer p.inflightMu.Unlock()
 		return cdn.hits.Load() == 1 && len(p.inflight) == 0
 	}, "共享下载完成")
+}
+
+func TestLazyClientInitializedOnceUnderConcurrency(t *testing.T) {
+	const callers = 16
+	cdn := newFakeCDN(t)
+	urls := make([]string, callers)
+	for i := range callers {
+		path := fmt.Sprintf("/img/lazy-%d.jpg", i)
+		cdn.setBody(path, []byte(fmt.Sprintf("BODY-%d", i)))
+		urls[i] = "https://i.pximg.net" + path
+	}
+	client := cdn.client(t)
+	var constructed atomic.Int64
+	p := New(WithCacheDir(t.TempDir())) // 不注入 WithClient：走惰性初始化。
+	p.newClient = func() (*pixiv.Client, error) {
+		constructed.Add(1)
+		// 放大并发首建的竞争窗口：旧实现（判空在 Once 外）会被 -race 捕获。
+		time.Sleep(20 * time.Millisecond)
+		return client, nil
+	}
+
+	var wg sync.WaitGroup
+	codes := make([]int, callers)
+	bodies := make([][]byte, callers)
+	for i := range callers {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			response := serveImage(p, imageTarget(urls[idx]))
+			codes[idx] = response.Code
+			bodies[idx] = response.Body.Bytes()
+		}(i)
+	}
+	wg.Wait()
+
+	if got := constructed.Load(); got != 1 {
+		t.Fatalf("惰性客户端构造 %d 次，期望恰好 1 次", got)
+	}
+	for i := range callers {
+		if codes[i] != http.StatusOK {
+			t.Fatalf("第 %d 个响应状态 = %d", i, codes[i])
+		}
+		if want := fmt.Sprintf("BODY-%d", i); string(bodies[i]) != want {
+			t.Fatalf("第 %d 个响应体 = %q，期望 %q", i, bodies[i], want)
+		}
+	}
+	waitInflightEmpty(t, p)
 }
 
 func TestShouldRetrySkipsTerminalErrors(t *testing.T) {

@@ -109,6 +109,9 @@ type ImageProxy struct {
 	client    *pixiv.Client
 	clientOnc sync.Once
 	clientErr error
+	// newClient 是惰性客户端构造器；默认构造无 cookie 客户端，测试可替换以
+	// 覆盖「并发首次请求只初始化一次」的路径（WithClient 注入时不会调用）。
+	newClient func() (*pixiv.Client, error)
 
 	maxBytes func() int64
 
@@ -139,6 +142,7 @@ func New(opts ...Option) *ImageProxy {
 		pending:      make(chan struct{}, cachePendingLimit),
 		inflight:     make(map[string]*inflightEntry),
 		windowsPaths: runtime.GOOS == "windows",
+		newClient:    func() (*pixiv.Client, error) { return pixiv.NewClient(nil) },
 	}
 	for _, opt := range opts {
 		opt(p)
@@ -285,12 +289,13 @@ func (p *ImageProxy) downloadWithRetry(target string) ([]byte, error) {
 }
 
 // httpClient 惰性构造进程级共享的无 cookie 客户端（含 TLS 指纹与 Referer）。
+// 所有对 client/clientErr 的读写都必须经过 Once：Do 返回后才有 happens-before，
+// 因而并发首次请求安全（WithClient 注入的 client 在窗口开始前写入，见 New）。
 func (p *ImageProxy) httpClient() (*pixiv.Client, error) {
-	if p.client != nil {
-		return p.client, nil
-	}
 	p.clientOnc.Do(func() {
-		p.client, p.clientErr = pixiv.NewClient(nil)
+		if p.client == nil {
+			p.client, p.clientErr = p.newClient()
+		}
 	})
 	if p.clientErr != nil {
 		return nil, fmt.Errorf("构造 HTTP 客户端失败: %w", p.clientErr)
