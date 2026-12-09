@@ -382,7 +382,8 @@ func (s *Library) buildBrowseAPI() (*pixiv.API, error) {
 	}
 	client, err := pixiv.NewClient(cookies)
 	if err != nil {
-		return nil, errors.New("创建 HTTP 客户端失败: " + err.Error())
+		// 前缀已由 pixiv.NewClient 提供（Rust build_browse_api 只加一次）。
+		return nil, err
 	}
 	return pixiv.NewAPI(client), nil
 }

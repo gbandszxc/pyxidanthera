@@ -161,7 +161,7 @@ func (m *TaskManager) CreateTask(ctx context.Context, p CreateTaskParams) (strin
 	go func() {
 		api, err := m.apiFactory(cookies)
 		if err != nil {
-			failFast(bgCtx, db, sink, taskID, fmt.Sprintf("创建 HTTP 客户端失败: %v", err))
+			failFast(bgCtx, db, sink, taskID, err.Error())
 			m.removeControls(taskID)
 			return
 		}
@@ -305,7 +305,7 @@ func (m *TaskManager) RetryFailed(ctx context.Context, taskID string, cookies ma
 	go func() {
 		api, err := m.apiFactory(cookies)
 		if err != nil {
-			failFast(bgCtx, db, sink, retryTaskID, fmt.Sprintf("创建 HTTP 客户端失败: %v", err))
+			failFast(bgCtx, db, sink, retryTaskID, err.Error())
 			m.removeControls(retryTaskID)
 			return
 		}

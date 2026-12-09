@@ -62,21 +62,41 @@ func (c *TaskControls) IsCancelled() bool {
 	return c.cancelled.Load()
 }
 
+// waitObserved 是测试接缝：每次进入等待前调用，供回归用例确认等待者已
+// 取得当前 wake 通道（生产为 nil）。
+var waitObserved func()
+
 // WaitIfPaused 阻塞到解除暂停（或 ctx 结束），返回本次挂起时长；
 // 未暂停时立即返回 0。挂起时长用于从超时判定中剔除暂停时间。
+//
+// 唤醒后必须复检暂停状态：唤醒与「再次暂停」之间存在窗口，若不复检，
+// 等待者会在新暂停已生效后放行，主循环多抓一项（Rust wait_if_paused 的
+// loop + changed() 语义即「醒来复检」）。
 func (c *TaskControls) WaitIfPaused(ctx context.Context) time.Duration {
 	c.mu.Lock()
 	if !c.paused {
 		c.mu.Unlock()
 		return 0
 	}
-	wake := c.wake
 	c.mu.Unlock()
 
 	start := time.Now()
-	select {
-	case <-wake:
-	case <-ctx.Done():
+	for {
+		c.mu.Lock()
+		if !c.paused {
+			c.mu.Unlock()
+			return time.Since(start)
+		}
+		wake := c.wake
+		c.mu.Unlock()
+
+		if waitObserved != nil {
+			waitObserved()
+		}
+		select {
+		case <-wake:
+		case <-ctx.Done():
+			return time.Since(start)
+		}
 	}
-	return time.Since(start)
 }

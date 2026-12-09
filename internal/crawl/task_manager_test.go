@@ -179,7 +179,8 @@ func TestCreateTaskFailFastOnAPIConstructionError(t *testing.T) {
 	if row.Status != "failed" {
 		t.Fatalf("应标记 failed，实际 %q", row.Status)
 	}
-	if row.Error == nil || *row.Error != "创建 HTTP 客户端失败: boom" {
+	// 前缀由 pixiv.NewClient 生产路径提供；注入的 fake factory 返回原始错误。
+	if row.Error == nil || *row.Error != "boom" {
 		t.Fatalf("错误文案不符: %v", row.Error)
 	}
 	sink.waitDone(t, 5*time.Second)
@@ -394,6 +395,49 @@ func TestWaitIfPausedBlocksUntilResume(t *testing.T) {
 	// 未暂停时立即返回 0。
 	if d := controls.WaitIfPaused(context.Background()); d != 0 {
 		t.Fatalf("未暂停应返回 0，实际 %s", d)
+	}
+}
+
+// TestWaitIfPausedRechecksAfterResumeAndRepause 复现「恢复 → 再暂停」窗口：
+// 等待者醒来后若不复检，会在暂停已重新生效时放行，主循环多抓一项。
+func TestWaitIfPausedRechecksAfterResumeAndRepause(t *testing.T) {
+	controls := NewTaskControls()
+	controls.SetPaused(true)
+
+	observed := make(chan struct{}, 1)
+	waitObserved = func() {
+		select {
+		case observed <- struct{}{}:
+		default:
+		}
+	}
+	defer func() { waitObserved = nil }()
+
+	returned := make(chan time.Duration, 1)
+	go func() { returned <- controls.WaitIfPaused(context.Background()) }()
+
+	select {
+	case <-observed:
+	case <-time.After(time.Second):
+		t.Fatal("等待者未进入暂停闸门")
+	}
+
+	// 关键序列：恢复（关闭旧 wake）后立即再次暂停（新 wake），等待者可能尚未被
+	// 调度回用户态——醒来必须复检 paused。
+	controls.SetPaused(false)
+	controls.SetPaused(true)
+
+	select {
+	case d := <-returned:
+		t.Fatalf("再次暂停已生效，等待者不应放行（返回 %s）", d)
+	case <-time.After(150 * time.Millisecond):
+	}
+
+	controls.SetPaused(false)
+	select {
+	case <-returned:
+	case <-time.After(time.Second):
+		t.Fatal("最终恢复后应唤醒等待者")
 	}
 }
 
