@@ -123,9 +123,16 @@ function Get-FrontendProcess {
         throw 'Port 9961 serves another repository; refusing to manage it.'
     }
     $packagePath = "$root/frontend/package.json".Replace('\', '/')
-    $package = Invoke-WebRequest ("http://localhost:9961/@fs/" + [Uri]::EscapeUriString($packagePath)) -UseBasicParsing -TimeoutSec 3
-    if (($package.Content | ConvertFrom-Json).name -ne 'pixiv-tool-frontend') {
-        throw 'Port 9961 cannot serve this repository package; refusing to manage it.'
+    $packageUrl = "http://localhost:9961/@fs/" + [Uri]::EscapeUriString($packagePath)
+    $mismatch = "Port 9961 serves a Vite instance (PID $($process.ProcessId)) that cannot serve this worktree's package.json. Stop it from its own worktree and retry."
+    try {
+        $package = Invoke-WebRequest $packageUrl -Headers @{ Accept = 'application/json' } -UseBasicParsing -TimeoutSec 3
+        $manifest = $package.Content | ConvertFrom-Json
+    } catch {
+        throw "$mismatch Probe failed: $($_.Exception.Message)"
+    }
+    if ($manifest.name -ne 'pixiv-tool-frontend') {
+        throw $mismatch
     }
     return $process
 }

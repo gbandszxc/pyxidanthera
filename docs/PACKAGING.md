@@ -246,5 +246,5 @@ go tool mygo vet          # MyGo 侧的配置与绑定检查
 | Linux 启动报缺少 webview | 安装 GTK 4.14+ 与 WebKitGTK 6.0；`go tool mygo doctor` 会给出缺失项 |
 | 应用内更新提示不支持 | 确认是安装版而非开发构建；deb / rpm 安装请用系统包管理器升级 |
 | 更新签名校验失败 | 确认 CI 的 `MYGO_UPDATER_PRIVATE_KEY` 与 `updates.publicKey` 配对；私钥丢失只能换新密钥重新发布并手动安装 |
-| 9961 被占用 | 用 `dev.ps1` / `dev.sh` 的 `frontend stop` 或先释放端口；脚本不会自动换端口 |
+| 9961 被占用 | 如果是另一个工作区的 Vite，从其所属工作区执行 `frontend stop` 后再重试。脚本不会自动换端口。 |
 | 日志在哪 | 应用日志 `data/logs/app.log`；脚本控制台日志 `.dev/logs/<子命令>.log` |
