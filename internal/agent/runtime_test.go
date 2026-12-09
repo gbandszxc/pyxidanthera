@@ -446,6 +446,27 @@ func TestRunToolCallThenTextCompletesAndReportsUsage(t *testing.T) {
 	}
 }
 
+func TestRunContinuationReplaysFinalAssistantReasoning(t *testing.T) {
+	reasoning := "data: {\"choices\":[{\"index\":0,\"delta\":{\"reasoning_content\":\"check remaining chunks\"}}]}\n\n"
+	server := newScriptedServer(t, reasoning+chatTextScript("More work remains"), chatTextScript("Done"))
+	request := runRequest(server.client(t), &fakeSink{}, nil)
+	request.Model = "commandcode/reflection/beam-contributor:free"
+	outcome, err := Run(context.Background(), request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.History = outcome.History
+	request.Prompt = "Continue the remaining work"
+	if _, err := Run(context.Background(), request); err != nil {
+		t.Fatal(err)
+	}
+	messages := server.requests()[1]["messages"].([]any)
+	previous := messages[len(messages)-2].(map[string]any)
+	if previous["role"] != "assistant" || previous["content"] != "More work remains" || previous["reasoning_content"] != "check remaining chunks" {
+		t.Fatalf("续跑必须回传上一轮最终助手消息及原始推理：%v", previous)
+	}
+}
+
 func TestRunCancellationEndsWithCancelled(t *testing.T) {
 	server := newScriptedServer(t, "") // 立刻结束的空流：必须报流截断，不会成功
 	sink := &fakeSink{}

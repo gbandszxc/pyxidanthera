@@ -480,7 +480,7 @@ func Run(ctx context.Context, req RunRequest) (RunOutcome, error) {
 	history := make([]llm.Message, len(req.History))
 	copy(history, req.History)
 	prompt := []llm.Message{{Role: llm.RoleUser, Text: req.Prompt}}
-	var finalText string
+	var finalAssistant llm.Message
 	turn := uint32(0)
 
 	for {
@@ -622,7 +622,7 @@ func Run(ctx context.Context, req RunRequest) (RunOutcome, error) {
 		}
 
 		if len(streamed.calls) == 0 {
-			finalText = streamed.text
+			finalAssistant = assistant
 			break
 		}
 		if runCtx.Err() != nil || state.cancel.IsCancelled() {
@@ -662,13 +662,13 @@ func Run(ctx context.Context, req RunRequest) (RunOutcome, error) {
 	if state.hasLastContext {
 		carried = append(carried, state.projection(state.lastHistory)...)
 		carried = append(carried, state.lastPrompt...)
-		if finalText != "" {
-			carried = append(carried, llm.Message{Role: llm.RoleAssistant, Text: finalText})
+		if finalAssistant.Text != "" || len(finalAssistant.ProviderItems) > 0 {
+			carried = append(carried, finalAssistant)
 		}
 	}
 
 	outcome := RunOutcome{
-		Text:      finalText,
+		Text:      finalAssistant.Text,
 		Usage:     state.usage,
 		ToolCalls: state.toolCalls,
 		Status:    RunStatusCompleted,
@@ -678,10 +678,10 @@ func Run(ctx context.Context, req RunRequest) (RunOutcome, error) {
 		logUintAttr("tool_calls", outcome.ToolCalls),
 		logStringAttr("input", fmt.Sprintf("%d", outcome.Usage.Input)),
 		logStringAttr("output", fmt.Sprintf("%d", outcome.Usage.Output)),
-		logIntAttr("final_chars", len([]rune(finalText))),
-		logStringAttr("final", truncateSafeText(finalText, 300)),
+		logIntAttr("final_chars", len([]rune(outcome.Text))),
+		logStringAttr("final", truncateSafeText(outcome.Text, 300)),
 		logStringAttr("elapsed_ms", fmt.Sprintf("%d", time.Since(state.started).Milliseconds())))
-	completedPreview := Preview{Summary: tailText(finalText, previewTailChars)}
+	completedPreview := Preview{Summary: tailText(outcome.Text, previewTailChars)}
 	state.emit(JobStateCompleted, completedPreview, "completed", "")
 	return outcome, nil
 }

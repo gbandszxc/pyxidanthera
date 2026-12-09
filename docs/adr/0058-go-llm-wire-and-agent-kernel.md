@@ -49,6 +49,7 @@
   用量、结束原因、流内错误；Responses 的推理项在下一轮按原样回放；Anthropic 的
   thinking 块在工具循环中重建。
   Command Code Reflection 的 Chat 助手历史消息按网关要求回传 `reasoning_content`。
+  Agent 续跑历史保留最终助手消息的推理、签名和协议原生输出项。
 - 统一事件流：`internal/llm` 输出协议无关的增量与完成事件，Agent 内核与翻译 Job
   共用；不把任何协议特有字段泄漏到业务层。
 - 传输：共享进程级 HTTP 客户端（连接池跨 Job / 块 / 重试复用），系统代理、
