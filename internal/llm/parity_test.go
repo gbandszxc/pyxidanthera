@@ -188,12 +188,10 @@ func TestThreeProtocolsTwoRoundToolLoop(t *testing.T) {
 		if !reflect.DeepEqual(first, parityEvents()) {
 			t.Fatalf("%s 第一轮事件序列不符：%+v", format, first)
 		}
-		var providerItems []jsontextValue
-		if format == FormatResponses {
-			// 内核可把本轮全部原始输出项交给 ProviderItems：reasoning 与
-			// function_call 都原样回放（重复的 function_call 会被去重）。
-			providerItems = firstItems
-		}
+		// 内核把本轮全部原始输出项交给 ProviderItems：Responses 的 reasoning
+		// 与 function_call 项、Anthropic 的 thinking / text / tool_use 块都
+		// 原样回放（重复的 function_call 会被去重）。
+		providerItems := firstItems
 		request := Request{
 			Messages: []Message{
 				{Role: RoleUser, Text: "What is 2 + 3?"},
@@ -287,11 +285,23 @@ func TestThreeProtocolsTwoRoundToolLoop(t *testing.T) {
 	if len(anthropicMessages) != 3 {
 		t.Fatalf("Anthropic 第二轮消息数量不符：%v", anthropicMessages)
 	}
+	// 该脚本的思考块没有签名，Anthropic 不保留无签名的 thinking provider 项
+	//（Rig 同规则），因此第二轮只剩 text + tool_use；分片签名与
+	// redacted_thinking 的完整回放由 TestAnthropicRichTwoRoundToolLoop 覆盖。
 	assistantBlocks := asArray(asObject(anthropicMessages[1])["content"])
 	foundUse, foundResult := false, false
+	seenText := false
 	for _, raw := range assistantBlocks {
-		if asObject(raw)["type"] == "tool_use" {
+		block := asObject(raw)
+		switch block["type"] {
+		case "tool_use":
 			foundUse = true
+		case "thinking":
+			t.Fatalf("无签名 thinking 不应作为 provider 项回放：%v", block)
+		case "text":
+			if block["text"] == "你好，" {
+				seenText = true
+			}
 		}
 	}
 	for _, raw := range asArray(asObject(anthropicMessages[2])["content"]) {
@@ -299,8 +309,8 @@ func TestThreeProtocolsTwoRoundToolLoop(t *testing.T) {
 			foundResult = true
 		}
 	}
-	if !foundUse || !foundResult {
-		t.Fatalf("Anthropic 第二轮缺少 tool_use/tool_result：%v", anthropicMessages)
+	if !foundUse || !foundResult || !seenText {
+		t.Fatalf("Anthropic 第二轮缺少 provider 项或工具块：%v", anthropicMessages)
 	}
 }
 

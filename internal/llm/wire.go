@@ -195,13 +195,17 @@ func chatStopReason(reason string) StopReason {
 	}
 }
 
+// anthropicStopReason 按 Rig 的 finish_of 映射停止原因
+// （anthropic/streaming.rs:133-155）：`pause_turn` 是服务端工具循环到达上限、
+// 该轮应原样重放以续跑，归 Stop；`model_context_window_exceeded` 与
+// `max_tokens` 同属输出被截断，归 Length（缩块 / 压缩恢复）。
 func anthropicStopReason(reason string) StopReason {
 	switch reason {
-	case "end_turn", "stop_sequence", "":
+	case "end_turn", "stop_sequence", "pause_turn", "":
 		return StopEnd
 	case "tool_use":
 		return StopToolUse
-	case "max_tokens":
+	case "max_tokens", "model_context_window_exceeded":
 		return StopLength
 	case "refusal":
 		return StopContentFilter

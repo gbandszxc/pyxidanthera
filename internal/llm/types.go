@@ -102,9 +102,11 @@ type Message struct {
 	Name       string
 	// ToolError 标记该工具结果是否以错误收场（Anthropic 的 is_error）。
 	ToolError bool
-	// ProviderItems 是这条 assistant 消息要回放的 provider 原生项（Responses
-	// 的 reasoning / function_call 输出项，按原顺序处理）；Chat 忽略，
-	// Anthropic 使用签名 thinking 字段即可，不读该字段。
+	// ProviderItems 是这条 assistant 消息要原样回放的 provider 原生项：
+	// Responses 为 output items（reasoning 项必须位于对应 function_call
+	// 之前；function_call 项按 call_id 与 ToolCalls 去重），Anthropic 为
+	// service 的 content blocks（thinking 带签名即可原样回传，text /
+	// tool_use 同序写入，不再由本结构重建）；Chat 忽略该字段。
 	ProviderItems []jsontext.Value
 }
 
@@ -251,7 +253,9 @@ type Response struct {
 	ToolCalls  []ToolCall
 	Usage      *Usage
 	StopReason StopReason
-	// OutputItems 是模型本轮原始输出项（仅 Responses 协议填充），按输出
-	// 顺序保存；下一轮可把其中的 reasoning 项放入 Message.ProviderItems。
+	// OutputItems 是模型本轮原始输出项，按输出顺序保存：Responses 为
+	// output items（reasoning / function_call / message），Anthropic 为
+	// content blocks（thinking / redacted_thinking / text / tool_use）。
+	// 下一轮把其中需要回放的项放入 Message.ProviderItems 即可原样回放。
 	OutputItems []jsontext.Value
 }

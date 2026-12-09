@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -350,8 +351,14 @@ func TestRunToolLoopThenContentRefusalIsTheEvidenceScenario(t *testing.T) {
 	if !foundToolResult {
 		t.Fatalf("工具结果必须按 tool_call_id 回传：%v", messages)
 	}
-	if requests[0]["max_completion_tokens"] != float64(16_384) {
-		t.Fatalf("运行层必须写入输出上限：%v", requests[0]["max_completion_tokens"])
+	// Chat 的输出上限字段名由模型规则决定（max_tokens / max_completion_tokens），
+	// 运行层必须始终把 16_384 写进其中一个。
+	capField := requests[0]["max_completion_tokens"]
+	if capField == nil {
+		capField = requests[0]["max_tokens"]
+	}
+	if capField != float64(16_384) {
+		t.Fatalf("运行层必须写入输出上限：%v", requests[0])
 	}
 	events := sink.all()
 	if len(events) < 3 {
@@ -782,6 +789,202 @@ func TestRunEmergencyTruncateFitsAfterTruncation(t *testing.T) {
 	}
 	if !strings.Contains(strings.Join(sink.logEvents(), ","), "completion_call") {
 		t.Fatal("截断后仍应继续模型调用")
+	}
+}
+
+// anthropicClient 用同一脚本服务器构造 Anthropic Messages 客户端。
+func (s *scriptedServer) anthropicClient(t *testing.T) *llm.Client {
+	t.Helper()
+	client, err := llm.New(llm.Options{
+		Format:     llm.FormatAnthropic,
+		Endpoint:   s.server.URL + "/v1/messages",
+		Model:      "mock-model",
+		APIKey:     "test-key",
+		HTTPClient: s.server.Client(),
+	})
+	if err != nil {
+		t.Fatalf("构造 Anthropic 客户端失败: %v", err)
+	}
+	return client
+}
+
+func anthropicEvent(kind string, payload map[string]any) string {
+	encoded, err := json.Marshal(payload)
+	if err != nil {
+		panic(err)
+	}
+	return "event: " + kind + "\ndata: " + string(encoded) + "\n\n"
+}
+
+// anthropicThinkingToolScript：两个思考块（其一签名分片）+ redacted_thinking
+// + 一个 tool_use，用于验证多思考块与分片签名的回放。
+func anthropicThinkingToolScript() string {
+	payloads := []struct {
+		kind   string
+		object map[string]any
+	}{
+		{"message_start", map[string]any{"type": "message_start", "message": map[string]any{
+			"id": "msg_1", "type": "message", "role": "assistant", "model": "mock-model",
+			"content": []any{}, "stop_reason": nil, "stop_sequence": nil,
+			"usage": map[string]any{"input_tokens": 10, "output_tokens": 1},
+		}}},
+		{"content_block_start", map[string]any{"type": "content_block_start", "index": 0,
+			"content_block": map[string]any{"type": "thinking", "thinking": "思考一"}}},
+		{"content_block_delta", map[string]any{"type": "content_block_delta", "index": 0,
+			"delta": map[string]any{"type": "thinking_delta", "thinking": "补一"}}},
+		{"content_block_delta", map[string]any{"type": "content_block_delta", "index": 0,
+			"delta": map[string]any{"type": "signature_delta", "signature": "sig-a-"}}},
+		{"content_block_delta", map[string]any{"type": "content_block_delta", "index": 0,
+			"delta": map[string]any{"type": "signature_delta", "signature": "sig-a-end"}}},
+		{"content_block_stop", map[string]any{"type": "content_block_stop", "index": 0}},
+		{"content_block_start", map[string]any{"type": "content_block_start", "index": 1,
+			"content_block": map[string]any{"type": "thinking", "thinking": "思考二"}}},
+		{"content_block_delta", map[string]any{"type": "content_block_delta", "index": 1,
+			"delta": map[string]any{"type": "signature_delta", "signature": "sig-b"}}},
+		{"content_block_stop", map[string]any{"type": "content_block_stop", "index": 1}},
+		{"content_block_start", map[string]any{"type": "content_block_start", "index": 2,
+			"content_block": map[string]any{"type": "redacted_thinking", "data": "encrypted-blob"}}},
+		{"content_block_stop", map[string]any{"type": "content_block_stop", "index": 2}},
+		{"content_block_start", map[string]any{"type": "content_block_start", "index": 3,
+			"content_block": map[string]any{"type": "tool_use", "id": "toolu_1", "name": "translate_chunk", "input": map[string]any{}}}},
+		{"content_block_delta", map[string]any{"type": "content_block_delta", "index": 3,
+			"delta": map[string]any{"type": "input_json_delta", "partial_json": "{}"}}},
+		{"content_block_stop", map[string]any{"type": "content_block_stop", "index": 3}},
+		{"message_delta", map[string]any{"type": "message_delta",
+			"delta": map[string]any{"stop_reason": "tool_use", "stop_sequence": nil},
+			"usage": map[string]any{"output_tokens": 20}}},
+		{"message_stop", map[string]any{"type": "message_stop"}},
+	}
+	var builder strings.Builder
+	for _, payload := range payloads {
+		builder.WriteString(anthropicEvent(payload.kind, payload.object))
+	}
+	return builder.String()
+}
+
+// anthropicTextScript：一个 text 块的自然结束。
+func anthropicTextScript(text string) string {
+	payloads := []struct {
+		kind   string
+		object map[string]any
+	}{
+		{"message_start", map[string]any{"type": "message_start", "message": map[string]any{
+			"id": "msg_2", "type": "message", "role": "assistant", "model": "mock-model",
+			"content": []any{}, "stop_reason": nil, "stop_sequence": nil,
+			"usage": map[string]any{"input_tokens": 10, "output_tokens": 1},
+		}}},
+		{"content_block_start", map[string]any{"type": "content_block_start", "index": 0,
+			"content_block": map[string]any{"type": "text", "text": ""}}},
+		{"content_block_delta", map[string]any{"type": "content_block_delta", "index": 0,
+			"delta": map[string]any{"type": "text_delta", "text": text}}},
+		{"content_block_stop", map[string]any{"type": "content_block_stop", "index": 0}},
+		{"message_delta", map[string]any{"type": "message_delta",
+			"delta": map[string]any{"stop_reason": "end_turn", "stop_sequence": nil},
+			"usage": map[string]any{"output_tokens": 5}}},
+		{"message_stop", map[string]any{"type": "message_stop"}},
+	}
+	var builder strings.Builder
+	for _, payload := range payloads {
+		builder.WriteString(anthropicEvent(payload.kind, payload.object))
+	}
+	return builder.String()
+}
+
+// TestRunAnthropicReplaysThinkingBlocksVerbatim 验证：两轮工具循环中，第二轮
+// assistant 消息携带本轮全部 provider 原始块（两个思考块、redacted_thinking、
+// tool_use），按块序，且分片签名是拼接结果而不是最后一段。
+func TestRunAnthropicReplaysThinkingBlocksVerbatim(t *testing.T) {
+	server := newScriptedServer(t,
+		anthropicThinkingToolScript(),
+		anthropicTextScript("translated"),
+	)
+	sink := &fakeSink{}
+	request := runRequest(server.anthropicClient(t), sink, []Tool{fixedTool("translate_chunk", "ok")})
+
+	outcome, err := Run(context.Background(), request)
+	if err != nil {
+		t.Fatalf("Anthropic 两轮工具循环应成功：%v", err)
+	}
+	if outcome.Text != "translated" {
+		t.Fatalf("结果 = %q", outcome.Text)
+	}
+	if outcome.ToolCalls != 1 {
+		t.Fatalf("工具调用数 = %d", outcome.ToolCalls)
+	}
+	// 展示视图照旧填充：两个思考块正文拼接、签名是全部签名分片的拼接结果。
+	if !strings.Contains(outcome.History[1].Reasoning, "思考一") ||
+		!strings.Contains(outcome.History[1].Reasoning, "思考二") {
+		t.Fatalf("思考正文缺失：%q", outcome.History[1].Reasoning)
+	}
+	if got, want := outcome.History[1].Signature, "sig-a-sig-a-endsig-b"; got != want {
+		t.Fatalf("签名必须累积拼接：got %q want %q", got, want)
+	}
+
+	second := server.requests()[1]
+	messages, _ := second["messages"].([]any)
+	var assistant map[string]any
+	for _, message := range messages {
+		record, _ := message.(map[string]any)
+		if record["role"] == "assistant" {
+			assistant = record
+		}
+	}
+	if assistant == nil {
+		t.Fatalf("第二轮必须回传 assistant 消息：%v", messages)
+	}
+	blocks, _ := assistant["content"].([]any)
+	if len(blocks) != 4 {
+		t.Fatalf("provider 原始块必须完整按序回放（2 thinking + redacted + tool_use）：%v", blocks)
+	}
+	first, _ := blocks[0].(map[string]any)
+	if first["type"] != "thinking" || first["signature"] != "sig-a-sig-a-end" {
+		t.Fatalf("第一个思考块不符：%v", first)
+	}
+	if thinking, _ := first["thinking"].(string); !strings.Contains(thinking, "思考一") {
+		t.Fatalf("第一个思考块正文缺失：%v", first)
+	}
+	secondBlock, _ := blocks[1].(map[string]any)
+	if secondBlock["type"] != "thinking" || secondBlock["signature"] != "sig-b" {
+		t.Fatalf("第二个思考块不符：%v", secondBlock)
+	}
+	redacted, _ := blocks[2].(map[string]any)
+	if redacted["type"] != "redacted_thinking" || redacted["data"] != "encrypted-blob" {
+		t.Fatalf("redacted_thinking 必须原样回放：%v", redacted)
+	}
+	toolUse, _ := blocks[3].(map[string]any)
+	if toolUse["type"] != "tool_use" || toolUse["id"] != "toolu_1" || toolUse["name"] != "translate_chunk" {
+		t.Fatalf("tool_use 块不符：%v", toolUse)
+	}
+}
+
+// TestAssistantMessageFromResponseKeepsProviderItems 验证非流式 Complete 路径：
+// 展示字段照旧填充，同时把 Response.OutputItems 原样交给下一轮回放。
+func TestAssistantMessageFromResponseKeepsProviderItems(t *testing.T) {
+	items := []jsontext.Value{
+		jsontext.Value(`{"type":"thinking","thinking":"想","signature":"sig"}`),
+		jsontext.Value(`{"type":"redacted_thinking","data":"blob"}`),
+	}
+	response := &llm.Response{
+		Text:        "正文",
+		Reasoning:   "想",
+		ToolCalls:   []llm.ToolCall{{ID: "call_1", Name: "t", Arguments: "{}"}},
+		OutputItems: items,
+	}
+	message := AssistantMessageFromResponse(response)
+	if message.Role != llm.RoleAssistant || message.Text != "正文" || message.Reasoning != "想" {
+		t.Fatalf("展示字段必须照旧填充：%+v", message)
+	}
+	if len(message.ToolCalls) != 1 || message.ToolCalls[0].ID != "call_1" {
+		t.Fatalf("工具调用必须保留：%+v", message.ToolCalls)
+	}
+	if len(message.ProviderItems) != 2 {
+		t.Fatalf("provider 原始块必须原样保留：%d", len(message.ProviderItems))
+	}
+	if !strings.Contains(string(message.ProviderItems[1]), "redacted_thinking") {
+		t.Fatalf("块序必须保持：%s", message.ProviderItems[1])
+	}
+	if empty := AssistantMessageFromResponse(nil); empty.Role != llm.RoleAssistant {
+		t.Fatalf("nil 响应必须返回空 assistant 消息：%+v", empty)
 	}
 }
 

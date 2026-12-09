@@ -784,6 +784,11 @@ func estimateMessageTokens(message llm.Message) uint32 {
 }
 
 // streamOutcome 是一次模型流的结果。
+//
+// Text / Reasoning / Signature / Calls 是协议无关的展示与估算视图；
+// OutputItems 是本轮 provider 原生输出项（Responses 的 reasoning 项、
+// Anthropic 的 thinking / redacted_thinking / text / tool_use 块），按块序
+// 原样回放给下一轮，保证同 provider 的多思考块与签名不被重建破坏。
 type streamOutcome struct {
 	text        string
 	reasoning   string
@@ -804,12 +809,13 @@ func (s *runState) consumeStream(ctx context.Context, request llm.Request, permi
 	defer stream.Close()
 
 	var (
-		outcome   streamOutcome
-		text      strings.Builder
-		reasoning strings.Builder
-		calls     = make(map[int]*partialToolCall)
-		indexes   []int
-		done      bool
+		outcome       streamOutcome
+		text          strings.Builder
+		reasoning     strings.Builder
+		signatureText string
+		calls         = make(map[int]*partialToolCall)
+		indexes       []int
+		done          bool
 	)
 	ensure := func(index int) *partialToolCall {
 		call, ok := calls[index]
@@ -845,7 +851,10 @@ func (s *runState) consumeStream(ctx context.Context, request llm.Request, permi
 			}
 			s.maybeEmitPreview(false)
 		case llm.EventReasoningSignature:
-			outcome.signature = event.Text
+			// 签名可能分片到达（signature_delta）。llm 侧按协议发「截至当前的
+			// 完整签名」，其它实现可能发增量；两种形态都接受，直接赋值会丢掉
+			// 前面的片段，回放时 Anthropic 会拒绝不完整的 thinking 块。
+			signatureText = accumulateSignature(signatureText, event.Text)
 		case llm.EventToolCallStart:
 			call := ensure(event.Index)
 			call.id = event.ToolID
@@ -888,6 +897,7 @@ func (s *runState) consumeStream(ctx context.Context, request llm.Request, permi
 	}
 	outcome.text = text.String()
 	outcome.reasoning = reasoning.String()
+	outcome.signature = signatureText
 	outcome.calls = parsed
 
 	// 结束原因按 Rig 的判定（turn_failure / is_failure）：
@@ -904,6 +914,41 @@ func (s *runState) consumeStream(ctx context.Context, request llm.Request, permi
 		s.scheduler.ReportSuccess()
 	}
 	return &outcome, nil
+}
+
+// AssistantMessageFromResponse 把一次非流式完成结果转成可回放的 assistant 消息。
+//
+// 运行层自身走流式循环，但调用方（维护脚本、服务层的一次性请求）若用
+// llm.Client.Complete，必须经此转换：Response.OutputItems 携带 provider 原生
+// 输出项（Responses 的 reasoning 项、Anthropic 的 thinking / redacted_thinking
+// 块），下一轮只有把它们放进 Message.ProviderItems 才能原样回放。
+func AssistantMessageFromResponse(response *llm.Response) llm.Message {
+	if response == nil {
+		return llm.Message{Role: llm.RoleAssistant}
+	}
+	return llm.Message{
+		Role:          llm.RoleAssistant,
+		Text:          response.Text,
+		Reasoning:     response.Reasoning,
+		ToolCalls:     response.ToolCalls,
+		ProviderItems: response.OutputItems,
+	}
+}
+
+// accumulateSignature 合并签名事件：llm 对 Anthropic 发「截至当前的完整签名」
+// （可直接覆盖），其它实现可能发增量分片；两种都支持，避免多思考块或分片签名
+// 回放时只剩最后一段。
+func accumulateSignature(current, piece string) string {
+	if piece == "" {
+		return current
+	}
+	if current == "" {
+		return piece
+	}
+	if strings.HasPrefix(piece, current) {
+		return piece
+	}
+	return current + piece
 }
 
 // turnFailureMessage 复刻 Rig 的 turn_failure 判定，返回失败消息；空串表示接受

@@ -385,18 +385,41 @@ func TestTypedThinkingBudgetDerivation(t *testing.T) {
 	}
 }
 
-func TestTypedChatCapUsesMaxCompletionTokens(t *testing.T) {
-	request := Request{
-		Model:     "m",
-		Messages:  []Message{{Role: RoleUser, Text: "hi"}},
-		MaxTokens: new(uint64(512)),
+func TestTypedChatCapFollowsModelRule(t *testing.T) {
+	cases := []struct {
+		model string
+		field string
+	}{
+		{"m", "max_tokens"},
+		{"deepseek-v4.1-flash", "max_tokens"},
+		{"gpt-4o", "max_tokens"},
+		{"gpt-5.2", "max_completion_tokens"},
+		{"gpt-5", "max_completion_tokens"},
+		{"o4-mini", "max_completion_tokens"},
+		{"o1-preview", "max_completion_tokens"},
+		{"gpt-5.3-chat-latest", "max_tokens"},
+		{"gpt-realtime-2.1", "max_completion_tokens"},
+		{"gpt-5.2-2025-08-07", "max_completion_tokens"},
+		{"openai/gpt-5.2", "max_tokens"},
+		{"vendor/gpt-5", "max_tokens"},
 	}
-	body := encodedBody(t, FormatChatCompletions, "", request)
-	if body["max_completion_tokens"] != float64(512) {
-		t.Fatalf("Chat typed 上限应写 max_completion_tokens：%v", body)
-	}
-	if _, present := body["max_tokens"]; present {
-		t.Fatalf("Chat 不应同时下发 max_tokens：%v", body)
+	for _, testcase := range cases {
+		request := Request{
+			Model:     testcase.model,
+			Messages:  []Message{{Role: RoleUser, Text: "hi"}},
+			MaxTokens: new(uint64(512)),
+		}
+		body := encodedBody(t, FormatChatCompletions, "", request)
+		if body[testcase.field] != float64(512) {
+			t.Fatalf("%s: 上限应写 %s：%v", testcase.model, testcase.field, body)
+		}
+		other := "max_tokens"
+		if testcase.field == "max_tokens" {
+			other = "max_completion_tokens"
+		}
+		if _, present := body[other]; present {
+			t.Fatalf("%s: 不应同时下发 %s：%v", testcase.model, other, body)
+		}
 	}
 }
 
@@ -409,8 +432,13 @@ func TestTypedCapOverridesConfigDefault(t *testing.T) {
 		AdditionalParams: defaults.AdditionalParams,
 	}
 	body := encodedBody(t, FormatChatCompletions, "", request)
-	if body["max_completion_tokens"] != float64(500) {
-		t.Fatalf("运行时 typed 上限应覆盖配置默认值：%v", body["max_completion_tokens"])
+	if body["max_tokens"] != float64(500) {
+		t.Fatalf("运行时 typed 上限应覆盖配置默认值：%v", body)
+	}
+	// 配置默认值（v1 规则）给出的其他上限字段不得与 typed 值同时下发。
+	delete(body, "max_tokens")
+	if value, present := body["max_completion_tokens"]; present && value != float64(1000) {
+		t.Fatalf("配置默认上限被意外改写：%v", value)
 	}
 }
 

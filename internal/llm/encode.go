@@ -35,7 +35,7 @@ func encodeRequestBody(format Format, defaultModel string, req Request, stream b
 			body["tool_choice"] = chatToolChoice(req.ToolChoice)
 		}
 		if req.MaxTokens != nil {
-			body["max_completion_tokens"] = *req.MaxTokens
+			body[chatCapField(model)] = *req.MaxTokens
 		}
 		if req.Reasoning != nil {
 			body["reasoning_effort"] = effortOr(req.Reasoning.Effort)
@@ -152,7 +152,7 @@ func encodeRequestBody(format Format, defaultModel string, req Request, stream b
 	if req.MaxTokens != nil {
 		switch format {
 		case FormatChatCompletions:
-			body["max_completion_tokens"] = *req.MaxTokens
+			body[chatCapField(model)] = *req.MaxTokens
 		case FormatResponses:
 			body["max_output_tokens"] = *req.MaxTokens
 		case FormatAnthropic:
@@ -302,15 +302,13 @@ func chatMessages(req Request) []any {
 			}
 			messages = append(messages, wire)
 		case RoleTool:
-			wire := map[string]any{
+			// Rig 的 tool 消息只有 role / tool_call_id / content
+			//（openai/wire/chat.rs:151），多下发 name 会被严格校验的网关 400。
+			messages = append(messages, map[string]any{
 				"role":         "tool",
 				"tool_call_id": message.ToolCallID,
 				"content":      message.Text,
-			}
-			if message.Name != "" {
-				wire["name"] = message.Name
-			}
-			messages = append(messages, wire)
+			})
 		}
 	}
 	return messages
@@ -519,6 +517,19 @@ func anthropicMessages(req Request) ([]any, error) {
 			}
 			appendBlocks("user", []any{map[string]any{"type": "text", "text": message.Text}})
 		case RoleAssistant:
+			if len(message.ProviderItems) > 0 {
+				// provider 原生块原样按序回放（Rig 的 Replay::Item：带签名
+				// thinking / redacted_thinking / text / tool_use 逐块一致），
+				// 不再由 Reasoning / Text / ToolCalls 重建，避免重复。
+				blocks := make([]any, 0, len(message.ProviderItems))
+				for _, raw := range message.ProviderItems {
+					if item := rawObject(raw); item != nil {
+						blocks = append(blocks, item)
+					}
+				}
+				appendBlocks("assistant", blocks)
+				continue
+			}
 			blocks := make([]any, 0, len(message.ToolCalls)+2)
 			if message.Reasoning != "" {
 				if message.Signature != "" {

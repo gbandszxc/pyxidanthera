@@ -218,6 +218,9 @@ func decodeAnthropicResponse(root map[string]any, key string) (*Response, error)
 		if block == nil {
 			continue
 		}
+		if raw := rawJSON(block); raw != nil {
+			result.OutputItems = append(result.OutputItems, raw)
+		}
 		kind, _ := stringAt(block, "type")
 		switch kind {
 		case "text":
