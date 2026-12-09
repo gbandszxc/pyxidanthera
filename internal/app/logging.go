@@ -14,7 +14,7 @@ import (
 )
 
 // MaxLogFileSize 是单个日志文件的上限（8 MiB）；超过后删除当前日志并重建。
-// 对应 Rust tauri-plugin-log 的 KeepOne 策略：remove_file 后重建，不保留备份。
+// KeepOne 策略：删除当前日志后重建，不保留备份。
 const MaxLogFileSize int64 = 8 << 20
 
 // LogOutput 是应用日志句柄：logger 由全部领域包共享，Flush 供维护服务在

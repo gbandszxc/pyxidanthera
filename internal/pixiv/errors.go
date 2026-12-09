@@ -1,8 +1,8 @@
 // Package pixiv 实现 pixiv 的 HTTP 访问层：带 TLS 指纹的客户端（限速、重试、
 // 429 全队列暂停）、Ajax API typed 封装与登录态/CSRF 探测。
 //
-// 行为以 Rust `src-tauri/src/pixiv/{client,api,csrf}.rs` 为规格：参数、阈值、
-// 错误文案、Cookie 拆分与响应解析必须逐字一致。
+// 契约见 `docs/PIXIV-API.md`：参数、阈值、错误文案、Cookie 拆分与响应解析
+// 必须逐字一致。
 package pixiv
 
 import (

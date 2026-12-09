@@ -240,4 +240,4 @@ AI agent 动本仓库前的入口。先读本文件，再按「文档地图」�
 
 ### 应用图标
 
-① 换源图 `docs/icon/raw_icon.png`（非正方形会居中裁方）→ ② `bash scripts/make_icon.sh` 生成 1024×1024 的 `frontend/src/assets/icon.png`（界面侧栏图标；仅 macOS 可直接跑，依赖自带 `sips`）→ ③ 把同一张图复制为 `resources/icon.png`（`mygo.config.ts` 的 `icon`，`go tool mygo build` 由此生成 `.icns`、Windows 可执行文件图标与 Linux 图标）。可选的 `resources/icon-dev.png` 只用于 `mygo dev`，不随应用发布。
+① 换源图 `docs/icon/raw_icon.png`（非正方形会居中裁方）→ ② `bash scripts/make_icon.sh` 一次产出并同步 1024×1024 的 `frontend/src/assets/icon.png`（界面侧栏图标）与 `resources/icon.png`（`mygo.config.ts` 的 `icon`，`go tool mygo build` 由此生成 `.icns`、Windows 可执行文件图标与 Linux 图标）；脚本仅 macOS 可直接跑，依赖自带 `sips`。可选的 `resources/icon-dev.png` 只用于 `mygo dev`，不随应用发布。

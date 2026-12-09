@@ -1,13 +1,12 @@
 // Package saucenao 实现 SauceNAO 以图识图客户端、响应规范化与搜索历史持久化。
 //
-// 行为以 Rust `src-tauri/src/saucenao.rs` + `commands/saucenao_cmds.rs` 为规格：
+// 契约见 `docs/SPEC.md` §3.4 与 ADR 0053：
 // 端点固定 `https://saucenao.com/search.php`（output_type=2 JSON），单请求 30s
 // 超时、无重试、无 cookie（鉴权只走 query 上的 api_key），底层复用 Chrome147
 // 指纹传输与系统代理。API Key 属用户凭据：只在内存中拼查询串，不写日志、
 // 不进错误文案；网络错误文本先剥离查询串再展示。
 //
-// 命令层参数校验（来源类型 / 空来源 / numres 区间）也放在这里，绑定层只做转发，
-// 保证领域内直接调用时错误文案与 Rust 命令层逐字一致。
+// 命令层参数校验（来源类型 / 空来源 / numres 区间）也放在这里，绑定层只做转发。
 package saucenao
 
 import (

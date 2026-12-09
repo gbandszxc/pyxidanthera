@@ -1,6 +1,6 @@
 // 翻译产物 schema 与幂等读写。
 //
-// 本模块只依赖一个极小的 ArtifactIO 抽象，不关心 Tauri、路径根或文件系统；
+// 本模块只依赖一个极小的 ArtifactIO 抽象，不关心宿主、路径根或文件系统；
 // 生产环境由 Job 存储实现，离线测试用 MemoryIO。
 //
 // 所有产物都是带 `schema: 2` 与 `kind` 的 JSON 信封：

@@ -1,15 +1,8 @@
 # ============================================================
 # pixiv-tool .gitignore
-# 技术栈：Tauri 2（Rust）+ Vue3 + Vite + pnpm
+# 技术栈：MyGo 1.0（Go 1.27）+ Vue3 + Vite + Bun
 # 平台：Windows / macOS / Linux
 # ============================================================
-
-# ===== Rust / Tauri =====
-src-tauri/target/
-# 本地隔离测试运行目录（dev 实例占用 target 时用 CARGO_TARGET_DIR 指到这里跑测试）
-src-tauri/target-testrun/
-# tauri-build 每次构建重新生成的 schema
-src-tauri/gen/schemas/
 
 # ===== Node / Vue / Vite =====
 node_modules/
@@ -42,7 +35,6 @@ $RECYCLE.BIN/
 .DS_Store
 .AppleDouble
 .LSOverride
-# 注意：不要写 `Icon?`，macOS 大小写不敏感会误伤 src-tauri/icons/
 .Trash-*
 
 # ====================================================================
@@ -90,7 +82,7 @@ downloads/
 # Codex 本机 hooks 配置（含本机绝对路径）
 .codex/
 
-# --- 前端构建产物（tauri build 自动生成） ---
+# --- 前端构建产物（bun run build 自动生成） ---
 frontend/dist/
 
 # ===== MyGo（Go 后端）=====

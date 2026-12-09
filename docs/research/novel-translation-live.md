@@ -55,12 +55,6 @@
 
 ## 运行边界
 
-默认 `./dev.ps1 test` 保持离线。在线测试需要在已初始化 MSVC 环境的终端，显式提供 `PIXIV_TRANSLATION_TEST_KEY`、`PIXIV_TRANSLATION_TEST_URL`、`PIXIV_TRANSLATION_TEST_MODEL` 三个进程环境变量后运行：
+默认 `./dev.ps1 test` 保持离线。本节记录的是 Rust 时代的在线用例（已随宿主迁移移除，现行离线端到端覆盖见 `internal/translation/job_e2e_test.go`）；历史命令与计数仅作为当时的实测证据保留，不描述当前代码。
 
-```powershell
-cargo test --locked --manifest-path src-tauri/Cargo.toml translation::tests::live_two_page_translation -- --ignored --exact --nocapture
-cargo test --locked --manifest-path src-tauri/Cargo.toml translation::tests::live_english_target_translation -- --ignored --exact --nocapture
-cargo test --locked --manifest-path src-tauri/Cargo.toml translation::tests::live_real_novel_page_translation -- --ignored --exact --nocapture
-```
-
-仅在获授权后运行；两页用例请求四次模型服务，英文目标用例两次，真实小说用例额外读取本机登录态抓取作品并请求两到三次（含一次故意的报错探测）。默认高级配置固定为 low。不把实际 Key 写进脚本、命令示例或报告，测试结束后清除临时环境变量。
+仅在获授权后运行（当时）：两页用例请求四次模型服务，英文目标用例两次，真实小说用例额外读取本机登录态抓取作品并请求两到三次（含一次故意的报错探测）。默认高级配置固定为 low。实际 Key 从不写入脚本、命令示例或报告，测试结束后清除临时环境变量。

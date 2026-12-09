@@ -15,31 +15,36 @@
 ```
 /
 ├── AGENTS.md / GLOSSARY.md / DESIGN.md / PRODUCT.md / README.md
+├── go.mod / go.sum / mygo.config.ts   ← Go 模块与 MyGo 构建配置
+├── main.go                        ← 唯一装配点（服务、事件、宿主）
 ├── config/                        ← 用户配置（settings.json；登录态在系统凭据存储，不在文件系统）
 ├── data/                          ← 用户数据（app.db、logs/；绝不入库）
+├── resources/                     ← 图标等构建期资源（icon.png）
 ├── docs/
 │   ├── SPEC.md                    ← 真相源（项目规格 + 风险登记）
-│   ├── PACKAGING.md               ← Tauri 打包与分发指引
+│   ├── PACKAGING.md               ← MyGo 打包与分发指引
 │   ├── PIXIV-API.md               ← pixiv 接口契约事实源（端点/参数/分页/实现与测试映射/维护矩阵）
-│   ├── adr/                       ← 架构决策记录（0001 ~ 0014）
+│   ├── adr/                       ← 架构决策记录（0001 ~ 0060）
 │   ├── research/                  ← 外部接口调研证据档案（pixiv 只读浏览 API 等）
 │   ├── agents/                    ← skills 配置（本目录）
 │   └── icon/                      ← 应用图标源图（raw_icon.png）
-├── frontend/                      ← Vue3 + TS + Vite（views/、components/、stores/、api/、styles/、locales/；UI 库 @material/web，api 层走 invoke/listen）
+├── frontend/                      ← Vue3 + TS + Vite（views/、components/、stores/、api/、styles/、locales/；UI 库 @material/web，api 层走 mygo.ts 生成的绑定）
 ├── scripts/
 │   └── make_icon.sh               ← 图标生成（raw_icon.png → 1024×1024 源图）
-└── src-tauri/                     ← Tauri 2 + Rust 后端（单进程，IPC 通信）
-    ├── Cargo.toml / tauri.conf.json / build.rs
-    ├── capabilities/              ← Tauri 权限声明
-    ├── icons/                     ← 全平台图标（tauri.conf.json 引用，必须入库）
-    ├── tests/                     ← pixiv 接口测试（pixiv_api/：live_read / live_write 在线实测 + offline_guard 离线命令层）+ IPC 冒烟（smoke_commands.rs）
-    └── src/
-        ├── main.rs / lib.rs       ← 入口薄壳 / 业务库（lib 名 pixiv_tool_lib）
-        ├── state.rs / db.rs / settings.rs / cookies.rs / accounts.rs / paths.rs / platform.rs / logging.rs / image_proxy.rs
-        ├── pixiv/                 ← API 客户端（client / api / csrf / browse_api）
-        ├── core/                  ← 任务模型（sources / crawler / illust_crawler / exporter / task_manager）
-        ├── auth/                  ← 登录（browser_login / cdp / webview_login）
-        └── commands/              ← #[tauri::command] IPC 命令层
+└── internal/                      ← Go 后端领域包（按领域一目录，绑定层在 internal/api）
+    ├── contract/                  ← 跨 IPC 契约的 DTO 与常量（只依赖标准库）
+    ├── api/                       ← 绑定服务薄壳（每领域一文件，对前端可见的 API）
+    ├── app/                       ← 宿主层（主窗口、菜单、自定义协议、通知、退出确认、日志）
+    ├── agent/                     ← Agent 内核（运行层 / 预算 / 压缩 / 恢复 / 工具循环）
+    ├── llm/                       ← 三协议 wire 与流式解码
+    ├── translation/ · translate/   ← 整篇翻译 Job / 文本层 / 校验 / 缓存
+    ├── pixiv/ · browse/           ← pixiv 接口客户端与解析
+    ├── crawl/ · store/            ← 任务状态机与 SQLite 仓储
+    ├── config/ · settings/        ← 设置加载、归一与持久化
+    ├── creds/ · auth/             ← 凭据存储与登录
+    ├── sync/ · saucenao/ · imgproxy/ · ugoira/ · epub/ · filename/ · update/
+    ├── platform/                  ← 平台差异（路径、系统能力）
+    └── ipcerr/                    ← 结构化 IPC 错误（基础层）
 ```
 
 > **本地目录（不入库，不作为项目文档索引）**：`.scratch/` 是 local markdown

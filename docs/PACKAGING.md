@@ -215,11 +215,10 @@ go tool mygo vet          # MyGo 侧的配置与绑定检查
 ## 9. 图标
 
 1. 源图：`docs/icon/raw_icon.png`（非正方形会居中裁方）。
-2. `bash scripts/make_icon.sh` 生成 1024×1024 的 `frontend/src/assets/icon.png`
-   （界面侧栏图标；脚本依赖 macOS 自带 `sips`，其他平台可用 ImageMagick 等价处理）。
-3. 把同一张图复制为 `resources/icon.png`（`mygo.config.ts` 的 `icon`）；两张图当前
-   完全一致，换图时同批更新。
-4. `go tool mygo build` 从 `resources/icon.png` 生成各平台图标（`.icns`、Windows 可执行
+2. `bash scripts/make_icon.sh` 一次产出 1024×1024 的 `frontend/src/assets/icon.png`
+   （界面侧栏图标）并同步复制为 `resources/icon.png`（`mygo.config.ts` 的 `icon`）；
+   脚本依赖 macOS 自带 `sips`，其他平台可用 ImageMagick 等价处理。
+3. `go tool mygo build` 从 `resources/icon.png` 生成各平台图标（`.icns`、Windows 可执行
    文件图标、Linux 桌面条目图标）。可选的 `resources/icon-dev.png` 只用于 `mygo dev`，
    不随应用发布。
 

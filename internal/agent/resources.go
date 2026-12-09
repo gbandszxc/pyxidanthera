@@ -1,9 +1,9 @@
 // Package agent 实现通用 Agent 内核：资源嵌入、事件、存储、压缩与调度。
 //
-// 本文件负责内置资源的编译期嵌入、按 ID 白名单加载与内容版本哈希。行为逐条
-// 照搬 Rust `src-tauri/src/agent/resources.rs`：运行时不读取源码树或用户目录；
-// 资源 ID 是唯一入口，调用方不能传任意路径；`prompt:system` 只供宿主装配系统
-// 提示词，不出现在 LoadResource 的允许集合里，避免模型工具自行改写系统提示。
+// 本文件负责内置资源的编译期嵌入、按 ID 白名单加载与内容版本哈希。运行时不
+// 读取源码树或用户目录；资源 ID 是唯一入口，调用方不能传任意路径；
+// `prompt:system` 只供宿主装配系统提示词，不出现在 LoadResource 的允许集合里，
+// 避免模型工具自行改写系统提示。
 package agent
 
 import (
@@ -15,10 +15,9 @@ import (
 	"strings"
 )
 
-// embedded 是 `src-tauri/resources/agent/` 的逐字节副本。
+// embedded 是内置资源的编译期副本。
 //
-// 路径相对包目录（internal/agent/resources.go），与 Rust 的 include_str! 等价；
-// 发布物不依赖磁盘上的资源文件。
+// 路径相对包目录（internal/agent/resources.go）；发布物不依赖磁盘上的资源文件。
 //
 //go:embed resources/agent
 var embedded embed.FS

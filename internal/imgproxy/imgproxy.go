@@ -1,10 +1,10 @@
 // Package imgproxy 实现 `pixiv-img` 自定义协议：pximg CDN 图片代理 + 磁盘缓存，
 // 以及 `pixiv-avatar` / `pixiv-download` 两个本地文件回显协议。
 //
-// 行为以 Rust `src-tauri/src/image_proxy.rs` 与 `src-tauri/src/lib.rs:66-252`
-// 为规格：单次 percent-decode、pximg 白名单、同 URL 在途合并（单飞）、
-// `<data>/cache/img` 磁盘缓存、按设置实时读取上限的三档分区淘汰（ADR 0028）、
-// 成功响应 `Cache-Control: public, max-age=31536000, immutable`。
+// 契约见 `docs/SPEC.md` §3.4 与 ADR 0028 / 0045：单次 percent-decode、pximg
+// 白名单、同 URL 在途合并（单飞）、`<data>/cache/img` 磁盘缓存、按设置实时
+// 读取上限的三档分区淘汰（ADR 0028）、成功响应
+// `Cache-Control: public, max-age=31536000, immutable`。
 //
 // 设计约束：
 //   - 本包不依赖 AppState：缓存目录、数据目录、HTTP 客户端与上限函数全部由

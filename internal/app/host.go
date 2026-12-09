@@ -69,7 +69,7 @@ func (h *Host) Install() error {
 	return nil
 }
 
-// registerProtocols 注册四个自定义协议；scheme 名与 URL 形态与 Tauri 相同，
+// registerProtocols 注册四个自定义协议；scheme 名与 URL 形态沿用既有约定，
 // 前端无需改动。必须在创建使用它们的窗口之前完成。
 func (h *Host) registerProtocols() error {
 	if h.cfg.ImageProxy == nil {

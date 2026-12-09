@@ -485,7 +485,7 @@ func (e *JobEmitter) Flush() {
 
 // sealAndEmit 在持有 state 锁的前提下分配 seq、补齐 Job 元数据并下发。
 //
-// 下发必须在锁内：EventSink 实现非阻塞且不回调本发射器（Tauri 投递、记录
+// 下发必须在锁内：EventSink 实现非阻塞且不回调本发射器（宿主投递、记录
 // 追加、空实现），不会与 state 形成锁环。
 func (e *JobEmitter) sealAndEmit(state *emitState, event contract.JobEvent, now time.Time) uint64 {
 	seq := state.seal(&event, now)

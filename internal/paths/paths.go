@@ -1,8 +1,8 @@
 // Package paths 计算应用数据目录与各类文件落点。
 //
-// 行为逐条照搬 Rust `src-tauri/src/paths.rs`：
+// 落点规则见 `docs/PACKAGING.md` §10：
 //   - dev 模式（所有平台）：锚定仓库根下的 `data` / `config`，方便开发时数据留在
-//     仓库内；仓库根由编译期写入的源码路径推断（对齐 Rust 的 CARGO_MANIFEST_DIR）。
+//     仓库内；仓库根由编译期写入的源码路径推断。
 //   - release + Windows：先判安装态——exe 同级存在 `Uninstall.exe`（MyGo NSIS 必写）
 //     时固定用 `%LOCALAPPDATA%\pixiv-tool`（与旧 MSI 数据目录同名，自动复用旧数据），
 //     避免 NSIS 卸载的 `RMDir /r "$INSTDIR"` 删除安装目录内的用户数据；便携 zip
@@ -259,9 +259,9 @@ func fileExists(path string) bool {
 	return err == nil
 }
 
-// repoRoot 推断 dev 模式的仓库根：优先用编译期写入本文件的绝对路径（Rust 用
-// CARGO_MANIFEST_DIR 的上一级）；若源码路径被 -trimpath 抹平，则从 cwd 向上找
-// go.mod。`mygo build` 带 -trimpath 但那只影响 release，dev 构建保留绝对路径。
+// repoRoot 推断 dev 模式的仓库根：优先用编译期写入本文件的绝对路径；若源码
+// 路径被 -trimpath 抹平，则从 cwd 向上找 go.mod。`mygo build` 带 -trimpath 但
+// 那只影响 release，dev 构建保留绝对路径。
 func repoRoot() string {
 	if _, file, _, ok := runtime.Caller(0); ok {
 		root := filepath.Dir(filepath.Dir(filepath.Dir(file)))
@@ -289,8 +289,7 @@ func isRepoRoot(dir string) bool {
 	return err == nil && !info.IsDir()
 }
 
-// xdgRoot 计算 XDG 根：环境变量非空时用它，否则用 fallback（对齐 Rust 的
-// `var_os` 非空判断）。
+// xdgRoot 计算 XDG 根：环境变量非空时用它，否则用 fallback。
 func xdgRoot(env, fallback string) string {
 	if value := os.Getenv(env); value != "" {
 		return filepath.Join(value, AppName)

@@ -747,7 +747,7 @@ export const Library = {
 } as const;
 
 /**
- * App 收敛前端原本直接调用的 Tauri 宿主能力（版本、外链、目录 / 图片选择、主题、退出）。
+ * App 收敛前端直接调用的宿主能力（版本、外链、目录 / 图片选择、主题、退出）。
  * 页面不允许直接调用 mygo 宿主 API，一律走这里。
  */
 export const App = {

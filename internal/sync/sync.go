@@ -1,10 +1,9 @@
 // Package sync 实现 WebDAV 同步领域逻辑：加密包格式（PTSYNC01）、载荷
 // （浏览历史 / 多账户登录态 / SauceNAO API Key）与最小 WebDAV 客户端。
 //
-// 迁移自 Rust `src-tauri/src/sync/{mod,crypto,archive,webdav,service}.rs`；
-// 错误一律是 `*ipcerr.Error`（`{code, field, message}`，错误码与前端
-// `sync.errors.*` 逐字对应）。任何日志、错误文案都不得出现 WebDAV 密码、
-// 同步口令、Cookie 或 API Key 原文。
+// 载荷与加密格式见 ADR 0048 / 0053；错误一律是 `*ipcerr.Error`
+// （`{code, field, message}`，错误码与前端 `sync.errors.*` 逐字对应）。任何日志、
+// 错误文案都不得出现 WebDAV 密码、同步口令、Cookie 或 API Key 原文。
 package sync
 
 import (

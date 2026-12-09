@@ -1,9 +1,9 @@
 // Package browse 实现 pixiv 浏览/搜索/排行榜等 ajax 端点的解析与请求编排。
 //
-// 行为以 Rust `src-tauri/src/pixiv/browse_api.rs` 为规格：端点路径、查询参数、
-// 分页语义、字段级容错与错误文案必须逐字一致。响应结构最终经 IPC 原样返回
-// 前端，因此所有落线结构体显式声明 snake_case 字段（少数契约字段为 camelCase），
-// 可选字段用指针 + omitempty 对齐 serde 的 skip_serializing_if。
+// 行为契约见 `docs/PIXIV-API.md`：端点路径、查询参数、分页语义、字段级容错
+// 与错误文案必须逐字一致。响应结构最终经 IPC 原样返回前端，因此所有落线
+// 结构体显式声明 snake_case 字段（少数契约字段为 camelCase），可选字段用
+// 指针 + omitempty 表达缺省。
 package browse
 
 import (

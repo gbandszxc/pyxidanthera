@@ -89,8 +89,8 @@ case "$(uname -s)" in
         exec powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$(cygpath -w "$root/dev.ps1")" "${original_args[@]}"
         ;;
 esac
-# 固定基线（计划 §12 / ADR 0019）：后端已迁到 Go，工具链由 go.mod 的 tool 指令
-# 固定 CLI 版本（go tool mygo）；这里不再固定 Rust。
+# 固定基线（ADR 0057）：后端已迁到 Go，工具链由 go.mod 的 tool 指令固定 CLI
+# 版本（go tool mygo）；不再需要 C / C++ 工具链。
 if [[ $command_name == logs ]]; then
     if [[ $source_name == app ]]; then path="$root/data/logs/app.log"
     else path="$root/.dev/logs/$source_name.log"; fi

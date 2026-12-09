@@ -1,11 +1,11 @@
 // Package config 管理 `config/settings.json` 的加载、归一、校验与持久化。
 //
-// 行为逐条照搬 Rust `src-tauri/src/settings.rs`：snake_case 键、默认值、缺键回落、
-// 损坏文件备份重建、旧值迁移、加载期归一与保存期校验的错误码/文案。用户现有
+// 行为规格见 `docs/SPEC.md` §5.2：snake_case 键、默认值、缺键回落、损坏文件
+// 备份重建、旧值迁移、加载期归一与保存期校验的错误码/文案。用户现有
 // settings.json 必须原样可用，因此字段名、嵌套形状与默认值都不得自行改名。
 //
 // 与凭据的边界：登录 cookie / API Key / 密码只进系统凭据存储，绝不写入
-// settings.json（`saucenao_api_key` 是 Rust 既有的配置文件字段，沿用位置但不进日志）。
+// settings.json（`saucenao_api_key` 是既有的配置文件字段，沿用位置但不进日志）。
 package config
 
 import (

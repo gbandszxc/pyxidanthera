@@ -1,7 +1,7 @@
 // Package agent 是通用 Agent 内核：运行层、预算、有限恢复与共享词汇。
 //
 // 这一层不依赖 Pixiv、阅读页或翻译术语；翻译服务负责注入业务资源、工具与
-// 存储拥有者（对应 Rust `src-tauri/src/agent/mod.rs`）。
+// 存储拥有者。
 //
 // 本文件只放公共类型与能力接口：事件出口、模型请求调度、上下文压缩与检查点
 // 存储都由基础设施单元在 events.go / scheduler.go / compaction.go / storage.go

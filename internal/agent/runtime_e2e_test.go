@@ -1,4 +1,4 @@
-// Agent 运行层端到端验收（迁移自 Rust `src-tauri/tests/agent_runtime.rs`）。
+// Agent 运行层端到端验收。
 //
 // 本文件只用导出 API（`agent.Run` + 真实 `llm.Client` + `httptest` 假模型）验证
 // 可观察行为：HTTP 请求形状、工具结果回传、用量与事件、取消时真正断开流、预算

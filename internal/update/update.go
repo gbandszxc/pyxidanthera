@@ -321,7 +321,7 @@ func defaultCurrentVersion() string {
 	return Version
 }
 
-// platformKey 对齐 Tauri 的 std::env::consts::OS：macOS 返回 "macos"（Go 的
+// platformKey 对齐更新清单的 OS 取值：macOS 返回 "macos"（Go 的
 // runtime.GOOS 是 "darwin"），其余平台原样。
 func platformKey() string {
 	if runtime.GOOS == "darwin" {

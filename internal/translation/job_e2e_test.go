@@ -1,5 +1,4 @@
-// 整篇翻译 Job 的离线端到端验收（迁移自 Rust
-// `src-tauri/tests/translation_job_e2e.rs` 的全流程 / 重复启动 / 暂停恢复 /
+// 整篇翻译 Job 的离线端到端验收（全流程 / 重复启动 / 暂停恢复 /
 // 取消 / 等待确认 / 预算耗尽与追加 / 内容拒绝与跳过 / 导出）。
 //
 // 驱动链是真实实现：`translation.Service` → supervisor → 协调者 Agent →

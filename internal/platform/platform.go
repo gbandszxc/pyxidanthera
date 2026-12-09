@@ -1,7 +1,7 @@
-// Package platform 提供跨平台系统集成小工具（对应 Rust `src-tauri/src/platform.rs`）。
+// Package platform 提供跨平台系统集成小工具。
 //
-// 行为沿用旧 Python `platform.py`：只负责「在文件管理器中打开/定位」，
-// 以 `exec.Command(...).Start()` 启动、不等待退出。
+// 只负责「在文件管理器中打开/定位」，以 `exec.Command(...).Start()` 启动、
+// 不等待退出。
 package platform
 
 import (

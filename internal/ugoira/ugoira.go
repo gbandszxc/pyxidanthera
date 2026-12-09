@@ -1,11 +1,10 @@
 // Package ugoira 实现 ugoira（pixiv 动图）帧管线：元数据解析 → zip 下载与
 // 白名单解包 → 本地帧缓存 → `pixiv-ugoira` 协议回显 → GIF 编码。
 //
-// 行为以 Rust `src-tauri/src/ugoira.rs`、`core/ugoira_gif.rs` 与
-// `src-tauri/src/lib.rs:108-167` 为规格：zip URL 取 `src`（600×600 预览）优先，
+// 行为规格见 ADR 0039 / 0056：zip URL 取 `src`（600×600 预览）优先，
 // 缓存目录 `<cache_img_root>/ugoira/<id>/`，目录最多保留 12 个作品；解包只写
 // meta frames 白名单内的单段文件名，杜绝路径穿越；GIF 无限循环、
-// `DisposalMethod::Background`、delay `(ms+5)/10` clamp 1..65535。
+// 帧背景处置、delay `(ms+5)/10` clamp 1..65535。
 //
 // 设计约束：缓存根目录由调用方传入；帧名净化与解包全部可离线单测；
 // zip 条目名不可信，日志用 `%q` 记录；不打印 cookie / token 与带签名的 URL。

@@ -1,13 +1,13 @@
 // Package ipcerr 定义跨 IPC 的结构化错误载荷与构造辅助。
 //
-// 迁移自 Rust `src-tauri/src/ipc_error.rs`（ADR 0044）：`settings_save` / `sync_*`
-// 等命令在业务失败时返回 `{code, field, message}` 对象，前端按 `field` 停靠字段
-// 错误、按 `code` 取 i18n 文案。MyGo 的线上错误只有一条字符串（`err.Error()`），
-// 因此 `Error.Error()` 直接返回载荷的 JSON 文本；前端封装层以「文本以 `{` 开头且
-// 能解析出含 code/message 的对象」作为识别条件。
+// 契约见 ADR 0044：`settings_save` / `sync_*` 等命令在业务失败时返回
+// `{code, field, message}` 对象，前端按 `field` 停靠字段错误、按 `code` 取 i18n
+// 文案。MyGo 的线上错误只有一条字符串（`err.Error()`），因此 `Error.Error()`
+// 直接返回载荷的 JSON 文本；前端封装层以「文本以 `{` 开头且能解析出含
+// code/message 的对象」作为识别条件。
 //
 // 由此有一条硬约束：**普通错误的文本不得以 `{` 开头**，否则会被前端误判为结构化
-// 错误。普通错误的文案照搬 Rust 的中文自由字符串即可。
+// 错误。普通错误使用中文自由文案。
 package ipcerr
 
 import (
