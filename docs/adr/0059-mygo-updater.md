@@ -97,6 +97,7 @@ MyGo 1.0 内置更新器提供 Ed25519 签名清单、增量更新、下载校�
 - 配置 Developer ID 的 macOS 发版中，DMG 与应用内更新包分发同一份已签名、公证的
   应用包。更新归档继续使用独立的 Ed25519 验签，见 [ADR 0063](0063-macos-signing-and-keychain.md)。
 - 2.0.0 的清单及归档使用小写 GitHub 仓库地址，见 [ADR 0064](0064-lowercase-release-names.md)。
+- macOS 通用与 ARM64 更新资产由同一构建任务生成，发布前仍逐目标检查完整归档与清单。
 
 ### 负面 / 风险
 

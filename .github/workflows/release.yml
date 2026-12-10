@@ -83,26 +83,25 @@ jobs:
         include:
           - id: windows-amd64
             os: windows-latest
-            target: windows/amd64
+            targets: windows/amd64
           - id: windows-arm64
             os: windows-latest
-            target: windows/arm64
-          - id: macos-universal
-            # 通用包交叉编译两种架构，使用 Intel runner 避开 ARM64 runner 的排队瓶颈。
+            targets: windows/arm64
+          - id: macos
+            # 一次编译流程生成两种 DMG，共用工具链、依赖和前端构建。
             os: macos-15-intel
-            target: darwin/universal
-          - id: macos-arm64
-            os: macos-latest
-            target: darwin/arm64
+            targets: darwin/universal,darwin/arm64
           # Linux 基线取 22.04：产物不链接 glibc（无 cgo），运行时要求是
           # GTK 4.14+ 与 WebKitGTK 6.0，见 Release 正文的说明
           - id: linux-amd64
             os: ubuntu-22.04
-            target: linux/amd64
+            targets: linux/amd64
           - id: linux-arm64
             os: ubuntu-22.04-arm
-            target: linux/arm64
+            targets: linux/arm64
     runs-on: ${{ matrix.os }}
+    env:
+      BUILD_TARGETS: ${{ matrix.targets }}
     steps:
       - uses: actions/checkout@v4
 
@@ -198,19 +197,21 @@ jobs:
           # 有私钥才签名更新；为空时 mygo 只构建安装包并打印提示
           MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
           GH_TOKEN: ${{ github.token }}
-        run: go tool mygo build -platform "${{ matrix.target }}" -version "$VERSION"
+        run: go tool mygo build -platform "$BUILD_TARGETS" -version "$VERSION"
 
       - name: 验证 macOS 签名与公证票据
         if: runner.os == 'macOS' && needs.validate.outputs.macos_signed == 'true'
         shell: bash
         run: |
           set -euo pipefail
-          target='${{ matrix.target }}'
-          stage="build/${target//\//-}"
-          app="$stage/pyxidanthera.app"
-          codesign --verify --deep --strict -R='anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and identifier "com.pyxidanthera.desktop"' "$app"
-          xcrun stapler validate "$app"
-          xcrun stapler validate "$stage"/*.dmg
+          IFS=, read -r -a targets <<< "$BUILD_TARGETS"
+          for target in "${targets[@]}"; do
+            stage="build/${target//\//-}"
+            app="$stage/pyxidanthera.app"
+            codesign --verify --deep --strict -R='anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and identifier "com.pyxidanthera.desktop"' "$app"
+            xcrun stapler validate "$app"
+            xcrun stapler validate "$stage"/*.dmg
+          done
 
       - name: 收集发布资产
         shell: bash
@@ -218,25 +219,33 @@ jobs:
           MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
         run: |
           set -euo pipefail
-          stage="build/$(printf '%s' '${{ matrix.target }}' | tr '/' '-')"
           mkdir -p dist
           shopt -s nullglob
-          for f in "$stage"/*.dmg "$stage"/*-setup-*.exe "$stage"/*.deb "$stage"/*.rpm; do
-            [ -f "$f" ] && cp -v "$f" dist/
+          IFS=, read -r -a targets <<< "$BUILD_TARGETS"
+          for target in "${targets[@]}"; do
+            target_id="${target//\//-}"
+            stage="build/$target_id"
+            installers=("$stage"/*.dmg "$stage"/*-setup-*.exe "$stage"/*.deb "$stage"/*.rpm)
+            if [[ -z "${installers[0]:-}" ]]; then
+              echo "::error::$target 没有生成安装包"
+              exit 1
+            fi
+            cp -v "${installers[@]}" dist/
+            if [ -n "${MYGO_UPDATER_PRIVATE_KEY:-}" ]; then
+              # 更新归档、增量与清单：应用更新器读取 releases/latest/download/update-<target>.json
+              manifest="$stage/update-$target_id.json"
+              archive="$stage/pyxidanthera-$VERSION-$target_id.tar.gz"
+              if [ ! -f "$manifest" ] || [ ! -f "$archive" ]; then
+                echo "::error::已配置更新签名密钥，但 $target 缺更新清单或归档"
+                exit 1
+              fi
+              cp -v "$archive" "$manifest" "$stage"/*.delta dist/
+            fi
           done
-          if [ -n "${MYGO_UPDATER_PRIVATE_KEY:-}" ]; then
-            # 更新归档、增量与清单：应用更新器读取 releases/latest/download/update-<target>.json
-            for f in "$stage"/*.tar.gz "$stage"/update-*.json "$stage"/*.delta; do
-              [ -f "$f" ] && cp -v "$f" dist/
-            done
-            ls "$stage"/update-*.json >/dev/null 2>&1 || {
-              echo "::error::已配置更新签名密钥，但 $stage 没有生成 update-*.json 清单"; exit 1;
-            }
-          else
+          if [ -z "${MYGO_UPDATER_PRIVATE_KEY:-}" ]; then
             echo "::notice::未配置 MYGO_UPDATER_PRIVATE_KEY：只上传安装程序，不含更新归档/清单。"
           fi
 
-          [ -n "$(ls -A dist)" ] || { echo "::error::未找到任何安装包产物"; exit 1; }
           ls -la dist/
 
       - uses: actions/upload-artifact@v4

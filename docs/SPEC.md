@@ -1400,9 +1400,9 @@ bash ./dev.sh dev start  # 后台 Vite + go tool mygo dev + 窗口
    `mygo.config.ts` 引用 `resources/icon.png`。发行 slug 和系统应用标识见 ADR 0062。
 4. 产物：Windows NSIS setup exe；macOS DMG（universal / arm64）；Linux deb / rpm。
    **不再产出 MSI / AppImage**。
-5. 发版：`.github/workflows/release.yml` 手动触发，输入 semver；六路矩阵
-   Windows amd64/arm64、macOS universal/arm64、Linux amd64/arm64；macOS 通用包
-   使用 Intel runner 交叉编译。幂等覆盖
+5. 发版：`.github/workflows/release.yml` 手动触发，输入 semver；五路并行构建
+   Windows amd64/arm64、macOS universal/arm64、Linux amd64/arm64 共六个目标；
+   两种 macOS 包由同一 Intel runner 构建。幂等覆盖
    `v<版本>` Release。配置 `MYGO_UPDATER_PRIVATE_KEY` 时额外生成签名归档、增量更新与
    `update-<os>-<arch>.json` 清单；未配置时只发布安装程序。
 6. 旧版用户从 Release 手动安装 Pyxidanthera。新版发布 `pyxidanthera` 安装包与更新资产，

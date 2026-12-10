@@ -126,13 +126,13 @@ go tool mygo vet          # MyGo 侧的配置与绑定检查
 | `windows/amd64` | `windows-latest` | `pyxidanthera-setup-<版本>-amd64.exe`（NSIS，当前用户安装） |
 | `windows/arm64` | `windows-latest` | `pyxidanthera-setup-<版本>-arm64.exe` |
 | `darwin/universal` | `macos-15-intel` | `pyxidanthera-<版本>.dmg`（Intel + Apple Silicon） |
-| `darwin/arm64` | `macos-latest` | `pyxidanthera-<版本>-arm64.dmg` |
+| `darwin/arm64` | `macos-15-intel`（与通用包同一任务） | `pyxidanthera-<版本>-arm64.dmg` |
 | `linux/amd64` | `ubuntu-22.04` | `pyxidanthera_<版本>_amd64.deb`、`pyxidanthera-<版本>-1.x86_64.rpm` |
 | `linux/arm64` | `ubuntu-22.04-arm` | `pyxidanthera_<版本>_arm64.deb`、`pyxidanthera-<版本>-1.aarch64.rpm` |
 
 - Windows 的 NSIS 安装程序和 Linux 的 deb / rpm 按 x64、ARM64 分别构建。
   macOS 的通用 DMG 包含 Intel 与 Apple Silicon 两种原生架构。
-  通用包在 Intel runner 上交叉编译，Apple Silicon 专用包使用 ARM64 runner。
+  两种 macOS 包在同一 Intel runner 上交叉编译，复用依赖安装、绑定生成和前端构建。
 - **不再产出 MSI 与 AppImage**：Windows 只有 NSIS 安装程序，Linux 只有 deb / rpm
   （另有更新用的 tar.gz 归档）。安装到系统目录的 deb / rpm 不支持应用内更新。
 - 配置了更新签名时，每个目标还会生成：
@@ -197,9 +197,9 @@ go tool mygo vet          # MyGo 侧的配置与绑定检查
    提交后到 **Actions → Release → Run workflow** 输入版本号（semver）。
 2. `validate`：校验 semver；有 `docs/releases/<版本>.md` 则作为发布说明；配置了
    `MYGO_UPDATER_PRIVATE_KEY` 时缺少发布说明会直接失败（签名更新需要该章节）。
-3. `build`：六路并行执行 `go tool mygo build -platform <目标> -version <版本>`，
-   缓存 NSIS；构建前把 `docs/releases/*.md` 拼成 `.dev/CHANGELOG.md` 供更新清单使用。
-   有私钥时收集 `*.tar.gz`、`update-*.json`、`*.delta`，并断言清单确实生成。
+3. `build`：五路并行构建六个目标，macOS 一次调用生成两个目标。Windows 缓存 NSIS。
+   构建前把 `docs/releases/*.md` 拼成 `.dev/CHANGELOG.md` 供更新清单使用。
+   逐目标确认安装包存在，有私钥时还需生成更新归档和清单，再收集可用的增量包。
 4. `release`：幂等覆盖——先删除同名 `v<版本>` Release 与 Tag 再重建；先按发布说明
    创建 Release，再读回平台实际存储的资产名生成安装包表格（缺某种格式显示 `—`，
    不产生死链），最后用 `gh release edit` 回写正文。

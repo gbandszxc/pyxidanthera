@@ -140,7 +140,7 @@ MyGo 1.0 提供了本项目正好需要的宿主原语：网页窗口、绑定�
 
 - `go build ./...`、`go vet ./...`、`go test ./...` 全绿；五目标交叉构建通过。
 - 本机 `go tool mygo build` 产出 Windows amd64/arm64 NSIS、Linux deb/rpm/tar.gz；
-  macOS 由 CI 矩阵验证。通用包使用 Intel runner，为 Apple Silicon 专用包留出 ARM64 runner 容量。
+  macOS 由 CI 矩阵验证。两种 macOS 包在同一 Intel runner 生成，复用前端构建和依赖安装。
 - 实际启动：原生窗口 1200×800、`window.mygo` 存在、`App.Version` / `Maintenance.Info` /
   `Tasks.List` 调用成功、四个协议图片加载、关闭确认事件到达。
 - 前端 `bun run build`（vue-tsc + vite）通过；Tauri 残留扫描为零。
