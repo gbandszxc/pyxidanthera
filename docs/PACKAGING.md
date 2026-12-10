@@ -129,6 +129,8 @@ go tool mygo vet          # MyGo 侧的配置与绑定检查
 | `linux/amd64` | `ubuntu-22.04` | `pyxidanthera_<版本>_amd64.deb`、`pyxidanthera-<版本>-1.x86_64.rpm` |
 | `linux/arm64` | `ubuntu-22.04-arm` | `pyxidanthera_<版本>_arm64.deb`、`pyxidanthera-<版本>-1.aarch64.rpm` |
 
+- Windows 的 NSIS 安装程序和 Linux 的 deb / rpm 按 x64、ARM64 分别构建。
+  macOS 的通用 DMG 包含 Intel 与 Apple Silicon 两种原生架构。
 - **不再产出 MSI 与 AppImage**：Windows 只有 NSIS 安装程序，Linux 只有 deb / rpm
   （另有更新用的 tar.gz 归档）。安装到系统目录的 deb / rpm 不支持应用内更新。
 - 配置了更新签名时，每个目标还会生成：
@@ -141,7 +143,8 @@ go tool mygo vet          # MyGo 侧的配置与绑定检查
 
 ## 5. 更新签名密钥
 
-应用内更新使用 Ed25519 签名：私钥签更新清单与归档，客户端用 `updates.publicKey` 校验。
+应用内更新使用 Ed25519 签名。私钥为完整更新归档和增量包签名，更新清单记录这些签名，
+客户端用 `updates.publicKey` 验证下载内容。
 
 1. 在本机生成密钥对：
 
@@ -161,9 +164,15 @@ go tool mygo vet          # MyGo 侧的配置与绑定检查
 
 4. 私钥离线备份（密码管理器 / 硬件介质），不提交仓库，不随构建产物分发。
 
-**丢失私钥 = 已安装的应用永远无法再更新**（旧版本只接受该私钥签名的更新）；
-**泄漏私钥 = 持有者可以向用户发布任意代码**。轮换密钥必须通过已验证的安装包渠道
-分发新公钥，并重新发布一次带签名的版本。
+### 私钥丢失后的恢复
+
+- 如果原私钥的备份仍在，可以恢复原密钥。如果仓库的 Actions secret 仍能使用，
+  该工作流也可以继续生成已安装客户端能验证的更新。
+- 彻底失去原私钥时，用 `go tool mygo keygen` 生成新密钥对，更新构建配置中的公钥和仓库
+  的 Actions secret，再发一个更高版本。用户从可信发布渠道手动安装一次同平台、同架构的新版，
+  后续应用内更新由新版内置的公钥验证。继续使用现有应用标识和数据目录，手动更新沿用用户数据。
+- 如果私钥疑似泄漏，应停止使用旧密钥。持有旧密钥的一方能够生成旧客户端可验证的更新，
+  应通过可信发布渠道提供换钥安装包。
 
 ## 6. 应用内更新
 
@@ -239,6 +248,6 @@ go tool mygo vet          # MyGo 侧的配置与绑定检查
 | `mygo build` 找不到 NSIS | Windows 上会自动下载；其他系统需 `brew install makensis` / `apt install nsis`，或加 `-skip-installer` |
 | Linux 启动报缺少 webview | 安装 GTK 4.14+ 与 WebKitGTK 6.0；`go tool mygo doctor` 会给出缺失项 |
 | 应用内更新提示不支持 | 确认是安装版而非开发构建；deb / rpm 安装请用系统包管理器升级 |
-| 更新签名校验失败 | 确认 CI 的 `MYGO_UPDATER_PRIVATE_KEY` 与 `updates.publicKey` 配对；私钥丢失只能换新密钥重新发布并手动安装 |
+| 更新签名校验失败 | 核对 CI 的 `MYGO_UPDATER_PRIVATE_KEY` 与 `updates.publicKey` 是否配对；密钥丢失见 §5 |
 | 9961 被占用 | 如果是另一个工作区的 Vite，从其所属工作区执行 `frontend stop` 后再重试。脚本不会自动换端口。 |
 | 日志在哪 | 应用日志 `data/logs/app.log`；脚本控制台日志 `.dev/logs/<子命令>.log` |
