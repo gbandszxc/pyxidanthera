@@ -19,7 +19,7 @@ import { errorMessage, isMyGo } from "./host";
 export { errorMessage };
 
 /** 打开设置弹窗的自定义事件名（本页「key 未配置」引导条派发，App.vue 监听）。 */
-export const OPEN_SETTINGS_EVENT = "pixiv-tool:open-settings";
+export const OPEN_SETTINGS_EVENT = "pyxi:open-settings";
 
 /** 设置弹窗「浏览与图片」分区内 SauceNAO Key 字段的 DOM id（SettingsPanel 模板定义）。 */
 export const SAUCENAO_KEY_FIELD_ID = "saucenao-api-key";

@@ -1,4 +1,4 @@
-# Pixiv Tool · 技术规格书（SPEC）
+# Pyxidanthera · 技术规格书（SPEC）
 
 > **状态**：v1.4 · MyGo 1.0（`github.com/egoist/mygo` v1.0.0-beta.7）+ Go 1.27 · 2026-12-09
 > **真相源**：本文档是项目开发的唯一真相源。任何架构变更须先更新本文档（或追加 ADR），再改代码。
@@ -73,7 +73,7 @@ MyGo 只提供宿主能力（窗口、绑定服务、类型化事件、通道、
 ### 3.1 进程拓扑
 
 ```
-┌─ pixiv-tool（单进程）─────────────────────────────────────────────┐
+┌─ Pyxidanthera（单进程）──────────────────────────────────────────┐
 │                                                                  │
 │  ┌─ MyGo 宿主 ──────────────────────────────────────────────┐    │
 │  │  主窗口（WebView，Vue3 SPA）                             │    │
@@ -146,7 +146,7 @@ MyGo 只提供宿主能力（窗口、绑定服务、类型化事件、通道、
 ### 3.4 目录结构与包职责
 
 ```
-pixiv-tool/
+Pyxidanthera/
 ├─ main.go                     # 唯一入口：装配、Bind、宿主安装、Run
 ├─ go.mod / go.sum             # module + tool github.com/egoist/mygo/cmd/mygo
 ├─ mygo.config.ts              # name / slug / identifier / version / bindings / updates
@@ -797,7 +797,7 @@ CREATE INDEX IF NOT EXISTS idx_browse_search_history_searched
 
 ```json
 {
-  "output_dir": "C:\\Users\\<user>\\Downloads\\pixiv-tool",
+  "output_dir": "C:\\Users\\<user>\\Downloads\\pyxidanthera",
   "output_formats": ["txt", "markdown"],
   "language": "zh-CN",
   "theme": "auto",
@@ -857,7 +857,7 @@ CREATE INDEX IF NOT EXISTS idx_browse_search_history_searched
 }
 ```
 
-- `output_dir` 默认 = **系统下载目录/pixiv-tool**（`~/Downloads/pixiv-tool`）；旧默认值字面量
+- `output_dir` 默认 = **系统下载目录/pyxidanthera**（`~/Downloads/pyxidanthera`）；旧默认值字面量
   `"downloads"` 在加载时自动迁移。仍支持绝对路径或相对路径（相对路径锚定 data 目录）。
   JSON 损坏时备份为 `settings.json.corrupt-{mtime_ns}` 后重建默认。
 - `max_wait_seconds`：任务最大运行时长（秒），默认 180，合法区间 30~86400；任务运行超过该
@@ -921,12 +921,12 @@ CREATE INDEX IF NOT EXISTS idx_browse_search_history_searched
 - `webdav_url` / `webdav_username`：WebDAV 地址与用户名（默认空串 = 未配置 / 匿名）。
   同步动作解析地址时要求 `http` / `https`、有 host，拒绝 query、fragment 与 URL 内嵌凭据
   （`sync_url_invalid`），并 trim、去掉尾部 `/`。远端文件固定为
-  `<目录>/pixiv-tool-sync.bin`。用户名非空时必须有 WebDAV 密码，否则报
+  `<目录>/pyxidanthera-sync.bin`。用户名非空时必须有 WebDAV 密码，否则报
   `sync_config_incomplete`。
 - `sync_scope_history` / `sync_scope_auth` / `sync_scope_saucenao`：同步范围开关，默认均 `true`；
   命令 `scopes` 只接受 `history` / `auth` / `saucenao`，空集或未知值 → `sync_no_scope`。
 - 同步凭据**不进** `settings.json`：WebDAV 密码与同步口令分别在系统凭据库 service
-  `pixiv-tool.sync` 的 `webdav-password` / `sync-passphrase` 条目（§5.3）。
+  `pyxidanthera.sync` 的 `webdav-password` / `sync-passphrase` 条目（§5.3）。
   同步口令可选；未配置时用内置默认口令派生加密密钥（ADR 0049，保护强度为混淆级）。
 - 以上各键在 `settings_save` 白名单内（`internal/settings/patch.go` 共 57 个键，含兼容保留的
   `backend_port`）；`translation_api_key` 是补丁里的独立写入键，不进 Settings 结构或文件。
@@ -975,19 +975,16 @@ CREATE INDEX IF NOT EXISTS idx_browse_search_history_searched
 
 | service | account | 内容 |
 |---|---|---|
-| `pixiv-tool.cookies` | `default` | 当前激活账号的 cookies map 紧凑 JSON（含 PHPSESSID / x-csrf-token） |
-| `pixiv-tool.cookies` | `u-<user_id>` | 每个已登记账号的 cookies map；分片头 + 分片条目 `u-<id>.pN` |
-| `pixiv-tool` | `novel-translation-api-key` | 翻译 API Key |
-| `pixiv-tool.sync` | `webdav-password` | WebDAV 密码 |
-| `pixiv-tool.sync` | `sync-passphrase` | 同步口令 |
+| `pyxidanthera.cookies` | `default` | 当前激活账号的 cookies map 紧凑 JSON（含 PHPSESSID / x-csrf-token） |
+| `pyxidanthera.cookies` | `u-<user_id>` | 每个已登记账号的 cookies map；分片头 + 分片条目 `u-<id>.pN` |
+| `pyxidanthera` | `novel-translation-api-key` | 翻译 API Key |
+| `pyxidanthera.sync` | `webdav-password` | WebDAV 密码 |
+| `pyxidanthera.sync` | `sync-passphrase` | 同步口令 |
 
 - 所有值按 UTF-8 字节存储；超过 2400 字节自动分片（头条目 `{"v":2,"parts":N}`，分片
   `.p1..pN`；三平台统一，因为 Secrets 单条上限 2560 字节）。读取时先读头、按分片拼回。
-- **旧布局迁移**：首次读取时若新条目不存在，按旧系统凭据库布局尽力读取（Windows
-  `{account}.{service}`，macOS / Linux service/account），成功则写新条目并删除旧条目；
-  迁移失败按「未登录 / 未配置」处理并记不含原文的 warn，不阻塞启动。所有公开构造函数
-  （含注入式）默认启用迁移；`go test` 进程默认关闭对真实凭据库旧布局的访问，避免测试把
-  用户真实凭据搬进 fake。
+- **品牌迁移**：新版仅使用表中的凭据服务名。旧数据导入后需要重新登录，并补填翻译 API Key、
+  WebDAV 密码与同步口令。旧版凭据条目保留在原服务名下（ADR 0062）。
 - **多账号**（ADR 0010）：`default` 恒为当前激活账号镜像；每账号条目独立；账号索引
   `config/accounts.json` 只存 `user_id` / `pixiv_id` / `name` / `profile_img` / `avatar_file` /
   `saved_at`，**任何 cookie 都不落 config**。头像文件在 `<data>/cache/`，前端经
@@ -1000,12 +997,16 @@ CREATE INDEX IF NOT EXISTS idx_browse_search_history_searched
 - dev（`mygo.IsDev()`）：`<repo>/data`、`<repo>/config`，与旧开发数据无缝衔接。
 - release + Windows：
   - **安装态**（exe 同级存在 `Uninstall.exe`，MyGo NSIS 必写）→ 固定
-    `%LOCALAPPDATA%\pixiv-tool\{data,config}`。该目录与旧 MSI 版同名，升级后自动复用既有
-    用户数据；也避免 NSIS 卸载时 `RMDir /r "$INSTDIR"` 把用户数据随安装目录删除。
-  - **便携态**（无 `Uninstall.exe`，如 zip 解压）→ exe 同级 `data` / `config`；目录不可写时
-    回退上述固定目录。
-- release + macOS：`~/Library/Application Support/pixiv-tool/{data,config}`。
-- release + Linux：`$XDG_DATA_HOME/pixiv-tool/data` 与 `$XDG_CONFIG_HOME/pixiv-tool/config`。
+    `%LOCALAPPDATA%\pyxidanthera\{data,config}`。目录位于安装位置之外，卸载时保留。
+  - **便携态**（无 `Uninstall.exe`，如 zip 解压）→ exe 同级 `pyxidanthera/{data,config}`；
+    目录不可写时回退上述固定目录。
+- release + macOS：`~/Library/Application Support/pyxidanthera/{data,config}`。
+- release + Linux：`$XDG_DATA_HOME/pyxidanthera/data` 与 `$XDG_CONFIG_HOME/pyxidanthera/config`。
+- 首次启动且新目录未初始化时，检查旧目录中的设置、数据库和译文。检测到时，在打开新版数据库前
+  弹出原生对话框，默认「跳过」。确认导入后复制这些内容并保留旧目录，数据库通过 SQLite
+  备份接口复制已提交的 WAL 数据。导入不覆盖已经初始化的新目录，且可继续发布中断前已备齐的文件。
+- 新版下载目录默认为系统下载目录下的 `pyxidanthera`。导入会保留配置的下载目录值，
+  其中相对路径按新版数据目录解析，已下载文件继续留在原处。
 - 目录创建失败只记日志不中断；后续真正读写会再次报错。
 
 ```text
@@ -1058,11 +1059,11 @@ CREATE INDEX IF NOT EXISTS idx_browse_search_history_searched
 | 以图识图 | `/saucenao`（拖拽/文件/URL 三态、结果宫格、历史回显） | ✅ |
 
 **侧边栏**：发现 / 关注 / 我的 / 下载四个核心入口；二级入口在各页面内展开；展开 256px、
-折叠 72px。侧栏底部为头像 chip + 账号菜单（账号列表 / 添加账号 / 设置 / 检查更新 / 版本回显 /
-GitHub 入口 / 退出登录）。设置弹窗 `SettingsDialog` 为 M3 原生 dialog，分组：通用 / 外观 /
+折叠 72px。展开时页头显示应用图标和简称 Pyxi。侧栏底部为头像 chip + 账号菜单（账号列表 /
+添加账号 / 设置 / 检查更新 / 版本回显 / GitHub 入口 / 退出登录）。设置弹窗 `SettingsDialog` 为 M3 原生 dialog，分组：通用 / 外观 /
 下载 / 浏览与图片 / 小说翻译 / 高级 / 维护；底部常驻取消 / 保存；脏检查、错误字段定位、
 「恢复本组推荐值」等行为不变。设置入口、更新入口、检查更新菜单由宿主 `internal/app/menu.go`
-与前端 `pixiv-tool:open-settings` 事件协作。
+与前端 `pyxi:open-settings` 事件协作。
 
 **下载页**：页签壳 `ToolsView`（默认 `/tools/tasks`）；任务卡片两行紧凑布局；下载历史支持
 列表 / 宫格双模式，本地已下载图片经 `pixiv-download` 协议回显，小说呈现立体书本封面；
@@ -1392,17 +1393,16 @@ bash ./dev.sh dev start  # 后台 Vite + go tool mygo dev + 窗口
 
 1. `go tool mygo build`：生成当前平台安装包；`-debug` 生成调试产物。
 2. `go tool mygo dev`：开发热重载；`-skip-dev-command` 由开发脚本复用 Vite。
-3. 图标：`resources/icon.png`，由 `mygo.config.ts` 的 `icon` 引用。
+3. 品牌：窗口、安装程序和 Release 标题使用 Pyxidanthera，侧栏使用 Pyxi。图标由
+   `mygo.config.ts` 引用 `resources/icon.png`。发行 slug 和系统应用标识见 ADR 0062。
 4. 产物：Windows NSIS setup exe；macOS DMG（universal / arm64）；Linux deb / rpm。
    **不再产出 MSI / AppImage**。
 5. 发版：`.github/workflows/release.yml` 手动触发，输入 semver；六路矩阵
    Windows amd64/arm64、macOS universal/arm64、Linux amd64/arm64；幂等覆盖
    `v<版本>` Release。配置 `MYGO_UPDATER_PRIVATE_KEY` 时额外生成签名归档、增量更新与
    `update-<os>-<arch>.json` 清单；未配置时只发布安装程序。
-6. 旧版迁移断点：旧 Windows 安装包是 MSI，新版只提供 NSIS，旧版应用内更新找不到匹配资产，
-   Windows 用户需手动卸载旧版后安装新包；macOS DMG 与 Linux deb 在同一 Release 附旧命名副本，
-   rpm 命名已与旧版一致。
-   数据目录与登录态不受影响。
+6. 旧版用户从 Release 手动安装 Pyxidanthera。新版发布 `pyxidanthera` 安装包与更新资产，
+   首次启动可导入旧数据（§5.4）。
 
 打包前置、CI 细节、签名与系统通知要求以 `docs/PACKAGING.md` 为准，本文不重复。
 
@@ -1573,7 +1573,8 @@ Session 与 API Key 输入使用密码遮罩；翻译 Key 与同步凭据使用�
 | 0057 | 宿主与构建迁移到 MyGo（取代 0008，部分取代 0019 / 0034） | [adr/0057-mygo-host-and-build.md](adr/0057-mygo-host-and-build.md) |
 | 0058 | 模型传输与 Agent 内核改为 Go 自写（取代 0034 的框架依赖） | [adr/0058-go-llm-wire-and-agent-kernel.md](adr/0058-go-llm-wire-and-agent-kernel.md) |
 | 0059 | 应用内更新改用 mygo.Updater（取代 0040） | [adr/0059-mygo-updater.md](adr/0059-mygo-updater.md) |
-| 0060 | 凭据存储改用 MyGo Secrets 并迁移旧条目（补充 0009 / 0011） | [adr/0060-mygo-secrets-and-legacy-migration.md](adr/0060-mygo-secrets-and-legacy-migration.md) |
+| 0060 | 凭据存储改用 MyGo Secrets（旧条目迁移由 0062 调整） | [adr/0060-mygo-secrets-and-legacy-migration.md](adr/0060-mygo-secrets-and-legacy-migration.md) |
+| 0062 | 更名为 Pyxidanthera，并在首次启动时询问是否导入旧数据 | [adr/0062-pyxidanthera-brand.md](adr/0062-pyxidanthera-brand.md) |
 | 0061 | 本地图片协议限定主窗口与已登记文件 | [adr/0061-local-image-protocol-access.md](adr/0061-local-image-protocol-access.md) |
 
 ADR 按需追加，不强制一次性写完。

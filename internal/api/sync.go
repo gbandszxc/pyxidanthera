@@ -9,7 +9,7 @@ import (
 )
 
 // errSyncUnassembled 是契约桩阶段的统一返回；集成单元注入 Sync 服务后删除。
-var errSyncUnassembled = errors.New("pixiv-tool：同步服务尚未装配")
+var errSyncUnassembled = errors.New("Pyxidanthera：同步服务尚未装配")
 
 // SyncOption 配置 WebDAV 同步服务的可选依赖。
 type SyncOption func(*Sync)

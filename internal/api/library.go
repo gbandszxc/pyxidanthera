@@ -20,7 +20,7 @@ import (
 )
 
 // errLibraryUnassembled 是依赖未注入时的统一返回。
-var errLibraryUnassembled = errors.New("pixiv-tool：文库服务尚未装配")
+var errLibraryUnassembled = errors.New("Pyxidanthera：文库服务尚未装配")
 
 // notLoggedInMessage 是浏览类接口的登录守卫文案（前端以「登录」关键字识别并
 // 弹登录窗），与 Rust `NOT_LOGGED_IN` 逐字一致。

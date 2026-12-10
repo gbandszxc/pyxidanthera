@@ -4,15 +4,15 @@
 //   - dev 模式（所有平台）：锚定仓库根下的 `data` / `config`，方便开发时数据留在
 //     仓库内；仓库根由编译期写入的源码路径推断。
 //   - release + Windows：先判安装态——exe 同级存在 `Uninstall.exe`（MyGo NSIS 必写）
-//     时固定用 `%LOCALAPPDATA%\pixiv-tool`（与旧 MSI 数据目录同名，自动复用旧数据），
+//     时固定用 `%LOCALAPPDATA%\pyxidanthera`，
 //     避免 NSIS 卸载的 `RMDir /r "$INSTDIR"` 删除安装目录内的用户数据；便携 zip
-//     （无 Uninstall.exe）仍优先 exe 同级 `data` / `config`（可写时解压即用），
+//     （无 Uninstall.exe）优先用 exe 同级 `pyxidanthera/{data,config}`，
 //     不可写才回退同一固定目录。`LOCALAPPDATA` 缺失时回退 home。
-//   - release + macOS：`~/Library/Application Support/pixiv-tool/{data,config}`；
+//   - release + macOS：`~/Library/Application Support/pyxidanthera/{data,config}`；
 //     不用 exe 同级：.app bundle 签名/公证后只读，写入必失败。
 //   - release + Linux（及其它 Unix）：遵循 XDG，data 与 config 分开：
-//     `$XDG_DATA_HOME/pixiv-tool/data`（默认 `~/.local/share/pixiv-tool/data`）、
-//     `$XDG_CONFIG_HOME/pixiv-tool/config`（默认 `~/.config/pixiv-tool/config`）。
+//     `$XDG_DATA_HOME/pyxidanthera/data`（默认 `~/.local/share/pyxidanthera/data`）、
+//     `$XDG_CONFIG_HOME/pyxidanthera/config`（默认 `~/.config/pyxidanthera/config`）。
 //
 // 目录创建失败只记日志不中断——后续真正读写（DB / 设置保存）会再次失败并把错误
 // 暴露给调用方（对齐 Rust 的 eprintln 语义）。
@@ -27,7 +27,9 @@ import (
 )
 
 // AppName 是应用目录名与默认输出目录的最后一段。
-const AppName = "pixiv-tool"
+const AppName = "pyxidanthera"
+
+const legacyAppName = "pixiv-tool"
 
 // Paths 聚合应用数据/配置/日志目录，对应 Rust `AppPaths`。
 type Paths struct {
@@ -47,39 +49,62 @@ func AppPaths(dev bool) Paths {
 	if dev {
 		return devPaths(repoRoot())
 	}
-	var dataDir, configDir string
+	p := releasePaths(AppName)
+	ensureDir(p.DataDir)
+	ensureDir(p.ConfigDir)
+	ensureDir(p.LogsDir)
+	return p
+}
+
+// LegacyCandidates 返回首次启动可检查的旧版目录，计算过程中不创建目录。
+func LegacyCandidates() []Paths {
+	if runtime.GOOS != "windows" {
+		return []Paths{releasePaths(legacyAppName)}
+	}
+	localAppData := os.Getenv("LOCALAPPDATA")
+	candidates := []Paths{
+		pathsAt(exeDir()),
+		pathsAt(filepath.Join(windowsLocalRoot(localAppData, homeDir()), legacyAppName)),
+	}
+	if localAppData != "" {
+		candidates = append(candidates, pathsAt(filepath.Join(localAppData, "Programs", "Pixiv Tool")))
+	}
+	if programFiles := os.Getenv("ProgramFiles"); programFiles != "" {
+		candidates = append(candidates, pathsAt(filepath.Join(programFiles, "Pixiv Tool")))
+	}
+	return candidates
+}
+
+func releasePaths(name string) Paths {
 	switch runtime.GOOS {
 	case "windows":
-		base := windowsBaseDir(exeDir(), os.Getenv("LOCALAPPDATA"), homeDir())
-		dataDir = filepath.Join(base, "data")
-		configDir = filepath.Join(base, "config")
+		return pathsAt(windowsBaseDir(exeDir(), os.Getenv("LOCALAPPDATA"), homeDir()))
 	case "darwin":
-		root := filepath.Join(homeDir(), "Library", "Application Support", AppName)
-		dataDir = filepath.Join(root, "data")
-		configDir = filepath.Join(root, "config")
+		return pathsAt(filepath.Join(homeDir(), "Library", "Application Support", name))
 	default:
-		dataDir = filepath.Join(xdgRoot("XDG_DATA_HOME", filepath.Join(homeDir(), ".local", "share")), "data")
-		configDir = filepath.Join(xdgRoot("XDG_CONFIG_HOME", filepath.Join(homeDir(), ".config")), "config")
+		dataDir := filepath.Join(xdgRoot("XDG_DATA_HOME", filepath.Join(homeDir(), ".local", "share"), name), "data")
+		configDir := filepath.Join(xdgRoot("XDG_CONFIG_HOME", filepath.Join(homeDir(), ".config"), name), "config")
+		return Paths{DataDir: dataDir, ConfigDir: configDir, LogsDir: filepath.Join(dataDir, "logs")}
 	}
-	logsDir := filepath.Join(dataDir, "logs")
-	ensureDir(dataDir)
-	ensureDir(configDir)
-	ensureDir(logsDir)
-	return Paths{DataDir: dataDir, ConfigDir: configDir, LogsDir: logsDir}
 }
 
 // devPaths 按给定仓库根构造 dev 目录并确保存在（抽出以便测试不碰真实仓库数据）。
 func devPaths(root string) Paths {
+	p := pathsAt(root)
+	ensureDir(p.DataDir)
+	ensureDir(p.ConfigDir)
+	ensureDir(p.LogsDir)
+	return p
+}
+
+func pathsAt(root string) Paths {
 	dataDir := filepath.Join(root, "data")
 	configDir := filepath.Join(root, "config")
 	logsDir := filepath.Join(dataDir, "logs")
-	ensureDir(dataDir)
-	ensureDir(configDir)
-	ensureDir(logsDir)
 	return Paths{DataDir: dataDir, ConfigDir: configDir, LogsDir: logsDir}
 }
 
-// DefaultOutputDir 返回默认输出目录 `~/Downloads/pixiv-tool`（跨平台统一；
+// DefaultOutputDir 返回默认输出目录 `~/Downloads/pyxidanthera`（跨平台统一；
 // 用户可在设置页自改），对应 Rust `default_output_dir`。
 func DefaultOutputDir() string {
 	return filepath.Join(homeDir(), "Downloads", AppName)
@@ -204,7 +229,7 @@ func exeDir() string {
 // windowsBaseDir 实现 Windows release 的数据根判定，顺序即语义：
 //
 //  1. 安装态（exe 同级存在 `Uninstall.exe`，MyGo NSIS 必写）→ 固定目录
-//     `LOCALAPPDATA/pixiv-tool`（缺失时 home）。NSIS 默认装到
+//     `LOCALAPPDATA/pyxidanthera`（缺失时 home）。NSIS 默认装到
 //     `%LOCALAPPDATA%\Programs\...`（当前用户可写），但卸载段是
 //     `RMDir /r "$INSTDIR"`；若继续用「exe 同级可写即 portable」，用户数据会
 //     随卸载被整目录删除。固定目录与旧 MSI 版同名，自动复用既有用户数据。
@@ -222,9 +247,9 @@ func windowsBaseDirWith(exeDir string, installed bool, localAppData, home string
 	if installed {
 		return windowsFixedBase(localAppData, home)
 	}
-	// 便携态必须保持 exe 同级数据；只有真的写不进去才退回固定目录。
-	if portableDirsWritable(exeDir) {
-		return exeDir
+	portable := filepath.Join(exeDir, AppName)
+	if portableDirsWritable(portable) {
+		return portable
 	}
 	return windowsFixedBase(localAppData, home)
 }
@@ -246,11 +271,14 @@ func portableDirsWritable(exeDir string) bool {
 // windowsFixedBase 返回安装态或被卸载器覆盖风险时的固定数据根；
 // LOCALAPPDATA 缺失时回退 home（对齐旧 Rust 的 `var_os("LOCALAPPDATA").unwrap_or_else(home)`）。
 func windowsFixedBase(localAppData, home string) string {
-	base := localAppData
-	if base == "" {
-		base = home
+	return filepath.Join(windowsLocalRoot(localAppData, home), AppName)
+}
+
+func windowsLocalRoot(localAppData, home string) string {
+	if localAppData == "" {
+		return home
 	}
-	return filepath.Join(base, AppName)
+	return localAppData
 }
 
 // fileExists 判断路径是否存在（含目录）；任何 stat 失败都视为不存在。
@@ -290,9 +318,9 @@ func isRepoRoot(dir string) bool {
 }
 
 // xdgRoot 计算 XDG 根：环境变量非空时用它，否则用 fallback。
-func xdgRoot(env, fallback string) string {
+func xdgRoot(env, fallback, name string) string {
 	if value := os.Getenv(env); value != "" {
-		return filepath.Join(value, AppName)
+		return filepath.Join(value, name)
 	}
-	return filepath.Join(fallback, AppName)
+	return filepath.Join(fallback, name)
 }

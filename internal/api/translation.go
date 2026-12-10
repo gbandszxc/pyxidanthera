@@ -26,7 +26,7 @@ import (
 
 // errTranslationUnassembled 是依赖未注入时的统一返回；集成单元注入领域服务后
 // 不再出现。
-var errTranslationUnassembled = errors.New("pixiv-tool：翻译服务尚未装配")
+var errTranslationUnassembled = errors.New("Pyxidanthera：翻译服务尚未装配")
 
 // TranslationOption 配置翻译服务的可选依赖（领域服务、浏览 API、数据库等）。
 type TranslationOption func(*Translation)

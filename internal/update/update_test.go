@@ -456,7 +456,7 @@ func TestProgressTrackerThrottlesAndComputesSpeed(t *testing.T) {
 			got = append(got, p)
 			return nil
 		},
-		"pixiv-tool-1.4.0-linux-amd64.tar.gz",
+		"pyxidanthera-1.4.0-linux-amd64.tar.gz",
 	)
 	tracker.initial()
 
@@ -479,14 +479,14 @@ func TestProgressTrackerThrottlesAndComputesSpeed(t *testing.T) {
 	tracker.finish()
 
 	want := []contract.UpdateProgress{
-		{Phase: "downloading", FileName: "pixiv-tool-1.4.0-linux-amd64.tar.gz", Downloaded: 0, Total: 0, BytesPerSecond: 0},
-		{Phase: "downloading", FileName: "pixiv-tool-1.4.0-linux-amd64.tar.gz", Downloaded: 20, Total: 100, BytesPerSecond: 100},
-		{Phase: "downloading", FileName: "pixiv-tool-1.4.0-linux-amd64.tar.gz", Downloaded: 50, Total: 100, BytesPerSecond: 100},
-		{Phase: "downloading", FileName: "pixiv-tool-1.4.0-linux-amd64.tar.gz", Downloaded: 100, Total: 100, BytesPerSecond: 100},
-		{Phase: "downloading", FileName: "pixiv-tool-1.4.0-linux-amd64.tar.gz", Downloaded: 300, Total: 1000, BytesPerSecond: 150},
-		{Phase: "downloading", FileName: "pixiv-tool-1.4.0-linux-amd64.tar.gz", Downloaded: 600, Total: 1000, BytesPerSecond: 580 / 2.3},
-		{Phase: "downloading", FileName: "pixiv-tool-1.4.0-linux-amd64.tar.gz", Downloaded: 1000, Total: 1000, BytesPerSecond: 380},
-		{Phase: "downloading", FileName: "pixiv-tool-1.4.0-linux-amd64.tar.gz", Downloaded: 1000, Total: 1000, BytesPerSecond: 0},
+		{Phase: "downloading", FileName: "pyxidanthera-1.4.0-linux-amd64.tar.gz", Downloaded: 0, Total: 0, BytesPerSecond: 0},
+		{Phase: "downloading", FileName: "pyxidanthera-1.4.0-linux-amd64.tar.gz", Downloaded: 20, Total: 100, BytesPerSecond: 100},
+		{Phase: "downloading", FileName: "pyxidanthera-1.4.0-linux-amd64.tar.gz", Downloaded: 50, Total: 100, BytesPerSecond: 100},
+		{Phase: "downloading", FileName: "pyxidanthera-1.4.0-linux-amd64.tar.gz", Downloaded: 100, Total: 100, BytesPerSecond: 100},
+		{Phase: "downloading", FileName: "pyxidanthera-1.4.0-linux-amd64.tar.gz", Downloaded: 300, Total: 1000, BytesPerSecond: 150},
+		{Phase: "downloading", FileName: "pyxidanthera-1.4.0-linux-amd64.tar.gz", Downloaded: 600, Total: 1000, BytesPerSecond: 580 / 2.3},
+		{Phase: "downloading", FileName: "pyxidanthera-1.4.0-linux-amd64.tar.gz", Downloaded: 1000, Total: 1000, BytesPerSecond: 380},
+		{Phase: "downloading", FileName: "pyxidanthera-1.4.0-linux-amd64.tar.gz", Downloaded: 1000, Total: 1000, BytesPerSecond: 0},
 	}
 	if len(got) != len(want) {
 		t.Fatalf("进度条数 = %d, want %d: %+v", len(got), len(want), got)

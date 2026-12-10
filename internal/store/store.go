@@ -1,4 +1,4 @@
-// Package store 是 pixiv-tool 的 SQLite 元数据层：novels、tasks、illustrations、
+// Package store 是 Pyxidanthera 的 SQLite 元数据层：novels、tasks、illustrations、
 // browse_history 与两类搜索历史。
 //
 // 与 Rust 版 db.rs 的兼容约束（用户既有 data/app.db 必须原样可用）：

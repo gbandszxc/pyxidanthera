@@ -21,7 +21,7 @@ import (
 
 // errBrowseUnassembled 是依赖未注入时的统一返回；集成单元注入 Cookie 读取器、
 // 会话缓存与动图帧管线后不再出现。
-var errBrowseUnassembled = errors.New("pixiv-tool：浏览服务尚未装配")
+var errBrowseUnassembled = errors.New("Pyxidanthera：浏览服务尚未装配")
 
 // BrowseTokenMinter 铸造关注用 reCAPTCHA score token（生产为 *auth.Service）。
 // 抽象成接口是为了让关注编排可以在没有 WebView 的测试里离线验证。

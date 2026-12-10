@@ -15,10 +15,10 @@ const UPDATER_PUBLIC_KEY = "Lyl9YTCm7ZlYRrmcZ8AWrawLcwmtbjzUmF2NixIvG/I=";
 const updaterChangelog = process.env.MYGO_UPDATER_CHANGELOG;
 
 const config = {
-  name: "Pixiv Tool",
-  // 已发布的文件以 slug 命名；发布后不要再改，否则 Linux 更新会留下旧可执行文件。
-  slug: "pixiv-tool",
-  identifier: "com.pixivtool.desktop",
+  name: "Pyxidanthera",
+  // 新版使用独立的发行 slug 与系统标识，旧数据由首次启动导入（ADR 0062）。
+  slug: "pyxidanthera",
+  identifier: "com.pyxidanthera.desktop",
   version: "1.4.0",
   icon: "resources/icon.png",
   main: ".",

@@ -19,10 +19,10 @@ func menuTextFor(language string) menuText {
 		return menuText{
 			settings:        "Settings…",
 			checkUpdate:     "Check for Updates…",
-			quit:            "Quit Pixiv Tool",
+			quit:            "Quit Pyxidanthera",
 			edit:            "Edit",
 			updateTitle:     "Check for Updates",
-			updateLatest:    "Pixiv Tool %s is up to date.",
+			updateLatest:    "Pyxidanthera %s is up to date.",
 			updateAvailable: "Version %s is available (current %s). You can update from the account menu.",
 			updateFailed:    "Could not check for updates: %s",
 		}
@@ -30,10 +30,10 @@ func menuTextFor(language string) menuText {
 		return menuText{
 			settings:        "設定…",
 			checkUpdate:     "アップデートを確認…",
-			quit:            "Pixiv Tool を終了",
+			quit:            "Pyxidanthera を終了",
 			edit:            "編集",
 			updateTitle:     "アップデートの確認",
-			updateLatest:    "Pixiv Tool %s は最新版です。",
+			updateLatest:    "Pyxidanthera %s は最新版です。",
 			updateAvailable: "バージョン %s が利用可能です（現在 %s）。アカウントメニューから更新できます。",
 			updateFailed:    "アップデートを確認できませんでした: %s",
 		}
@@ -41,7 +41,7 @@ func menuTextFor(language string) menuText {
 		return menuText{
 			settings:        "设置…",
 			checkUpdate:     "检查更新…",
-			quit:            "退出 Pixiv Tool",
+			quit:            "退出 Pyxidanthera",
 			edit:            "编辑",
 			updateTitle:     "检查更新",
 			updateLatest:    "当前已是最新版本（%s）。",

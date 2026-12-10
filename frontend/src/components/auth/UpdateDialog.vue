@@ -130,7 +130,7 @@ function previewDownload() {
   phase.value = "downloading"; cancelling.value = false; error.value = ""; result.value = undefined;
   const total = 23_540_000;
   const fileExt = info.value.platform === "macos" ? "dmg" : info.value.platform === "linux" ? "AppImage" : "exe";
-  const fileName = `Pixiv Tool_${info.value.latest_version}_x64.${fileExt}`;
+  const fileName = `Pyxidanthera_${info.value.latest_version}_x64.${fileExt}`;
   progress.value = { phase: "downloading", file_name: fileName, downloaded: 0, total, bytes_per_second: 0 };
   const started = performance.now();
   clearPreviewTimer();

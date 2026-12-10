@@ -9,7 +9,7 @@ import (
 )
 
 // errSettingsUnassembled 是依赖未注入时的统一返回；集成单元用 WithSettingsService 装配。
-var errSettingsUnassembled = errors.New("pixiv-tool：设置服务尚未装配")
+var errSettingsUnassembled = errors.New("Pyxidanthera：设置服务尚未装配")
 
 // SettingsOption 配置设置服务的可选依赖（设置表、路径、凭据库等）。
 type SettingsOption func(*Settings)

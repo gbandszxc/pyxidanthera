@@ -2,10 +2,10 @@ package creds
 
 import "errors"
 
-// 与 Rust sync/keys.rs（SERVICE/ACCOUNT_*）和 translation_legacy.rs:18,66
-// （service "pixiv-tool"、account "novel-translation-api-key"）逐字一致的条目布局。
+// Pyxidanthera 的翻译与同步系统凭据命名空间。
+
 const (
-	SyncService = "pixiv-tool.sync"
+	SyncService = "pyxidanthera.sync"
 
 	WebDAVPasswordAccount = "webdav-password"
 	SyncPassphraseAccount = "sync-passphrase"
@@ -13,25 +13,25 @@ const (
 	// DefaultSyncPassphrase 是未设置自定义口令时派生加密密钥的内置默认值
 	// （ADR 0049）。保护强度是混淆级：可防托管方/偶然拿到文件的人直接看到明文，
 	// 不对抗拥有应用二进制的人。
-	DefaultSyncPassphrase = "pixiv-tool:default-sync-passphrase:v1"
+	DefaultSyncPassphrase = "pyxidanthera:default-sync-passphrase:v1"
 
-	TranslationService = "pixiv-tool"
+	TranslationService = "pyxidanthera"
 
 	TranslationAPIKeyAccount = "novel-translation-api-key"
 )
 
-// SyncKeys 存取同步凭据（service pixiv-tool.sync）。写入空串 = 删除条目；
+// SyncKeys 存取同步凭据（service pyxidanthera.sync）。写入空串 = 删除条目；
 // 错误文案不含凭据原文。
 type SyncKeys struct {
 	store  SecretStore
 	legacy legacyStore
 }
 
-// NewSyncKeys 使用 mygo.Secrets 的 pixiv-tool.sync service，并启用旧 keyring
+// NewSyncKeys 使用 mygo.Secrets 的 pyxidanthera.sync service，并启用旧 keyring
 // 布局的一次性迁移。
 func NewSyncKeys() *SyncKeys { return NewSyncKeysWith(newMyGoStore(SyncService)) }
 
-// NewSyncKeysWith 使用注入的 SecretStore（必须已绑定 pixiv-tool.sync）。服务名
+// NewSyncKeysWith 使用注入的 SecretStore（必须已绑定 pyxidanthera.sync）。服务名
 // 由调用方注入，但旧布局迁移必须同样启用：集成装配正是走这条路径，关闭迁移
 // 会让已存的 WebDAV 密码 / 同步口令被误判为未配置。
 func NewSyncKeysWith(store SecretStore) *SyncKeys {
@@ -67,20 +67,20 @@ func (k *SyncKeys) Write(account, value string) error {
 	return nil
 }
 
-// TranslationKey 存取翻译 API Key（service pixiv-tool，account
+// TranslationKey 存取翻译 API Key（service pyxidanthera，account
 // novel-translation-api-key）。语义与同步凭据一致：空串写入 = 删除。
 type TranslationKey struct {
 	store  SecretStore
 	legacy legacyStore
 }
 
-// NewTranslationKey 使用 mygo.Secrets 的 pixiv-tool service，并启用旧 keyring
+// NewTranslationKey 使用 mygo.Secrets 的 pyxidanthera service，并启用旧 keyring
 // 布局的一次性迁移。
 func NewTranslationKey() *TranslationKey {
 	return NewTranslationKeyWith(newMyGoStore(TranslationService))
 }
 
-// NewTranslationKeyWith 使用注入的 SecretStore（必须已绑定 pixiv-tool）。服务名
+// NewTranslationKeyWith 使用注入的 SecretStore（必须已绑定 pyxidanthera）。服务名
 // 由调用方注入，但旧布局迁移必须同样启用：集成装配正是走这条路径，关闭迁移
 // 会让已存的翻译 API Key 显示为未设置。
 func NewTranslationKeyWith(store SecretStore) *TranslationKey {

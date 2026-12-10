@@ -13,7 +13,7 @@ import (
 // 与 Rust cookies.rs 保持一致的 service / account；多账号条目在此基础上派生
 // u-<user_id> 与 <account>.pN。
 const (
-	CookiesService = "pixiv-tool.cookies"
+	CookiesService = "pyxidanthera.cookies"
 	CookiesAccount = "default"
 
 	shardHeaderVersion = 2
@@ -36,7 +36,7 @@ var (
 )
 
 // CookieStore 是单个 keyring 条目的登录态存取器（service 固定为
-// pixiv-tool.cookies，account 为 default 或 u-<user_id>）。
+// pyxidanthera.cookies，account 为 default 或 u-<user_id>）。
 //
 // 内存缓存与 Rust 一致：macOS 钥匙串首次读取会弹授权框，每个实例每进程只允许
 // 一次真实读取；Save/Clear 同步更新缓存。多账号管理器按条目复用同一实例。
@@ -54,7 +54,7 @@ type CookieStore struct {
 	knownParts bool
 }
 
-// NewCookieStore 返回默认条目的登录态存取器（service pixiv-tool.cookies、
+// NewCookieStore 返回默认条目的登录态存取器（service pyxidanthera.cookies、
 // account default）。
 func NewCookieStore() *CookieStore {
 	return newCookieStore(newMyGoStore(CookiesService), CookiesService, CookiesAccount, platformLegacy{})
@@ -67,7 +67,7 @@ func NewCookieStoreForAccount(account string) *CookieStore {
 }
 
 // NewCookieStoreWith 用注入的 SecretStore 构造默认条目存取器，service 必须
-// 已绑定为 pixiv-tool.cookies，并启用旧 keyring 布局的一次性迁移（集成装配
+// 已绑定为 pyxidanthera.cookies，并启用旧 keyring 布局的一次性迁移（集成装配
 // 正是走注入路径）。
 func NewCookieStoreWith(store SecretStore) *CookieStore {
 	return newCookieStore(store, CookiesService, CookiesAccount, platformLegacy{})

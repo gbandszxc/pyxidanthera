@@ -67,7 +67,7 @@ export interface SyncStatus {
 }
 
 /** 下载导入历史后广播：浏览历史页监听后回到第 1 页重拉（同维护清理事件模式）。 */
-export const HISTORY_RESTORED_EVENT = "pixiv-tool:history-restored";
+export const HISTORY_RESTORED_EVENT = "pyxi:history-restored";
 
 /** 前端 camelCase 草稿 → 生成客户端要求的 snake_case 覆盖对象；未提供的键省略（= 沿用已保存值）。 */
 function toOverride(config?: SyncConfig): SyncConfigOverridePayload | null {

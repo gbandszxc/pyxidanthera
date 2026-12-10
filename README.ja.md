@@ -1,8 +1,8 @@
 <div align="center">
 
-<img src="resources/icon.png" width="128" alt="pixiv-tool アイコン" />
+<img src="resources/icon.png" width="128" alt="Pyxidanthera アイコン" />
 
-# pixiv-tool
+# Pyxidanthera (Pyxi)
 
 [![Version](https://img.shields.io/github/v/release/gbandszxc/pixiv-tool?label=version)](../../releases)
 ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey)
@@ -16,7 +16,7 @@
 
 ---
 
-pixiv-tool は PC 向けのクロスプラットフォームなサードパーティ Pixiv クライアントです。イラスト・漫画・小説の閲覧と一括ダウンロードに加え、こだわりを持って設計した小説・漫画リーダーや、AI による小説まるごと翻訳といった機能を備えています。
+Pyxidanthera は PC 向けのクロスプラットフォームなサードパーティ Pixiv クライアントです。イラスト・漫画・小説の閲覧と一括ダウンロードに加え、こだわりを持って設計した小説・漫画リーダーや、AI による小説まるごと翻訳といった機能を備えています。
 
 ## 開発の経緯
 
@@ -75,7 +75,7 @@ pixiv の読み取り専用コンテンツを独自 UI で表示し、日々の�
 
 > 動作要件：Windows 10 / 11（WebView2 Runtime が必要。Windows 11 には同梱）；macOS 12 以降；Linux は GTK 4.14+ と WebKitGTK 6.0 が必要です（Ubuntu / Debian：`sudo apt install libwebkitgtk-6.0-4`）。Linux のログイン機能は実機での検証がまだです。
 
-> **旧版からのアップグレード**：以前の Windows 版（Tauri ビルド）は MSI で配布していたため、EXE インストーラーのみを提供する新版へは自動更新できません。「設定 → アプリ」で旧版をアンインストールしてから、新しいインストーラーを実行してください。データディレクトリとログイン状態はそのまま引き継がれるため、移行作業は不要です。アプリ内アップデートは署名付き差分に変わり、再起動で適用されます（外部インストーラーは起動しません）。macOS / Linux では旧アセット名のインストーラーも Release に残しているため、上書きインストールできます。
+> **旧版からのアップグレード**：旧版を終了し、Release から Pyxidanthera をインストールしてください。初回起動時に旧データが見つかった場合は、設定・履歴・翻訳を一括でコピーできます。取り込みを確認してから旧版をアンインストールしてください。新版では再ログインし、API キーや同期の資格情報を再入力してください。
 
 ## 🔨 ソースからビルド
 
@@ -112,13 +112,13 @@ MyGo 1.0 の単一プロセス構成：Go 1.27 バックエンドと Vue 3 / Typ
 
 | プラットフォーム | データ / 設定 |
 |---|---|
-| Windows インストール版 | `%LOCALAPPDATA%\pixiv-tool\{data,config}` |
-| Windows ポータブル版（zip） | 実行ファイルと同じ階層の `data` / `config` |
-| macOS | `~/Library/Application Support/pixiv-tool/{data,config}` |
-| Linux | `$XDG_DATA_HOME/pixiv-tool/data`、`$XDG_CONFIG_HOME/pixiv-tool/config` |
+| Windows インストール版 | `%LOCALAPPDATA%\pyxidanthera\{data,config}` |
+| Windows ポータブル版（zip） | `<exe>/pyxidanthera/{data,config}` |
+| macOS | `~/Library/Application Support/pyxidanthera/{data,config}` |
+| Linux | `$XDG_DATA_HOME/pyxidanthera/data`、`$XDG_CONFIG_HOME/pyxidanthera/config` |
 | 開発モード | リポジトリ直下の `data/`、`config/` |
 
-ログイン状態・翻訳 API キー・WebDAV パスワード・同期パスフレーズは OS の資格情報ストアにのみ保存され、データベースや設定ファイルには書き込まれません。アップグレード時は旧データディレクトリとシステム資格情報ストアの旧エントリがそのまま引き継がれます（Windows はどちらも `%LOCALAPPDATA%\pixiv-tool` のため、コピーは不要です）。アプリ内アップデートとインストール版のアンインストールでは、このデータは削除されません。
+ログイン状態、翻訳 API キー、WebDAV パスワード、同期パスフレーズは OS の資格情報ストアに保存されます。アプリ内アップデートやアンインストール後もデータディレクトリは残ります。
 
 ## 📚 ドキュメント
 

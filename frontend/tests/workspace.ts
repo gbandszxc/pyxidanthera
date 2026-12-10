@@ -126,9 +126,9 @@ stop(); await settle(); assert(stub.listenerCount('task:progress')===0 && stub.l
 document.querySelector<HTMLElement>('.list-refresh')!.click(); await waitFor(()=>!!document.querySelector('.work-card'));
   panel.reset(); assert(panel.drafts.novel.sourceId==='' && panel.drafts.illustration.sourceId==='' && !panel.visible,'账号重置清空两类草稿');
   tasks.tasks=[]; tasks.syncFailed=false;
-  window.dispatchEvent(new CustomEvent('pixiv-tool:image-fullscreen',{detail:true})); await settle();
+  window.dispatchEvent(new CustomEvent('pyxi:image-fullscreen',{detail:true})); await settle();
   assert(getComputedStyle(document.querySelector('.download-status')!).display==='none' && getComputedStyle(document.querySelector('.search-fab')!).display==='none','全屏看图隐藏全局状态栏和搜索');
-  window.dispatchEvent(new CustomEvent('pixiv-tool:image-fullscreen',{detail:false})); await settle();
+  window.dispatchEvent(new CustomEvent('pyxi:image-fullscreen',{detail:false})); await settle();
   panel.open({form:'novel',sourceType:'single',sourceId:9000005}); await settle();
   const output=document.querySelector<HTMLOutputElement>('#workspace-result')!;
   output.value='PASS：四入口、返填与草稿、缓存返回、详情复用、搜索、旧链接、后台任务事件与轮询、失败与重复提交'; output.dataset.result='pass';

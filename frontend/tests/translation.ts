@@ -487,7 +487,7 @@ async function run() {
 
   // ===== 缓存清理：译文与任务状态一起失效 =====
   await openPanel();
-  window.dispatchEvent(new Event("pixiv-tool:translation-cache-cleared")); await settle();
+  window.dispatchEvent(new Event("pyxi:translation-cache-cleared")); await settle();
   assert(!host.querySelector(".translated-text"), "缓存清理后译文失效");
   assert(status().includes("尚未翻译"), `缓存清理后状态回到未翻译（实际：${status()}）`);
   assert(store.jobs.size === 0 && store.activeJobs.length === 0, "缓存清理后不保留幽灵任务");
@@ -567,7 +567,7 @@ async function run() {
   await toService();
   await input("translation-url", "https://example.com/v1"); await input("translation-model", "test-model"); await input("translation-key", "test-only-key");
   let saveNotice = "";
-  window.addEventListener("pixiv-tool:notify", event => { saveNotice = String((event as CustomEvent).detail); }, { once: true });
+  window.addEventListener("pyxi:notify", event => { saveNotice = String((event as CustomEvent).detail); }, { once: true });
   assert(panel.hasUnsaved(), "敏感草稿进入脏检查");
   const savedOk = await panel.save();
   assert(savedOk, `合法配置保存（notify=${JSON.stringify(saveNotice)} extra=${panelHost.querySelector("#translation-agent-extra")?.hasAttribute("error")}）`);
@@ -703,7 +703,7 @@ async function run() {
 
   // 阅读器停在「已完成 + 双语」态，供人工视觉验收。
   startMode = "ok";
-  window.dispatchEvent(new Event("pixiv-tool:translation-cache-cleared")); await settle();
+  window.dispatchEvent(new Event("pyxi:translation-cache-cleared")); await settle();
   if (!job) job = newJob();
   job = { ...job, state: "completed", phase: "publish", counts: { pages: 2, chunks: 3, translated: 3, reviewed: 3, needs_repair: 0, terms: 4 }, usage: { input: 20000, output: 5000, total: 25000 } };
   result = {

@@ -12,7 +12,7 @@ import (
 )
 
 // errSaucenaoUnassembled 是领域服务未注入时的统一返回。
-var errSaucenaoUnassembled = errors.New("pixiv-tool：SauceNAO服务尚未装配")
+var errSaucenaoUnassembled = errors.New("Pyxidanthera：SauceNAO服务尚未装配")
 
 // SaucenaoOption 配置 SauceNAO 服务的可选依赖。
 type SaucenaoOption func(*Saucenao)

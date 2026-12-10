@@ -1,8 +1,8 @@
 <div align="center">
 
-<img src="resources/icon.png" width="128" alt="pixiv-tool icon" />
+<img src="resources/icon.png" width="128" alt="Pyxidanthera icon" />
 
-# pixiv-tool
+# Pyxidanthera (Pyxi)
 
 [![Version](https://img.shields.io/github/v/release/gbandszxc/pixiv-tool?label=version)](../../releases)
 ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey)
@@ -16,7 +16,7 @@
 
 ---
 
-pixiv-tool is a cross-platform desktop client for Pixiv. It covers everyday browsing of illustrations, manga, and novels, batch-downloads them for offline reading, and rounds it out with purpose-built readers for novels and manga — plus AI-powered whole-novel translation.
+Pyxidanthera is a cross-platform desktop client for Pixiv. It covers everyday browsing of illustrations, manga, and novels, batch-downloads them for offline reading, and rounds it out with purpose-built readers for novels and manga — plus AI-powered whole-novel translation.
 
 ## Why this exists
 
@@ -75,7 +75,7 @@ Grab the installer for your platform from [Releases](../../releases):
 
 > Requirements: Windows 10 / 11 (WebView2 Runtime; included in Windows 11); macOS 12 or later; Linux needs GTK 4.14+ and WebKitGTK 6.0 (Ubuntu / Debian: `sudo apt install libwebkitgtk-6.0-4`). The Linux login flow has not been verified on real hardware.
 
-> **Upgrading from older builds**: the previous Windows release (built with Tauri) shipped an MSI, while this build only provides an EXE installer, so the old version cannot update itself. Uninstall the old version in Settings → Apps, then run the new installer. Your data directory and login state are reused as-is, so nothing needs migrating. In-app updates now use signed deltas and apply on restart instead of running an external installer. On macOS / Linux the old asset names are still published in each release, so the new package can be installed over the old one.
+> **Upgrading from older builds**: Quit the old app and install Pyxidanthera from Releases. If Pyxidanthera finds old data on first launch, you can copy your settings, history and translations. Confirm the import before uninstalling the old app. Sign in again and re-enter API keys and sync credentials in Pyxidanthera.
 
 ## 🔨 Building from source
 
@@ -112,13 +112,13 @@ Architecture details, the data model, and binding contracts aren't repeated here
 
 | Platform | Data / config |
 |---|---|
-| Windows installed build | `%LOCALAPPDATA%\pixiv-tool\{data,config}` |
-| Windows portable build (zip) | `data` / `config` next to the executable |
-| macOS | `~/Library/Application Support/pixiv-tool/{data,config}` |
-| Linux | `$XDG_DATA_HOME/pixiv-tool/data`, `$XDG_CONFIG_HOME/pixiv-tool/config` |
+| Windows installed build | `%LOCALAPPDATA%\pyxidanthera\{data,config}` |
+| Windows portable build (zip) | `<exe>/pyxidanthera/{data,config}` |
+| macOS | `~/Library/Application Support/pyxidanthera/{data,config}` |
+| Linux | `$XDG_DATA_HOME/pyxidanthera/data`, `$XDG_CONFIG_HOME/pyxidanthera/config` |
 | Development | `data/` and `config/` in the repository root |
 
-Login state, translation API keys, WebDAV passwords, and sync passphrases are stored only in the OS credential store — never in the database or config files. On upgrade, the legacy data directory and the entries in the system credential store are reused in place (both are `%LOCALAPPDATA%\pixiv-tool` on Windows, so nothing needs copying). In-app updates and uninstalling the installed build never delete this data.
+Login state, translation API keys, WebDAV passwords and sync passphrases are stored in the OS credential store. Your data directory is kept by in-app updates and the uninstaller.
 
 ## 📚 Documentation
 

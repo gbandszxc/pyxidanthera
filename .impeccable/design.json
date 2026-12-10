@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "generatedAt": "2026-10-25T00:00:00+08:00",
-  "title": "Design System: Pixiv Tool",
+  "title": "Design System: Pyxidanthera",
   "extensions": {
     "colorMeta": {
       "primary": { "role": "primary", "displayName": "M3 Primary", "canonical": "#006EAF", "tonalRamp": ["#CFE5FF", "#006EAF", "#005B91"] },

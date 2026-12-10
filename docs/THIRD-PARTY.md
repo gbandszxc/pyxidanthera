@@ -128,7 +128,7 @@ go mod download
 ls "$(go env GOMODCACHE)/github.com/bogdanfinn/tls-client@v1.18.1"
 
 # 构建产物中记录的模块版本
-go version -m build/<os>-<arch>/pixiv-tool
+go version -m build/<os>-<arch>/pyxidanthera
 ```
 
 发布新版本时，如新增或升级依赖，请同批更新本页的版本号与许可证列；许可证发生变化

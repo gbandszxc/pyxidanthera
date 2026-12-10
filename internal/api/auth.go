@@ -11,7 +11,7 @@ import (
 )
 
 // errAuthUnassembled 是依赖未注入时的统一返回；集成单元通过 WithAuthService 装配。
-var errAuthUnassembled = errors.New("pixiv-tool：认证服务尚未装配")
+var errAuthUnassembled = errors.New("Pyxidanthera：认证服务尚未装配")
 
 // AuthOption 配置认证服务。
 type AuthOption func(*Auth)

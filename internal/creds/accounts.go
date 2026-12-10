@@ -104,14 +104,14 @@ type AccountManager struct {
 	indexMu sync.Mutex
 }
 
-// NewAccountManager 使用 mygo.Secrets 的 pixiv-tool.cookies service 存取账号凭据，
+// NewAccountManager 使用 mygo.Secrets 的 pyxidanthera.cookies service 存取账号凭据，
 // 并启用旧 keyring 布局的一次性迁移。
 func NewAccountManager(configDir string) *AccountManager {
 	return newAccountManager(configDir, newMyGoStore(CookiesService), platformLegacy{})
 }
 
 // NewAccountManagerWith 使用注入的 SecretStore（必须已绑定
-// pixiv-tool.cookies），并启用旧 keyring 布局的一次性迁移。
+// pyxidanthera.cookies），并启用旧 keyring 布局的一次性迁移。
 func NewAccountManagerWith(configDir string, store SecretStore) *AccountManager {
 	return newAccountManager(configDir, store, platformLegacy{})
 }

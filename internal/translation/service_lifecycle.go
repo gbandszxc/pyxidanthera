@@ -97,7 +97,7 @@ func blankService() *TranslationService {
 }
 
 // errServiceUnassembled 是未装配占位；`internal/api` 的桩阶段也返回同义文案。
-var errServiceUnassembled = errors.New("pixiv-tool：翻译服务尚未装配")
+var errServiceUnassembled = errors.New("Pyxidanthera：翻译服务尚未装配")
 
 // SetDiagnostic 打开 / 关闭会话级详细诊断，返回生效后的状态。
 //

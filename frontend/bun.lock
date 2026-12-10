@@ -3,7 +3,7 @@
   "configVersion": 1,
   "workspaces": {
     "": {
-      "name": "pixiv-tool-frontend",
+      "name": "pyxi-frontend",
       "dependencies": {
         "@material/web": "^2.5.0",
         "mygo-runtime": "1.0.0-beta.7",

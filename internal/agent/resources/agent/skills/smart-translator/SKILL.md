@@ -8,7 +8,7 @@ resource_id: skill:smart-translator
 
 ## 1. 适用范围
 
-本 skill 用于 pixiv-tool 的整篇小说翻译 Job。任务单位是一篇 Pixiv 小说作品的全部阅读页；系列中的其他作品各自独立。
+本 skill 用于 Pyxidanthera 的整篇小说翻译 Job。任务单位是一篇 Pixiv 小说作品的全部阅读页；系列中的其他作品各自独立。
 
 - 不提供通用聊天翻译路径。即使作品很短，也必须完成 Pass 0、Pass 1、Pass 2、Pass 3、整体复核与发布校验。
 - 原文由运行层注册，不读取本机文件，不访问网络，不调用外部进程。

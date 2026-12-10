@@ -204,7 +204,7 @@ const historyStore = useHistoryStore();
 const router = useRouter();
 
 const viewMode = ref<"list" | "grid">(
-  (localStorage.getItem("pixiv-tool-history-view-mode") as "list" | "grid") || "grid"
+  (localStorage.getItem("pyxi-history-view-mode") as "list" | "grid") || "grid"
 );
 const pageSizeTier = ref<0 | 1 | 2>(
   historyStore.pageSize <= 30 ? 0 : historyStore.pageSize <= 65 ? 1 : 2
@@ -217,7 +217,7 @@ function setViewMode(mode: "list" | "grid") {
   if (mode === viewMode.value) return;
   const prevSize = historyStore.pageSize;
   viewMode.value = mode;
-  localStorage.setItem("pixiv-tool-history-view-mode", mode);
+  localStorage.setItem("pyxi-history-view-mode", mode);
   const nextSize = pageSizes.value[pageSizeTier.value];
   if (nextSize !== prevSize) {
     const startIdx = (historyStore.page - 1) * prevSize;

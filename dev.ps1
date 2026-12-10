@@ -131,7 +131,7 @@ function Get-FrontendProcess {
     } catch {
         throw "$mismatch Probe failed: $($_.Exception.Message)"
     }
-    if ($manifest.name -ne 'pixiv-tool-frontend') {
+    if ($manifest.name -ne 'pyxi-frontend') {
         throw $mismatch
     }
     return $process

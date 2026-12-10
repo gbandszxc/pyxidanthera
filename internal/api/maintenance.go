@@ -18,7 +18,7 @@ import (
 )
 
 // errMaintenanceUnassembled 是依赖未注入时的统一返回；集成单元用 WithMaintenancePaths 装配。
-var errMaintenanceUnassembled = errors.New("pixiv-tool：维护服务尚未装配")
+var errMaintenanceUnassembled = errors.New("Pyxidanthera：维护服务尚未装配")
 
 // TranslationCacheGate 是翻译缓存清理的并发门（由集成单元把翻译服务适配到本接口）。
 //

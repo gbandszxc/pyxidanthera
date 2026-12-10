@@ -1,5 +1,5 @@
 ---
-name: Pixiv Tool
+name: Pyxidanthera
 description: Material 3 Web styled local workspace for Pixiv novel and illustration tasks.
 colors:
   primary: "#006EAF"
@@ -69,11 +69,11 @@ components:
     rounded: "{rounded.navigation}"
 ---
 
-# Design System: Pixiv Tool
+# Design System: Pyxidanthera
 
 ## Overview
 
-Pixiv Tool 是一款以任务完成为中心的本地桌面工具。当前界面采用 Material 3 Web 的组件与颜色角色：浅色页面使用冷调 surface，surface container 用于侧栏、卡片和表格；primary 只强调可执行操作、选中导航与相关标签。它不使用营销式视觉或装饰性渐变。
+Pyxidanthera 是一款以任务完成为中心的本地桌面工具。当前界面采用 Material 3 Web 的组件与颜色角色：浅色页面使用冷调 surface，surface container 用于侧栏、卡片和表格；primary 只强调可执行操作、选中导航与相关标签。它不使用营销式视觉或装饰性渐变。
 
 **The Material Role Rule.** 页面优先使用 `--md-sys-color-*` 角色和其 `--surface`、`--ink` 别名；不要重新引入旧的 Pixiv 蓝色 token 或把颜色字面值散落为新的视觉系统。
 
@@ -102,7 +102,7 @@ Pixiv Tool 是一款以任务完成为中心的本地桌面工具。当前界面
 
 ## Layout
 
-应用外壳是全高双列 grid，恒为视口高（行高钉 100vh、`overflow: hidden`）：默认侧栏 256px，折叠后 72px，主内容占余宽且是主要滚动容器（下载面板独立滚动）（`overflow-y: auto`），长内容不会把侧栏拉长。侧栏头部行高 72px，含 logo、标题与收起按钮（折叠态仅留居中的展开按钮），头部行内距 `0 12px 0 20px`（20px 为 logo 呼吸距，属刻意值）；导航项最小高 48px、`margin: 2px 12px`（相邻胶囊上下全距 4px，属刻意值），圆角胶囊宽度扣除左右各 12px，窗口高度不足时导航区自身滚动。普通主内容的内边距为 24px；内容列（`.page-view`）在窗口宽高比 ≤16:9 时不设上限、铺满可用宽度（列表与网格自适应向右补满，不设每行条数上限），只有比 16:9 更宽的超宽窗口才按「视口高 × 16/9」封顶并居中；下载表单由非模态布局面板承载，设置表单承载于模态设置弹窗（宽 `min(840px, 94vw)`，左分组栏 + 右字段区，字段直排、不用表单卡容器）。
+应用外壳是全高双列 grid，恒为视口高（行高钉 100vh、`overflow: hidden`）：默认侧栏 256px，折叠后 72px，主内容占余宽且是主要滚动容器（下载面板独立滚动）（`overflow-y: auto`），长内容不会把侧栏拉长。侧栏头部行高 72px，含应用图标、简称 Pyxi 与收起按钮（折叠态仅留居中的展开按钮），头部行内距 `0 12px 0 20px`（20px 为 logo 呼吸距，属刻意值）；导航项最小高 48px、`margin: 2px 12px`（相邻胶囊上下全距 4px，属刻意值），圆角胶囊宽度扣除左右各 12px，窗口高度不足时导航区自身滚动。普通主内容的内边距为 24px；内容列（`.page-view`）在窗口宽高比 ≤16:9 时不设上限、铺满可用宽度（列表与网格自适应向右补满，不设每行条数上限），只有比 16:9 更宽的超宽窗口才按「视口高 × 16/9」封顶并居中；下载表单由非模态布局面板承载，设置表单承载于模态设置弹窗（宽 `min(840px, 94vw)`，左分组栏 + 右字段区，字段直排、不用表单卡容器）。
 
 **The Portrait Maximized Layout Rule.** 桌面一横一竖双屏、竖屏作漫画 / 小说消费端：参考尺寸 Windows 27" 1440×2560 @125% → 逻辑 **1152×2048**（Mac 1152×2048 HiDPI 按逻辑点理解），横屏基准 **1200×800**。**仅窗口最大化 + 逻辑宽高比 < 0.8 + 逻辑高度 ≥ 900** 时启用竖屏专用布局；退出滞回为比例 ≥ 0.88 或高度 < 820，监听 resize / move / DPI 变化重算，**非最大化窗口沿用横屏布局**，不按设备物理方向硬判定。该场景自动把侧栏折叠为既有 **72px rail**（只显示图标、账号底栏只留头像），用户手动折叠 / 展开可覆盖自动决策且**不持久化**；复用 `App.vue` 的 `captureLayout/restoreLayout` 保滚动锚点。页面规则目标（形态由实现自裁、不写死数值）：详情页由左右分栏改上下堆叠、小说阅读器正文限宽居中、全屏看图竖屏默认单页 / 按高度适配 / 关闭双图（会话内偏好不覆盖）、历史表格竖屏默认宫格（用户显式选择优先）、下载面板与翻译浮窗改为不遮挡内容的可收起形态；宫格 `@container` 列数档位与触屏 `@media (hover:none)` 沿用不改。
 

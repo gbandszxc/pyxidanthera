@@ -1,6 +1,6 @@
 import type { BrowseWorkItem } from "../api/browse";
 
-const PREFIX = "pixiv-tool-home-v1:";
+const PREFIX = "pyxi-home-v1:";
 const MAX_ITEMS = 120;
 const MAX_AGE_MS = 24 * 60 * 60 * 1000;
 

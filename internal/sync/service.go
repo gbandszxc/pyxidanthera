@@ -43,7 +43,7 @@ func WithAccounts(accounts *creds.AccountManager) Option {
 	return func(s *Service) { s.accounts = accounts }
 }
 
-// WithCookieStore 注入当前账号的默认登录态镜像（`pixiv-tool.cookies/default`）。
+// WithCookieStore 注入当前账号的默认登录态镜像（`pyxidanthera.cookies/default`）。
 func WithCookieStore(cookies *creds.CookieStore) Option {
 	return func(s *Service) { s.cookies = cookies }
 }

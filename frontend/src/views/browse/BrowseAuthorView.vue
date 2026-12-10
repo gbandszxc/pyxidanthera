@@ -161,7 +161,7 @@ watch(profile, async () => {
 // ===== 排序偏好（localStorage，跨会话记忆；不写 settings.json）=====
 
 /** 与生产默认一致：desc = 时间倒序（最新在前）。 */
-const ORDER_STORAGE_KEY = "pixiv-tool-author-order";
+const ORDER_STORAGE_KEY = "pyxi-author-order";
 
 function loadOrder(): WorkOrder {
   try {

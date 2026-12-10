@@ -1,8 +1,8 @@
 <div align="center">
 
-<img src="resources/icon.png" width="128" alt="pixiv-tool 图标" />
+<img src="resources/icon.png" width="128" alt="Pyxidanthera 图标" />
 
-# pixiv-tool
+# Pyxidanthera (Pyxi)
 
 [![Version](https://img.shields.io/github/v/release/gbandszxc/pixiv-tool?label=version)](../../releases)
 ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey)
@@ -16,7 +16,7 @@
 
 ---
 
-pixiv-tool 是一款跨平台 PC 端第三方 Pixiv 客户端。支持插画、漫画、小说的浏览与批量下载，同时精心设计了小说与漫画模式的阅读器，并加入大模型小说翻译等高级功能。
+Pyxidanthera 是一款跨平台 PC 端第三方 Pixiv 客户端。支持插画、漫画、小说的浏览与批量下载，同时精心设计了小说与漫画模式的阅读器，并加入大模型小说翻译等高级功能。
 
 ## 项目来源
 
@@ -77,7 +77,7 @@ pixiv-tool 是一款跨平台 PC 端第三方 Pixiv 客户端。支持插画、�
 
 > 系统要求：Windows 10 / 11（需要 WebView2 Runtime，Windows 11 已内置）；macOS 12 或更高版本；Linux 需要 GTK 4.14+ 与 WebKitGTK 6.0（Ubuntu / Debian：`sudo apt install libwebkitgtk-6.0-4`）。Linux 的登录流程尚未实机验证。
 
-> **从旧版升级**：Windows 旧版（Tauri 构建）使用 MSI 安装包，新版只提供 EXE 安装程序，旧版无法自动更新到新版；请先在「设置 → 应用」卸载旧版，再运行新版安装程序。旧版的数据目录与登录态会被新版直接沿用，无需迁移；应用内更新从本版本起改为签名增量，下载后重启生效，不再调用外部安装程序。macOS / Linux 的旧命名安装包在 Release 中保留副本，可直接覆盖安装。
+> **从旧版升级**：请先退出旧版，再从 Release 安装 Pyxidanthera。首次启动检测到旧数据时，可选择一键复制设置、历史记录和译文。确认导入后再卸载旧版。新版使用独立的系统凭据项，需重新登录并填写 API Key 和同步凭据。
 
 ## 🔨 从源码构建
 
@@ -114,13 +114,13 @@ MyGo 1.0 单进程应用：Go 1.27 后端与 Vue 3 / TypeScript / @material/web 
 
 | 平台 | 数据 / 配置 |
 |---|---|
-| Windows 安装版 | `%LOCALAPPDATA%\pixiv-tool\{data,config}` |
-| Windows 便携版（zip） | 可执行文件同级 `data` / `config` |
-| macOS | `~/Library/Application Support/pixiv-tool/{data,config}` |
-| Linux | `$XDG_DATA_HOME/pixiv-tool/data`、`$XDG_CONFIG_HOME/pixiv-tool/config` |
+| Windows 安装版 | `%LOCALAPPDATA%\pyxidanthera\{data,config}` |
+| Windows 便携版（zip） | `<exe>/pyxidanthera/{data,config}` |
+| macOS | `~/Library/Application Support/pyxidanthera/{data,config}` |
+| Linux | `$XDG_DATA_HOME/pyxidanthera/data`、`$XDG_CONFIG_HOME/pyxidanthera/config` |
 | 开发模式 | 仓库根 `data/`、`config/` |
 
-登录态、翻译 API Key、WebDAV 密码与同步口令只保存在系统凭据存储，不写入数据库或配置文件。从旧版升级时，旧数据目录与系统凭据库条目会被直接沿用（Windows 均为 `%LOCALAPPDATA%\pixiv-tool`，无需复制）；应用内更新与安装版卸载都不会删除数据。
+登录态、翻译 API Key、WebDAV 密码与同步口令保存在系统凭据库中。卸载 Pyxidanthera 或应用内更新时，用户数据目录会保留。
 
 ## 📚 文档
 

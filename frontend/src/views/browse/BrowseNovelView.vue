@@ -285,7 +285,7 @@ watch(
 );
 
 onMounted(() => {
-  window.addEventListener("pixiv-tool:translation-cache-cleared", onTranslationCacheCleared);
+  window.addEventListener("pyxi:translation-cache-cleared", onTranslationCacheCleared);
 });
 
 const restricted = computed(() => item.value?.x_restrict === 1 || item.value?.x_restrict === 2);

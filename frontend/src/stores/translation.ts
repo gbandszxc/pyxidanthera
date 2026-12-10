@@ -322,7 +322,7 @@ export const useTranslationStore = defineStore("translation", () => {
       await refreshJobs(startedAt).catch(() => {});
       if (typeof window !== "undefined" && !cacheClearBound) {
         cacheClearBound = true;
-        window.addEventListener("pixiv-tool:translation-cache-cleared", reset);
+        window.addEventListener("pyxi:translation-cache-cleared", reset);
       }
       if (typeof document !== "undefined" && !visibilityBound) {
         visibilityBound = true;

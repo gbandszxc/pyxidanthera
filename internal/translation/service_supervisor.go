@@ -212,4 +212,4 @@ func logJob(ctx *JobContext, role string, phase agent.Phase, chunk, event string
 func agentLogInfo(message string) { slog.Info(message) }
 
 // errServiceNil 是零值服务调用时的统一错误。
-var errServiceNil = errors.New("pixiv-tool：翻译服务尚未装配")
+var errServiceNil = errors.New("Pyxidanthera：翻译服务尚未装配")

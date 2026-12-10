@@ -163,7 +163,7 @@ func (h *Host) installQuitHook() {
 // 必须在 App.WhenReady 回调中调用；返回的窗口用于事件目标注入。
 func (h *Host) CreateMainWindow() *mygo.Window {
 	options := mygo.WindowOptions{
-		Title:     "Pixiv Tool",
+		Title:     "Pyxidanthera",
 		Width:     1200,
 		Height:    800,
 		MinWidth:  960,
@@ -179,7 +179,7 @@ func (h *Host) CreateMainWindow() *mygo.Window {
 		}
 	})
 	if page := window.Page(); page != nil {
-		// 页面 <title> 是 pixiv-tool；窗口标题固定为产品名。
+		// 窗口标题固定为产品全名。
 		page.OnPageTitleUpdated(func(event *mygo.TitleEvent) {
 			event.PreventDefault()
 		})
@@ -195,7 +195,7 @@ func (h *Host) CreateMainWindow() *mygo.Window {
 		h.window.CompareAndSwap(window, nil)
 	})
 	h.window.Store(window)
-	slog.Info("主窗口已创建", "title", "Pixiv Tool")
+	slog.Info("主窗口已创建", "title", "Pyxidanthera")
 	return window
 }
 
@@ -297,7 +297,7 @@ func (h *Host) installMenu() {
 	text := menuTextFor(h.settingsLanguage())
 	appMenu := mygo.NewMenu([]*mygo.MenuItem{
 		{
-			Label: "Pixiv Tool",
+			Label: "Pyxidanthera",
 			Submenu: []*mygo.MenuItem{
 				{ID: "app-settings", Label: text.settings, Click: func(*mygo.MenuItem, *mygo.Window) {
 					h.openSettings()
@@ -327,7 +327,7 @@ func (h *Host) installMenu() {
 	mygo.App.SetMenu(appMenu)
 }
 
-// openSettings 通过前端已有的 `pixiv-tool:open-settings` 事件打开设置弹窗。
+// openSettings 通过前端已有的 `pyxi:open-settings` 事件打开设置弹窗。
 func (h *Host) openSettings() {
 	window := h.Window()
 	if window == nil {
@@ -337,7 +337,7 @@ func (h *Host) openSettings() {
 	if page == nil {
 		return
 	}
-	if _, err := page.Eval(`window.dispatchEvent(new CustomEvent("pixiv-tool:open-settings"))`); err != nil {
+	if _, err := page.Eval(`window.dispatchEvent(new CustomEvent("pyxi:open-settings"))`); err != nil {
 		slog.Debug("派发打开设置事件失败", "err", err)
 	}
 }

@@ -11,7 +11,7 @@ import (
 )
 
 // errBrowseHistoryUnassembled 是依赖未注入时的统一返回；集成单元用 WithBrowseHistoryDB 装配。
-var errBrowseHistoryUnassembled = errors.New("pixiv-tool：浏览历史服务尚未装配")
+var errBrowseHistoryUnassembled = errors.New("Pyxidanthera：浏览历史服务尚未装配")
 
 // BrowseHistoryOption 配置浏览历史服务的可选依赖（数据库）。
 type BrowseHistoryOption func(*BrowseHistory)

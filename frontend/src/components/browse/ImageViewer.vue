@@ -1067,7 +1067,7 @@ function onKeydown(e: KeyboardEvent): void {
 }
 
 watch(fullscreen, async (open) => {
-  window.dispatchEvent(new CustomEvent('pixiv-tool:image-fullscreen', { detail: open }));
+  window.dispatchEvent(new CustomEvent('pyxi:image-fullscreen', { detail: open }));
   if (open) {
     lastWheelPageAt = -Infinity;
     await nextTick();
@@ -1129,7 +1129,7 @@ onDeactivated(() => {
 
 onBeforeUnmount(() => {
   viewerActive = false;
-  window.dispatchEvent(new CustomEvent("pixiv-tool:image-fullscreen", { detail: false }));
+  window.dispatchEvent(new CustomEvent("pyxi:image-fullscreen", { detail: false }));
   detachWindowListeners();
   stopFrameTimer();
   if (rafId) cancelAnimationFrame(rafId);

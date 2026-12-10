@@ -12,7 +12,7 @@ import jaJP from "./locales/ja-JP";
 import { useSettingsStore } from "./stores/settings";
 
 // 从 localStorage 读取上次选择（前端独立持久化，不依赖后端 settings）
-const savedLang = localStorage.getItem("pixiv-tool-lang") || "zh-CN";
+const savedLang = localStorage.getItem("pyxi-lang") || "zh-CN";
 
 const i18n = createI18n({
   legacy: false, // Composition API 模式

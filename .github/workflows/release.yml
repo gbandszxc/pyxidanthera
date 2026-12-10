@@ -167,22 +167,6 @@ jobs:
             echo "::notice::未配置 MYGO_UPDATER_PRIVATE_KEY：只上传安装程序，不含更新归档/清单。"
           fi
 
-          # 旧版 Tauri 的资产名（GitHub 会把空格换成点），保留同名副本让旧链接继续可用
-          case '${{ matrix.id }}' in
-            macos-universal)
-              cp -v "$stage/pixiv-tool-$VERSION.dmg" "dist/Pixiv.Tool_${VERSION}_universal.dmg"
-              ;;
-            macos-arm64)
-              cp -v "$stage/pixiv-tool-$VERSION-arm64.dmg" "dist/Pixiv.Tool_${VERSION}_aarch64.dmg"
-              ;;
-            linux-amd64)
-              cp -v "$stage/pixiv-tool_${VERSION}_amd64.deb" "dist/Pixiv.Tool_${VERSION}_amd64.deb"
-              ;;
-            linux-arm64)
-              cp -v "$stage/pixiv-tool_${VERSION}_arm64.deb" "dist/Pixiv.Tool_${VERSION}_arm64.deb"
-              ;;
-          esac
-
           [ -n "$(ls -A dist)" ] || { echo "::error::未找到任何安装包产物"; exit 1; }
           ls -la dist/
 
@@ -231,7 +215,7 @@ jobs:
           # 得到带空格/失效的 URL，因此链接一律以发布后的资产名为准
           gh release create "$TAG" \
             --target "$GITHUB_SHA" \
-            --title "Pixiv Tool v$VERSION" \
+            --title "Pyxidanthera v$VERSION" \
             --notes-file "$BODY" \
             --latest \
             dist/*
@@ -245,20 +229,15 @@ jobs:
             fi
           }
 
-          # MyGo 的产物名（slug=pixiv-tool）；更新后的版本号由 -version 注入
-          WIN_X64="pixiv-tool-setup-$VERSION-amd64.exe"
-          WIN_ARM64="pixiv-tool-setup-$VERSION-arm64.exe"
-          MAC_UNIVERSAL="pixiv-tool-$VERSION.dmg"
-          MAC_ARM64="pixiv-tool-$VERSION-arm64.dmg"
-          DEB_X64="pixiv-tool_${VERSION}_amd64.deb"
-          DEB_ARM64="pixiv-tool_${VERSION}_arm64.deb"
-          RPM_X64="pixiv-tool-${VERSION}-1.x86_64.rpm"
-          RPM_ARM64="pixiv-tool-${VERSION}-1.aarch64.rpm"
-          # 旧版 Tauri 资产名的副本（Windows MSI 无等效副本）
-          OLD_MAC_UNIVERSAL="Pixiv.Tool_${VERSION}_universal.dmg"
-          OLD_MAC_ARM64="Pixiv.Tool_${VERSION}_aarch64.dmg"
-          OLD_DEB_X64="Pixiv.Tool_${VERSION}_amd64.deb"
-          OLD_DEB_ARM64="Pixiv.Tool_${VERSION}_arm64.deb"
+          # MyGo 的产物名（slug=pyxidanthera）；更新后的版本号由 -version 注入
+          WIN_X64="pyxidanthera-setup-$VERSION-amd64.exe"
+          WIN_ARM64="pyxidanthera-setup-$VERSION-arm64.exe"
+          MAC_UNIVERSAL="pyxidanthera-$VERSION.dmg"
+          MAC_ARM64="pyxidanthera-$VERSION-arm64.dmg"
+          DEB_X64="pyxidanthera_${VERSION}_amd64.deb"
+          DEB_ARM64="pyxidanthera_${VERSION}_arm64.deb"
+          RPM_X64="pyxidanthera-${VERSION}-1.x86_64.rpm"
+          RPM_ARM64="pyxidanthera-${VERSION}-1.aarch64.rpm"
 
           {
             cat "$BODY"
@@ -283,12 +262,6 @@ jobs:
             echo
             echo "安装包未做代码签名：macOS 使用 ad hoc 签名，首次打开需右键 → 打开；Windows SmartScreen 提示属正常现象。"
             echo
-            echo "### 从旧版（Tauri）升级"
-            echo
-            echo "- **Windows**：旧版是 MSI 安装，新版只提供 NSIS 安装程序，安装位置也从 Program Files 改为当前用户的 %LOCALAPPDATA%\\Programs。请在「设置 > 应用」卸载旧版后运行上表的 EXE；旧版不会自动更新到新版。"
-            echo "- **macOS**：旧链接仍可用，旧命名的安装包副本附带在本 Release：$(link "$OLD_MAC_UNIVERSAL" '旧名通用 DMG') · $(link "$OLD_MAC_ARM64" '旧名 Apple Silicon DMG')。"
-            echo "- **Linux（deb）**：旧命名的包副本：$(link "$OLD_DEB_X64" '旧名 amd64 deb') · $(link "$OLD_DEB_ARM64" '旧名 arm64 deb')；RPM 命名与旧版一致，无需副本。"
-            echo "- 旧版用户手动安装新版后，后续版本可由应用内自动更新（Linux 通过 deb/rpm 安装的应用除外：包管理器管理的目录下应用内更新不可用，请继续用系统包管理器升级）。"
           } > release-notes.md
 
           cat release-notes.md

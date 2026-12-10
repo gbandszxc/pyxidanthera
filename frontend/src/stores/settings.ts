@@ -248,7 +248,7 @@ export function countModifiedTranslationAgent(
 
 export const useSettingsStore = defineStore("settings", () => {
   const settings = ref<Settings>({
-    output_dir: "",  // 实际值由后端 settings_get 提供（系统下载目录/pixiv-tool）
+    output_dir: "",  // 实际值由后端 settings_get 提供（系统下载目录/pyxidanthera）
     output_formats: ["txt", "markdown"],
     // 下载文件名模板（占位符语法），默认值与后端 Settings::default 一致；校验见 utils/filenameTemplate.ts
     illust_filename_template: "{title}_{pid}_p{page}",

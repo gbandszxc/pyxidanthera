@@ -68,11 +68,43 @@ func bindContractServices() {
 	)
 }
 
-// run 装配并启动完整应用：基础目录与日志 → 设置 / 凭据 / 数据库 → 网络与缓存
-// → 领域服务 → 绑定服务 → 宿主窗口、协议、菜单与退出确认。
 func run() error {
 	dev := mygo.IsDev()
+	if !dev && !mygo.App.RequestSingleInstanceLock() {
+		return nil
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var finished chan error
+	mygo.App.WhenReady(func() {
+		finished = make(chan error, 1)
+		go func() {
+			err := runSession(ctx, dev)
+			finished <- err
+			if err != nil {
+				mygo.App.Quit()
+			}
+		}()
+	})
+	err := mygo.App.Run()
+	cancel()
+	if finished != nil {
+		err = errors.Join(err, <-finished)
+	}
+	return err
+}
+
+// runSession 在宿主就绪后完成可选导入，再打开日志、设置和数据库并装配主窗口。
+func runSession(ctx context.Context, dev bool) error {
 	appPaths := paths.AppPaths(dev)
+	if !dev {
+		if err := hostapp.OfferLegacyImport(ctx, appPaths); err != nil {
+			return err
+		}
+	}
+	if ctx.Err() != nil {
+		return nil
+	}
 
 	logOutput, err := hostapp.NewLogOutput(appPaths.LogsDir, dev)
 	flushLogs := func() {}
@@ -97,7 +129,6 @@ func run() error {
 	syncKeys := creds.NewSyncKeys()
 	translationKey := creds.NewTranslationKey()
 
-	ctx := context.Background()
 	db, err := store.Open(ctx, appPaths.DBFile())
 	if err != nil {
 		return fmt.Errorf("初始化数据库: %w", err)
@@ -296,11 +327,15 @@ func run() error {
 	}
 
 	mygo.App.WhenReady(func() {
+		if ctx.Err() != nil {
+			return
+		}
 		host.CreateMainWindow()
 		// 主窗口就绪后恢复未结束的翻译任务为 interrupted。
 		host.StartRecovery(ctx)
-		slog.Info("Pixiv Tool 启动完成", "dev", dev, "version", version)
+		slog.Info("Pyxidanthera 启动完成", "dev", dev, "version", version)
 	})
 
-	return mygo.App.Run()
+	<-ctx.Done()
+	return nil
 }

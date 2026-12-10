@@ -52,14 +52,14 @@ let mockSettings: Settings | null = null;
 function ensureSettings(): Settings {
   if (!mockSettings) {
     mockSettings = {
-      output_dir: "C:\\Users\\demo\\Downloads\\pixiv-tool",
+      output_dir: "C:\\Users\\demo\\Downloads\\pyxidanthera",
       output_formats: ["txt", "markdown"],
       // 下载文件名模板（与 stores/settings.ts 初值、后端 Settings::default 保持一致）
       illust_filename_template: "{title}_{pid}_p{page}",
       novel_filename_template: "{title}_{nid}",
       novel_series_filename_template: "{order}_{title}",
       // 初始语言跟随 localStorage（与启动期语言选择一致，避免 mock 回切语言）
-      language: localStorage.getItem("pixiv-tool-lang") || "zh-CN",
+      language: localStorage.getItem("pyxi-lang") || "zh-CN",
       theme: "auto",
       theme_color: "pixiv",
       startup_page: "/browse/home",
@@ -89,7 +89,7 @@ function ensureSettings(): Settings {
       // 系统通知开关（默认开启）
       notifications_enabled: true,
       // 高级 → 同步：默认范围全勾选；样例账户已保存凭据，仅用于浏览器视觉验收
-      webdav_url: "https://dav.example.com/remote.php/dav/files/me/pixiv-tool/",
+      webdav_url: "https://dav.example.com/remote.php/dav/files/me/pyxidanthera/",
       webdav_username: "pixiv",
       webdav_password_configured: true,
       sync_passphrase_configured: true,

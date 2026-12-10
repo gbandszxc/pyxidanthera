@@ -31,7 +31,7 @@ import (
 )
 
 // errUnassembled 是依赖未注入时的统一返回；装配层必须注入快照、替换与路径。
-var errUnassembled = errors.New("pixiv-tool：设置服务尚未装配")
+var errUnassembled = errors.New("Pyxidanthera：设置服务尚未装配")
 
 // Option 配置设置服务的可选依赖。
 type Option func(*Service)

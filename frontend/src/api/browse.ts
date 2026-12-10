@@ -6,7 +6,7 @@
  * - 契约类型（snake_case，与 Rust browse 命令返回体一致）
  * - 23 个命令的 invoke 封装（v2 的 12 个 + v2.1 评论读取 2 个 + v3.1 收藏 4 个
  *   + 追更列表 1 个 + 浏览访问历史 3 个（browse-history-ui-v1）+ 评论发表 1 个；
- *   未登录错误 → 派发 `pixiv-tool:open-login` 事件，App.vue 负责弹登录窗）
+ *   未登录错误 → 派发 `pyxi:open-login` 事件，App.vue 负责弹登录窗）
  * - pxSrc()：pximg 封面 URL → `pixiv-img` 自定义协议（MyGo 环境）
  * - thumbSrc()：按档位改写尺寸段后再走 pxSrc（组件层唯一的缩略图出口）
  * - mock 层：`!isMyGo()`（普通浏览器直接打开 dev 页）时返回样例数据，
@@ -468,7 +468,7 @@ export type { ThumbTier };
 // ===== 未登录错误联动 =====
 
 /** 打开登录弹窗的自定义事件名（App.vue 监听并复用现有 LoginDialog）。 */
-export const OPEN_LOGIN_EVENT = "pixiv-tool:open-login";
+export const OPEN_LOGIN_EVENT = "pyxi:open-login";
 
 /**
  * 未登录错误特征：按 plan 约定，后端 browse 命令的未登录 detail 文案含「登录」
@@ -941,7 +941,7 @@ export async function saveIllustPage(artworkId: number, page: number): Promise<S
       artwork_id: artworkId,
       page,
       title: `Mock ${artworkId}`,
-      path: `C:/mock/pixiv-tool/pic/mock_${artworkId}_p${page}.jpg`,
+      path: `C:/mock/Pyxidanthera/pic/mock_${artworkId}_p${page}.jpg`,
       already_saved: false,
       ugoira: false,
     };

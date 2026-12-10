@@ -630,7 +630,7 @@ const illustTemplateHint = computed(() => t("settings.filenameTemplateHint", { l
 const novelTemplateHint = computed(() => t("settings.filenameTemplateHint", { list: formatTemplatePlaceholders(NOVEL_TEMPLATE_PLACEHOLDERS) }));
 const seriesTemplateHint = computed(() => t("settings.filenameTemplateSeriesHint", { list: formatTemplatePlaceholders(NOVEL_TEMPLATE_PLACEHOLDERS), required: "{order}" }));
 /** 语言与主题同理是即时预览：立即切 i18n / 写 localStorage，落盘仍等保存。 */
-function applyLanguage(lang: string) { locale.value = lang; localStorage.setItem("pixiv-tool-lang", lang); }
+function applyLanguage(lang: string) { locale.value = lang; localStorage.setItem("pyxi-lang", lang); }
 function changeLang(lang: string) { applyLanguage(lang); form.value.language = lang; }
 function snapshot() { return JSON.stringify([form.value, translationJson.value]); }
 function applyPreview() { const dark = form.value.theme === "dark" || (form.value.theme === "auto" && window.matchMedia("(prefers-color-scheme: dark)").matches); document.documentElement.classList.toggle("dark", dark); document.documentElement.dataset.palette = form.value.theme_color || "pixiv"; setWindowTheme(dark ? "dark" : "light").catch(() => {}); }

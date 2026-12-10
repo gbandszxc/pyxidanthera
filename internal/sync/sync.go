@@ -27,8 +27,8 @@ const (
 	CodeInternal         = "sync_internal"
 )
 
-// RemoteFileName 是远端固定文件名（`${base_url}/pixiv-tool-sync.bin`）。
-const RemoteFileName = "pixiv-tool-sync.bin"
+// RemoteFileName 是远端固定文件名（`${base_url}/pyxidanthera-sync.bin`）。
+const RemoteFileName = "pyxidanthera-sync.bin"
 
 // Scope 是同步范围（命令参数白名单内的取值）。
 type Scope int

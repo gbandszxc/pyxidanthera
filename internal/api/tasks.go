@@ -17,7 +17,7 @@ import (
 )
 
 // errTasksUnassembled 是依赖未注入时的统一返回。
-var errTasksUnassembled = errors.New("pixiv-tool：任务服务尚未装配")
+var errTasksUnassembled = errors.New("Pyxidanthera：任务服务尚未装配")
 
 // CookieLoader 读取登录 Cookie（由 creds 包实现）；返回 (nil, nil) 表示未登录。
 type CookieLoader interface {

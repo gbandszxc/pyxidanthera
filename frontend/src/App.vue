@@ -2,7 +2,7 @@
   <div class="app-shell" :class="{ collapsed: siderCollapsed, fullscreen: imageFullscreen, 'is-portrait': isPortrait }">
     <aside class="sidebar">
       <header class="sider-header">
-        <template v-if="!siderCollapsed"><img src="./assets/icon.png" alt="" /><span class="sider-title">pixiv-tool</span></template>
+        <template v-if="!siderCollapsed"><img src="./assets/icon.png" alt="" /><span class="sider-title">Pyxi</span></template>
         <md-icon-button class="collapse" :aria-label="siderCollapsed ? t('nav.expandSidebar') : t('nav.collapseSidebar')" :title="siderCollapsed ? t('nav.expandSidebar') : t('nav.collapseSidebar')" @click="toggleSider"><svg v-if="siderCollapsed" class="bar-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2" /><path d="M9 3v18" /><path d="m14 9 3 3-3 3" /></svg><svg v-else class="bar-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2" /><path d="M9 3v18" /><path d="m16 15-3-3 3-3" /></svg></md-icon-button>
       </header>
       <nav :aria-label="t('nav.primary')">
@@ -239,12 +239,12 @@ function openSettings() {
 onMounted(() => {
   stopTasks = taskStore.startMonitoring();
   window.addEventListener('keydown', onWorkspaceKey);
-  window.addEventListener('pixiv-tool:image-fullscreen', onImageFullscreen);
+  window.addEventListener('pyxi:image-fullscreen', onImageFullscreen);
   resizeObserver = new ResizeObserver(entries => { const width = entries[0]?.contentRect.width ?? 0; if (lastWidth && width !== lastWidth) restoreLayout(); lastWidth = width; captureLayout(); });
   if (workspaceEl.value) resizeObserver.observe(workspaceEl.value);
   contentEl.value?.addEventListener('scroll', onContentScroll, { passive: true });
-  media.addEventListener("change", onMediaChange); if (isMyGo()) { try { unlistenExit = events.appConfirmExit.on(() => { if (!disposed) showExitConfirm.value = true; }); } catch { unlistenExit = undefined; } } window.addEventListener("pixiv-tool:notify", onNotification); window.addEventListener(OPEN_LOGIN_EVENT, onOpenLogin); window.addEventListener(OPEN_SETTINGS_EVENT, onOpenSettings); observeStickyHead(); });
-onBeforeUnmount(() => { disposed = true; clearTimeout(toastTimer); layoutAnchor = undefined; if (scrollFrame) cancelAnimationFrame(scrollFrame); scrollFrame = 0; stopTasks?.(); resizeObserver?.disconnect(); window.removeEventListener('keydown', onWorkspaceKey); window.removeEventListener('pixiv-tool:image-fullscreen', onImageFullscreen); contentEl.value?.removeEventListener('scroll', onContentScroll); media.removeEventListener("change", onMediaChange); unlistenExit?.(); window.removeEventListener("pixiv-tool:notify", onNotification); window.removeEventListener(OPEN_LOGIN_EVENT, onOpenLogin); window.removeEventListener(OPEN_SETTINGS_EVENT, onOpenSettings); });
+  media.addEventListener("change", onMediaChange); if (isMyGo()) { try { unlistenExit = events.appConfirmExit.on(() => { if (!disposed) showExitConfirm.value = true; }); } catch { unlistenExit = undefined; } } window.addEventListener("pyxi:notify", onNotification); window.addEventListener(OPEN_LOGIN_EVENT, onOpenLogin); window.addEventListener(OPEN_SETTINGS_EVENT, onOpenSettings); observeStickyHead(); });
+onBeforeUnmount(() => { disposed = true; clearTimeout(toastTimer); layoutAnchor = undefined; if (scrollFrame) cancelAnimationFrame(scrollFrame); scrollFrame = 0; stopTasks?.(); resizeObserver?.disconnect(); window.removeEventListener('keydown', onWorkspaceKey); window.removeEventListener('pyxi:image-fullscreen', onImageFullscreen); contentEl.value?.removeEventListener('scroll', onContentScroll); media.removeEventListener("change", onMediaChange); unlistenExit?.(); window.removeEventListener("pyxi:notify", onNotification); window.removeEventListener(OPEN_LOGIN_EVENT, onOpenLogin); window.removeEventListener(OPEN_SETTINGS_EVENT, onOpenSettings); });
 </script>
 
 <style scoped>

@@ -41,9 +41,9 @@ const (
 	// releasesURL 是发布列表页（无更新时的跳转目标，也是 OpenDirectory 的
 	// 回退目标，与 Rust 的 RELEASES_URL 一致）。
 	releasesURL = "https://github.com/gbandszxc/pixiv-tool/releases"
-	// appSlug 是 MyGo 产物使用的 ASCII 名称（由配置里的 name 推导），用于
+	// appSlug 是 MyGo 产物使用的 ASCII 名称（对齐 mygo.config.ts 的 slug），用于
 	// 生成展示用的更新归档文件名。
-	appSlug = "pixiv-tool"
+	appSlug = "pyxidanthera"
 	// progressInterval 是进度推送的最小间隔（照搬 Rust：200ms）。
 	progressInterval = 200 * time.Millisecond
 	// speedWindow 是速率滑动窗口（照搬 Rust：2s）。

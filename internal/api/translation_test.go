@@ -90,7 +90,7 @@ func TestTranslationUnassembled(t *testing.T) {
 			if err == nil {
 				t.Fatal("未装配时返回 nil，期望「尚未装配」错误")
 			}
-			if err.Error() != "pixiv-tool：翻译服务尚未装配" {
+			if err.Error() != "Pyxidanthera：翻译服务尚未装配" {
 				t.Fatalf("错误文案 = %q", err.Error())
 			}
 		})

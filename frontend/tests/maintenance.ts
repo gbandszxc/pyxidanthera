@@ -17,9 +17,9 @@ const pinia = createPinia();
 const settings = useSettingsStore(pinia);
 const i18n = createI18n({ legacy: false, locale: "zh-CN", messages: { "zh-CN": zhCN, "en-US": enUS } });
 const info = {
-  translation: { path: "D:\\很长的项目目录与用户名\\Pixiv Tool\\data\\translations", bytes: 2048, files: 2 },
-  images: { path: "D:\\很长的项目目录与用户名\\Pixiv Tool\\data\\cache\\img", bytes: 1048576, files: 4 },
-  logs: { path: "D:\\很长的项目目录与用户名\\Pixiv Tool\\data\\logs", bytes: 8192, files: 2 },
+  translation: { path: "D:\\很长的项目目录与用户名\\Pyxidanthera\\data\\translations", bytes: 2048, files: 2 },
+  images: { path: "D:\\很长的项目目录与用户名\\Pyxidanthera\\data\\cache\\img", bytes: 1048576, files: 4 },
+  logs: { path: "D:\\很长的项目目录与用户名\\Pyxidanthera\\data\\logs", bytes: 8192, files: 2 },
 };
 let log = '[WARN] 翻译服务流内错误：{"code":"1301","message":"内容审核拒绝"}';
 let reads = 0, clears = 0, copies = "", fail = false, cacheBusy = false;
@@ -79,7 +79,7 @@ async function run() {
   // 失败分支的 finally 会再刷新一次信息；等 busy 释放后按钮才能再次打开确认框。
   await until(() => !translation.querySelector("md-text-button")?.hasAttribute("disabled"), "清理失败后按钮恢复可用");
   cacheBusy = false; let cacheCleared = false;
-  window.addEventListener("pixiv-tool:translation-cache-cleared", () => { cacheCleared = true; }, { once: true });
+  window.addEventListener("pyxi:translation-cache-cleared", () => { cacheCleared = true; }, { once: true });
   await askClear(translation); await confirmClear();
   await until(() => cacheCleared && info.translation.bytes === 0, "清理成功刷新大小并通知阅读器");
   assert(translation.querySelector("md-text-button")?.hasAttribute("disabled"), "空缓存清理禁用");

@@ -41,6 +41,7 @@
 | `mygo.Updater` | `internal/update/update.go` |
 | `netproxy` 系统代理 | `internal/fingerprint`、`internal/sync`、`internal/saucenao` |
 | `mygo.Dialog` 文件选择 | `internal/api/app.go` |
+| 首次启动导入 | `main.go` 在 `App.WhenReady` 后启动初始化，正式版请求单实例锁；`internal/app/legacy_import.go` 用原生对话框确认后再打开新版数据库 |
 | `mygo.NewNotification` | `internal/app/host.go`、`internal/api/translation.go` |
 | 原生菜单 | `internal/app/menu.go` |
 

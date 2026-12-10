@@ -26,7 +26,7 @@ import (
 )
 
 // errUnassembled 是依赖未注入时的统一返回（MyGo 绑定层会转成中文 CallError）。
-var errUnassembled = errors.New("pixiv-tool：认证服务尚未装配")
+var errUnassembled = errors.New("Pyxidanthera：认证服务尚未装配")
 
 // 启动期登录态验证的整体超时，对齐 Rust `AUTH_STATUS_TIMEOUT_SEC`（2s）。
 var authStatusTimeout = 2 * time.Second

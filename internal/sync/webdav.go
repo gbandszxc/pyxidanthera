@@ -34,13 +34,13 @@ const RequestTimeout = 30 * time.Second
 const DownloadLimitBytes int64 = 8 * 1024 * 1024
 
 // userAgent 是同步客户端 UA（无浏览器指纹伪装）。
-const userAgent = "pixiv-tool-sync/1"
+const userAgent = "pyxidanthera-sync/1"
 
 // webDavEndpoint 是已校验的远端端点：目录地址 + 固定文件名 + Basic Auth 凭据。
 type webDavEndpoint struct {
 	// baseURL 是目录地址（已去尾斜杠）。
 	baseURL string
-	// fileURL 是 `${baseURL}/pixiv-tool-sync.bin`。
+	// fileURL 是 `${baseURL}/pyxidanthera-sync.bin`。
 	fileURL string
 	// username 为空表示匿名，不发 Authorization。
 	username string

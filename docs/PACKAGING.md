@@ -98,9 +98,9 @@ go tool mygo vet          # MyGo 侧的配置与绑定检查
 
 | 字段 | 当前值 / 约束 |
 |---|---|
-| `name` | `Pixiv Tool`：用户可见的应用名、可执行文件名、菜单与安装程序标题 |
-| `slug` | `pixiv-tool`：安装包、归档与更新文件名的 ASCII 前缀；**发布后不要修改**，否则 Linux 更新会留下旧可执行文件 |
-| `identifier` | `com.pixivtool.desktop`：系统记录偏好、权限与注册信息；发布后不要修改 |
+| `name` | `Pyxidanthera`：用户可见的应用名、可执行文件名、菜单与安装程序标题 |
+| `slug` | `pyxidanthera`：安装包、归档与更新文件名的 ASCII 前缀；**发布后不要修改**，否则 Linux 更新会留下旧可执行文件 |
+| `identifier` | `com.pyxidanthera.desktop`：系统记录偏好、权限与注册信息；发布后不要修改 |
 | `version` | 当前 `1.4.0`；`App.Version()` 与更新比较的来源。发版前改为目标版本，CI 再用 `-version` 覆盖构建 |
 | `icon` | `resources/icon.png`（1024×1024 正方形 PNG） |
 | `out` | `build` |
@@ -114,25 +114,27 @@ go tool mygo vet          # MyGo 侧的配置与绑定检查
 构建照常产出安装包，客户端不请求更新清单。签名构建会校验私钥与
 `updates.publicKey` 配对。
 
+应用更名后的发行标识与兼容约束见 [ADR 0062](adr/0062-pyxidanthera-brand.md)。
+
 ## 4. 产物矩阵与命名
 
 发版 CI 的六个目标与产物：
 
 | 目标 | Runner | 产物 |
 |---|---|---|
-| `windows/amd64` | `windows-latest` | `pixiv-tool-setup-<版本>-amd64.exe`（NSIS，当前用户安装） |
-| `windows/arm64` | `windows-latest` | `pixiv-tool-setup-<版本>-arm64.exe` |
-| `darwin/universal` | `macos-latest` | `pixiv-tool-<版本>.dmg`（Intel + Apple Silicon） |
-| `darwin/arm64` | `macos-latest` | `pixiv-tool-<版本>-arm64.dmg` |
-| `linux/amd64` | `ubuntu-22.04` | `pixiv-tool_<版本>_amd64.deb`、`pixiv-tool-<版本>-1.x86_64.rpm` |
-| `linux/arm64` | `ubuntu-22.04-arm` | `pixiv-tool_<版本>_arm64.deb`、`pixiv-tool-<版本>-1.aarch64.rpm` |
+| `windows/amd64` | `windows-latest` | `pyxidanthera-setup-<版本>-amd64.exe`（NSIS，当前用户安装） |
+| `windows/arm64` | `windows-latest` | `pyxidanthera-setup-<版本>-arm64.exe` |
+| `darwin/universal` | `macos-latest` | `pyxidanthera-<版本>.dmg`（Intel + Apple Silicon） |
+| `darwin/arm64` | `macos-latest` | `pyxidanthera-<版本>-arm64.dmg` |
+| `linux/amd64` | `ubuntu-22.04` | `pyxidanthera_<版本>_amd64.deb`、`pyxidanthera-<版本>-1.x86_64.rpm` |
+| `linux/arm64` | `ubuntu-22.04-arm` | `pyxidanthera_<版本>_arm64.deb`、`pyxidanthera-<版本>-1.aarch64.rpm` |
 
 - **不再产出 MSI 与 AppImage**：Windows 只有 NSIS 安装程序，Linux 只有 deb / rpm
   （另有更新用的 tar.gz 归档）。安装到系统目录的 deb / rpm 不支持应用内更新。
 - 配置了更新签名时，每个目标还会生成：
-  - 应用归档 `pixiv-tool-<版本>-<os>-<arch>.tar.gz`；
+  - 应用归档 `pyxidanthera-<版本>-<os>-<arch>.tar.gz`；
   - 更新清单 `update-<os>-<arch>.json`（版本、发布说明、日期、归档与增量的 URL / 大小 / 签名）；
-  - 增量包 `pixiv-tool-<旧版本>-to-<新版本>-<os>-<arch>.delta`。
+  - 增量包 `pyxidanthera-<旧版本>-to-<新版本>-<os>-<arch>.delta`。
 - 未配置签名私钥时只发布安装程序（Linux 另有应用归档），不生成清单，已安装应用收不到更新。
 - 安装包未做代码签名：macOS 使用 ad hoc 签名，Windows 无签名（SmartScreen 提示属于
   正常现象）。对外分发需要的 Developer ID / 代码签名证书不在本仓库配置内。
@@ -176,7 +178,7 @@ go tool mygo vet          # MyGo 侧的配置与绑定检查
 - 以下情况 `Updater.Enabled()` 为 false，检查更新会提示「无法识别当前安装包类型」：
   开发构建、未配置更新源、安装目录不可写，以及通过 deb / rpm 安装到系统目录。
   此时 `Update.OpenDirectory` 退化为打开 GitHub 发布页，供用户手动下载。
-- 更新只删除 `.mygo-files` 列出的旧程序文件；安装版的 `%LOCALAPPDATA%\pixiv-tool` 与便携副本的 `data` / `config` 都不会被删除。
+- 更新只删除 `.mygo-files` 列出的旧程序文件；安装版的 `%LOCALAPPDATA%\pyxidanthera` 与便携副本中的 `pyxidanthera/{data,config}` 都不会被删除。
 
 ## 7. 发版 CI（`.github/workflows/release.yml`）
 
@@ -187,33 +189,26 @@ go tool mygo vet          # MyGo 侧的配置与绑定检查
 3. `build`：六路并行执行 `go tool mygo build -platform <目标> -version <版本>`，
    缓存 NSIS；构建前把 `docs/releases/*.md` 拼成 `.dev/CHANGELOG.md` 供更新清单使用。
    有私钥时收集 `*.tar.gz`、`update-*.json`、`*.delta`，并断言清单确实生成。
-4. 同一 Release 内复制旧命名资产副本，供旧链接继续下载：
-   `Pixiv.Tool_<版本>_universal.dmg`、`_aarch64.dmg`、`Pixiv.Tool_<版本>_{amd64,arm64}.deb`。
-   Windows 旧版为 MSI，没有等效副本（见 §8）。
-5. `release`：幂等覆盖——先删除同名 `v<版本>` Release 与 Tag 再重建；先按发布说明
+4. `release`：幂等覆盖——先删除同名 `v<版本>` Release 与 Tag 再重建；先按发布说明
    创建 Release，再读回平台实际存储的资产名生成安装包表格（缺某种格式显示 `—`，
    不产生死链），最后用 `gh release edit` 回写正文。
-6. 同版本号重复执行只适用于发版当天的补救；已有人安装后，后续修复必须升版本号，
+5. 同版本号重复执行只适用于发版当天的补救；已有人安装后，后续修复必须升版本号，
    否则已安装应用不会收到提示。
 
-## 8. 旧版迁移断点
+## 8. 旧版迁移
 
-- **Windows**：旧版安装包是 MSI，新版只提供 NSIS EXE；旧版的应用内更新找不到匹配资产，
-  必须手动下载新版。新版安装到 `%LOCALAPPDATA%\Programs\Pixiv Tool`（当前用户，免管理员）。
-  旧版数据在 `%LOCALAPPDATA%\pixiv-tool`（MSI 安装在 Program Files 时的回退目录）；
-  新版安装后直接复用同一数据目录（`%LOCALAPPDATA%\pixiv-tool`），旧版的下载历史、
-  译文、设置与账号索引无需复制即可沿用。
-- **macOS / Linux**：安装方式与数据目录不变；旧命名的 DMG / deb 副本随 Release 发布，
-  旧链接继续可用。RPM 命名与旧版一致，无需副本。
-- 登录态存放在系统凭据库，不受安装包类型影响；新版首次读取时执行旧 keyring 布局的
-  一次性迁移（读取到的账号，含全部分片），失败按未登录处理。多账号索引在
-  `%LOCALAPPDATA%\pixiv-tool\config\accounts.json`，随数据目录一同沿用。
-- 旧版应用内更新流程是「下载安装包 + 引导运行安装器」，新版改为签名增量 + 应用内重启；
-  两个方向的自动更新都不成立，跨框架升级只支持手动安装。
+- 退出旧版后手动安装 Pyxidanthera。Windows 运行 NSIS EXE，默认安装到
+  `%LOCALAPPDATA%\Programs\Pyxidanthera`。macOS 将 `Pyxidanthera.app` 拖入「应用程序」。
+  Linux 使用包管理器安装新的 `pyxidanthera` 包。
+- 首次启动检测旧品牌目录，Windows 也检查新版可执行文件同级的旧便携目录与常见旧安装位置。
+  确认导入后复制设置、数据库和译文，旧目录与下载文件保留在原处。
+- 如旧便携版位于自定义目录，可将旧的 `data` 和 `config` 复制到新版便携可执行文件同级，
+  首次启动时从该位置导入。确认数据已导入后，再卸载旧应用。
+- 新版使用独立的系统凭据名。导入后需要重新登录，并补填翻译 API Key、WebDAV 密码和同步口令。
 
 ## 9. 图标
 
-1. 源图：`docs/icon/raw_icon.png`（非正方形会居中裁方）。
+1. 源图：`docs/icon/raw_icon.png`（非正方形会居中裁方），角色发夹为五瓣 Pyxidanthera 花。
 2. `bash scripts/make_icon.sh` 一次产出 1024×1024 的 `frontend/src/assets/icon.png`
    （界面侧栏图标）并同步复制为 `resources/icon.png`（`mygo.config.ts` 的 `icon`）；
    脚本依赖 macOS 自带 `sips`，其他平台可用 ImageMagick 等价处理。
@@ -225,10 +220,10 @@ go tool mygo vet          # MyGo 侧的配置与绑定检查
 
 | 平台 | 数据 / 配置 |
 |---|---|
-| Windows 安装版（NSIS，目录内有 `Uninstall.exe`） | `%LOCALAPPDATA%\pixiv-tool\{data,config}`；卸载程序保留该目录 |
-| Windows 便携版（zip，无 `Uninstall.exe`） | 可执行文件同级 `data` / `config`；目录不可写时回退 `%LOCALAPPDATA%\pixiv-tool` |
-| macOS | `~/Library/Application Support/pixiv-tool/{data,config}` |
-| Linux | `$XDG_DATA_HOME/pixiv-tool/data`、`$XDG_CONFIG_HOME/pixiv-tool/config`（默认 `~/.local/share`、`~/.config`） |
+| Windows 安装版（NSIS，目录内有 `Uninstall.exe`） | `%LOCALAPPDATA%\pyxidanthera\{data,config}`；卸载程序保留该目录 |
+| Windows 便携版（zip，无 `Uninstall.exe`） | 可执行文件同级 `pyxidanthera/{data,config}`；目录不可写时回退 `%LOCALAPPDATA%\pyxidanthera` |
+| macOS | `~/Library/Application Support/pyxidanthera/{data,config}` |
+| Linux | `$XDG_DATA_HOME/pyxidanthera/data`、`$XDG_CONFIG_HOME/pyxidanthera/config`（默认 `~/.local/share`、`~/.config`） |
 | 开发模式 | 仓库根 `data/`、`config/`（`mygo dev` 构建） |
 
 - 数据目录包含 `app.db`、`logs/`、`cache/`、`translations/`；配置目录包含

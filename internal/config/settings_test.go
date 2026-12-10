@@ -79,7 +79,7 @@ func TestSettingsHas57Keys(t *testing.T) {
 // TestDefaultMatchesRust 迁移自 Rust `defaults_match_python` 与 `translation_agent_defaults_match_plan`。
 func TestDefaultMatchesRust(t *testing.T) {
 	s := Default()
-	if !strings.HasSuffix(filepath.ToSlash(s.OutputDir), "Downloads/pixiv-tool") {
+	if !strings.HasSuffix(filepath.ToSlash(s.OutputDir), "Downloads/pyxidanthera") {
 		t.Fatalf("默认输出目录错误: %q", s.OutputDir)
 	}
 	if len(s.OutputFormats) != 2 || s.OutputFormats[0] != "txt" || s.OutputFormats[1] != "markdown" {
@@ -430,7 +430,7 @@ func TestKnownFieldNullIsCorrupt(t *testing.T) {
 	dir := t.TempDir()
 	writeSettings(t, dir, `{"output_dir":"/custom/out","language":null}`)
 	s := loadSettings(t, dir)
-	if !strings.HasSuffix(filepath.ToSlash(s.OutputDir), "Downloads/pixiv-tool") {
+	if !strings.HasSuffix(filepath.ToSlash(s.OutputDir), "Downloads/pyxidanthera") {
 		t.Fatalf("null 字段应触发整份重建默认，output_dir=%q", s.OutputDir)
 	}
 	if s.Language != "zh-CN" {
@@ -463,7 +463,7 @@ func TestMigratesLegacyDownloadsOutputDir(t *testing.T) {
 	if s.OutputDir == "downloads" {
 		t.Fatalf("旧默认 downloads 必须迁移")
 	}
-	if !strings.HasSuffix(filepath.ToSlash(s.OutputDir), "Downloads/pixiv-tool") {
+	if !strings.HasSuffix(filepath.ToSlash(s.OutputDir), "Downloads/pyxidanthera") {
 		t.Fatalf("迁移结果错误: %q", s.OutputDir)
 	}
 }

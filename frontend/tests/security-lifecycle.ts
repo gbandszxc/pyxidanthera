@@ -112,13 +112,13 @@ async function run() {
   history.items = [{ id: 1, category: "novel", title: "已有历史", author_name: null, pages: null, series_id: null, illust_type: null, captured_at: "2026-10-01T00:00:00Z" }];
   let historyError = "";
   const onNotify = (event: Event) => { historyError = (event as CustomEvent<string>).detail; };
-  window.addEventListener("pixiv-tool:notify", onNotify);
+  window.addEventListener("pyxi:notify", onNotify);
   const historyPage = mount(HistoryView);
   await settle();
   assert(history.items[0]?.title === "已有历史" && historyError === "合成历史读取失败", "历史读取失败保留快照并显示可读错误");
   assert(!historyPage.el.querySelector(".m3-loading"), "失败后历史列表退出 loading");
   historyPage.dispose();
-  window.removeEventListener("pixiv-tool:notify", onNotify);
+  window.removeEventListener("pyxi:notify", onNotify);
 
   const visible = ref(true);
   const cached = mount({ setup: () => () => h(KeepAlive, null, { default: () => visible.value ? h(BrowseDiscoverView) : h({ render: () => h("div") }) }) });

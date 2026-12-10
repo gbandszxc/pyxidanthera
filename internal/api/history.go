@@ -10,7 +10,7 @@ import (
 )
 
 // errHistoryUnassembled 是依赖未注入时的统一返回。
-var errHistoryUnassembled = errors.New("pixiv-tool：历史服务尚未装配")
+var errHistoryUnassembled = errors.New("Pyxidanthera：历史服务尚未装配")
 
 // HistoryOption 配置历史服务的可选依赖。
 type HistoryOption func(*History)

@@ -23,7 +23,7 @@ const pinia = createPinia();
 const router = createRouter({ history: createMemoryHistory(), routes: [{ path: "/browse/home", component: BrowseHome }] });
 const i18n = createI18n({ legacy: false, locale: "zh-CN", messages: { "zh-CN": zhCN } });
 const userId = `loading-test-${Date.now()}`;
-const cacheKey = "pixiv-tool-home-v1:" + userId;
+const cacheKey = "pyxi-home-v1:" + userId;
 const item: BrowseWorkItem = { id: 1, kind: "illust", title: "缓存作品", author_id: 2, author_name: "作者", page_count: 1, x_restrict: 0 };
 let reply: () => Promise<unknown>;
 // 确定性绑定调用：控制响应时机，图片事件手动触发，测试不访问真实账号。
