@@ -125,13 +125,14 @@ go tool mygo vet          # MyGo 侧的配置与绑定检查
 |---|---|---|
 | `windows/amd64` | `windows-latest` | `pyxidanthera-setup-<版本>-amd64.exe`（NSIS，当前用户安装） |
 | `windows/arm64` | `windows-latest` | `pyxidanthera-setup-<版本>-arm64.exe` |
-| `darwin/universal` | `macos-latest` | `pyxidanthera-<版本>.dmg`（Intel + Apple Silicon） |
+| `darwin/universal` | `macos-15-intel` | `pyxidanthera-<版本>.dmg`（Intel + Apple Silicon） |
 | `darwin/arm64` | `macos-latest` | `pyxidanthera-<版本>-arm64.dmg` |
 | `linux/amd64` | `ubuntu-22.04` | `pyxidanthera_<版本>_amd64.deb`、`pyxidanthera-<版本>-1.x86_64.rpm` |
 | `linux/arm64` | `ubuntu-22.04-arm` | `pyxidanthera_<版本>_arm64.deb`、`pyxidanthera-<版本>-1.aarch64.rpm` |
 
 - Windows 的 NSIS 安装程序和 Linux 的 deb / rpm 按 x64、ARM64 分别构建。
   macOS 的通用 DMG 包含 Intel 与 Apple Silicon 两种原生架构。
+  通用包在 Intel runner 上交叉编译，Apple Silicon 专用包使用 ARM64 runner。
 - **不再产出 MSI 与 AppImage**：Windows 只有 NSIS 安装程序，Linux 只有 deb / rpm
   （另有更新用的 tar.gz 归档）。安装到系统目录的 deb / rpm 不支持应用内更新。
 - 配置了更新签名时，每个目标还会生成：

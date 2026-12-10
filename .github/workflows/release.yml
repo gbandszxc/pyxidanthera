@@ -88,7 +88,8 @@ jobs:
             os: windows-latest
             target: windows/arm64
           - id: macos-universal
-            os: macos-latest
+            # 通用包交叉编译两种架构，使用 Intel runner 避开 ARM64 runner 的排队瓶颈。
+            os: macos-15-intel
             target: darwin/universal
           - id: macos-arm64
             os: macos-latest
