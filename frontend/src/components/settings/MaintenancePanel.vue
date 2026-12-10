@@ -21,7 +21,7 @@
       <div class="maintenance-row"><span class="field-hint">{{ t('settings.logsPolling') }}</span><CopyPathButton :path="info?.logs.path ?? ''" :disabled="!info" /><md-text-button :disabled="busy || !info?.logs.bytes" @click="askClear('logs')">{{ t('settings.clearLogs') }}</md-text-button></div>
       <pre ref="logElement" class="maintenance-log" tabindex="0" :aria-label="t('settings.recentLogs')">{{ logs || t('settings.logsEmpty') }}</pre>
     </section>
-    <dialog ref="confirmation" class="m3-dialog" :aria-label="t('settings.clearStorage')" @close="action = null">
+    <dialog ref="confirmation" class="m3-dialog" :aria-label="t('settings.clearStorage')">
       <h2>{{ t('settings.clearStorage') }}</h2><p>{{ action === 'logs' ? t('settings.clearLogsConfirm') : action ? t(`settings.clearCacheConfirm.${action}`) : '' }}</p>
       <div class="m3-row dialog-actions"><md-text-button @click="confirmation?.close()">{{ t('common.cancel') }}</md-text-button><md-filled-button @click="confirmClear">{{ t('common.clear') }}</md-filled-button></div>
     </dialog>

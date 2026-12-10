@@ -1419,6 +1419,7 @@ bash ./dev.sh dev start  # 后台 Vite + go tool mygo dev + 窗口
   `.log` 文件，保留活动 logger 句柄；最近 200 行 / 64 KiB 轮询读取，读取前 `Flush` 并脱敏。
   缓存显示翻译 / 图片分类与总大小，翻译运行时禁止清理译文（ADR 0027）。
   Windows 支持把数据根目录放在目录联接后面，受管子路径中的联接和符号链接不参与清理。
+  前一次清理对话框的关闭事件不影响后续清理的确认目标。
 - **诊断**：HTTP 错误正文读取上限 64 KiB，仅记录 code/type/message/param/request_id；
   流内错误保留同样诊断，截断 / 提前结束 / 超时 / 连接失败记录成因。Key、Cookie 等凭据与
   URL 脱敏，字符串限 4096 字并压平控制字符。非 JSON 错误正文只记格式与大小；模型 JSON

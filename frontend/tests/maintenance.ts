@@ -56,7 +56,7 @@ async function run() {
   fail = false; await click(panel(), "重试"); assert(!panel().querySelector('[role="alert"]'), "手动重试恢复");
   const translation = panel().querySelector(".maintenance-resource")!;
   const confirm = panel().querySelector<HTMLDialogElement>("dialog")!;
-  // 打开 / 确认两个动作都等到对话框状态就位，避免与 busy 复位、@close 复位 action 的时序竞争。
+  // 打开 / 确认两个动作都等到对话框状态就位。
   const askClear = async (root: Element, label = "清除") => {
     const trigger = [...root.querySelectorAll<HTMLElement>("md-text-button")].find(el => el.textContent?.trim() === label);
     assert(trigger, `找到 ${label}`);
@@ -83,7 +83,10 @@ async function run() {
   await askClear(translation); await confirmClear();
   await until(() => cacheCleared && info.translation.bytes === 0, "清理成功刷新大小并通知阅读器");
   assert(translation.querySelector("md-text-button")?.hasAttribute("disabled"), "空缓存清理禁用");
-  await askClear(panel(), "清除日志"); await confirmClear();
+  await askClear(panel(), "清除日志");
+  // 上一次确认的 close 事件可能在下一次打开后才派发。
+  confirm.dispatchEvent(new Event("close"));
+  await confirmClear();
   await until(() => document.querySelector(".maintenance-log")?.textContent === "暂无日志" && info.logs.bytes === 0, "清日志后显示空态");
   assert(document.querySelector<HTMLElement>(".maintenance-log")?.textContent === "暂无日志", "清日志后显示空态");
   assert(panel().textContent?.includes("0 B"), "清日志后大小归零");
