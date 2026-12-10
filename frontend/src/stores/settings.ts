@@ -321,13 +321,17 @@ export const useSettingsStore = defineStore("settings", () => {
     translation_key_error: "",
   });
 
-  async function fetchSettings() {
+  async function fetchSettings(includeCredentialStatus = true) {
     // 非 MyGo（浏览器视觉验收）：内存版样例配置，见 api/devMock.ts。
     if (!isMyGo()) {
       settings.value = mockSettingsGet();
       return;
     }
-    settings.value = await SettingsService.get() as Settings;
+    if (includeCredentialStatus) {
+      settings.value = await SettingsService.get() as Settings;
+    } else {
+      Object.assign(settings.value, await SettingsService.preferences() as Partial<Settings>);
+    }
   }
 
   /**

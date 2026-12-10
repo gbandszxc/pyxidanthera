@@ -121,7 +121,8 @@ MyGo 1.0 提供了本项目正好需要的宿主原语：网页窗口、绑定�
 - 产物改为 NSIS / DMG / deb / rpm；旧 Windows MSI 用户无法应用内升级，需要手动迁移。
 - Linux 运行依赖 GTK 4.14+ / WebKitGTK 6.0；旧发行版需要用户自行升级系统库。
 - 宿主级 CSP 降级为页面 meta，防护面比宿主注入略窄；以 `index.html` 策略与验收兜底。
-- 安装包未做代码签名；macOS ad hoc 签名、Windows SmartScreen 提示属已知行为。
+- 初始发布使用 macOS ad hoc 签名。现行 Developer ID 签名与公证配置见
+  [ADR 0063](0063-macos-signing-and-keychain.md)；Windows 仍可能出现 SmartScreen 提示。
 
 ## 替代方案
 

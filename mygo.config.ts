@@ -13,6 +13,9 @@ const UPDATER_PUBLIC_KEY = "Lyl9YTCm7ZlYRrmcZ8AWrawLcwmtbjzUmF2NixIvG/I=";
 // 只认单文件多章节），通过该环境变量把路径传进来；本地构建不设置时保持默认：
 // 只读仓库根的 CHANGELOG.md（不存在就不带发布说明）。
 const updaterChangelog = process.env.MYGO_UPDATER_CHANGELOG;
+const macosSigningIdentity = process.env.PYXI_MACOS_SIGNING_IDENTITY;
+const macosNotaryProfile = process.env.PYXI_MACOS_NOTARY_PROFILE;
+const macosNotaryKeychain = process.env.PYXI_MACOS_NOTARY_KEYCHAIN;
 
 const config = {
   name: "Pyxidanthera",
@@ -29,6 +32,14 @@ const config = {
   devCommand: "bun run --cwd frontend dev",
   buildCommand: "bun run --cwd frontend build",
   frontendDist: "frontend/dist",
+  ...(macosSigningIdentity ? {
+    macos: {
+      signingIdentity: macosSigningIdentity,
+      ...(macosNotaryProfile ? {
+        notarize: { keychainProfile: macosNotaryProfile, keychain: macosNotaryKeychain },
+      } : {}),
+    },
+  } : {}),
   // 无签名归档的构建不注入更新源，否则更新器会去请求不存在的清单。
   ...(process.env.MYGO_UPDATER_PRIVATE_KEY?.trim() ? {
     updates: {

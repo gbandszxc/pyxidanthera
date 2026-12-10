@@ -11,7 +11,7 @@ import enUS from "./locales/en-US";
 import jaJP from "./locales/ja-JP";
 import { useSettingsStore } from "./stores/settings";
 
-// 从 localStorage 读取上次选择（前端独立持久化，不依赖后端 settings）
+// 设置读取成功前以 localStorage 的上次选择为准。
 const savedLang = localStorage.getItem("pyxi-lang") || "zh-CN";
 
 const i18n = createI18n({
@@ -31,7 +31,14 @@ app.use(i18n);
 
 // 先读已保存设置再开始初次路由，避免默认页闪现或覆盖明确的深链入口。
 async function mountApp(): Promise<void> {
-  await useSettingsStore().fetchSettings().catch(() => {});
+  const settingsStore = useSettingsStore();
+  await settingsStore.fetchSettings(false).then(() => {
+    const language = settingsStore.settings.language;
+    if ((language === "zh-CN" || language === "en-US" || language === "ja-JP") && language !== i18n.global.locale.value) {
+      i18n.global.locale.value = language;
+      localStorage.setItem("pyxi-lang", language);
+    }
+  }).catch(() => {});
   app.use(router);
   await router.isReady();
   app.mount("#app");

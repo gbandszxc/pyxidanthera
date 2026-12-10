@@ -12,11 +12,11 @@
       <nav class="settings-nav" :aria-label="t('settings.groupsLabel')">
         <button v-for="item in navItems" :key="item.id" type="button" class="settings-nav-item" :class="{ active: activeSection === item.id }" :aria-current="activeSection === item.id ? 'true' : undefined" @click="selectSection(item.id)">{{ item.label }}</button>
       </nav>
-      <div ref="body" class="settings-dialog-body"><SettingsPanel ref="settingsPanel" :section="activeSection" :active="show" /></div>
+      <div ref="body" class="settings-dialog-body"><SettingsPanel v-if="hasOpened" ref="settingsPanel" :section="activeSection" :active="show" /></div>
     </div>
     <footer class="settings-dialog-footer">
       <md-text-button :disabled="saving" @click="handleCancel">{{ t("common.cancel") }}</md-text-button>
-      <md-filled-button :disabled="saving" :aria-busy="saving" @click="handleSave">{{ t("common.save") }}</md-filled-button>
+      <md-filled-button :disabled="saving || !settingsPanel?.ready" :aria-busy="saving" @click="handleSave">{{ t("common.save") }}</md-filled-button>
     </footer>
   </dialog>
   <dialog ref="unsavedDialog" class="m3-dialog unsaved-dialog" :aria-label="t('settings.unsavedTitle')" @cancel="onUnsavedCancel" @click="onUnsavedBackdropClick">
@@ -58,12 +58,15 @@ const unsavedDialog = ref<HTMLDialogElement | null>(null);
 const body = ref<HTMLElement | null>(null);
 const settingsPanel = ref<InstanceType<typeof SettingsPanel> | null>(null);
 const activeSection = ref<SettingsSection>("general");
+// 凭据状态只在首次打开设置时读取，关闭后保留面板状态。
+const hasOpened = ref(props.show);
 /** 保存 IPC 在途标记：防双击重复提交，期间禁用底部两键并拦下全部关闭路径（失败必复位）。 */
 const saving = ref(false);
 const navItems = computed(() => SETTINGS_SECTIONS.map(id => ({ id, label: t(`settings.groups.${id}`) })));
 watch(() => props.show, (show) => {
   if (!dialog.value) return;
   if (show) {
+    hasOpened.value = true;
     // 每次打开都按打开方意图定位分区（缺省「通用」）；要聚焦字段时等分区渲染完成再交给 SettingsPanel
     activeSection.value = props.initialSection;
     dialog.value.showModal();

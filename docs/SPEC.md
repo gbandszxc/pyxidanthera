@@ -149,7 +149,7 @@ MyGo 只提供宿主能力（窗口、绑定服务、类型化事件、通道、
 Pyxidanthera/
 ├─ main.go                     # 唯一入口：装配、Bind、宿主安装、Run
 ├─ go.mod / go.sum             # module + tool github.com/egoist/mygo/cmd/mygo
-├─ mygo.config.ts              # name / slug / identifier / version / bindings / updates
+├─ mygo.config.ts              # name / slug / identifier / version / bindings / macOS 签名 / updates
 ├─ dev.ps1 / dev.sh            # 开发、构建、测试、日志入口
 ├─ internal/
 │  ├─ agent/                   # Agent 内核：runtime / scheduler(AIMD) / budget / compaction /
@@ -174,7 +174,7 @@ Pyxidanthera/
 │  ├─ pixiv/                   # client（限速/重试/429）/ api / csrf / pximg 白名单
 │  ├─ platform/                # 在文件管理器中定位
 │  ├─ saucenao/                # 以图识图客户端与历史
-│  ├─ settings/                # 设置补丁校验、保存编排、变更监听
+│  ├─ settings/                # 设置快照、按需读取凭据状态、补丁校验、保存编排、变更监听
 │  ├─ store/                   # SQLite schema、迁移、各表查询
 │  ├─ sync/                    # WebDAV 同步：载荷、加密、合并
 │  ├─ translate/               # 分块 / 产物 / 校验 / 发布 / v1 只读兼容
@@ -930,8 +930,8 @@ CREATE INDEX IF NOT EXISTS idx_browse_search_history_searched
   同步口令可选；未配置时用内置默认口令派生加密密钥（ADR 0049，保护强度为混淆级）。
 - 以上各键在 `settings_save` 白名单内（`internal/settings/patch.go` 共 57 个键，含兼容保留的
   `backend_port`）；`translation_api_key` 是补丁里的独立写入键，不进 Settings 结构或文件。
-  `Settings.Get` 额外返回 `translation_key_saved` 布尔、`translation_key_error` 安全文案，以及
-  `webdav_password_saved` / `sync_passphrase_saved` 两个布尔（凭据库不可用按未配置降级，
+  `Settings.Get` 额外返回 `translation_key_configured` 布尔、`translation_key_error` 安全文案，以及
+  `webdav_password_configured` / `sync_passphrase_configured` 两个布尔（凭据库不可用按未配置降级，
   不返回任何原文）。
 - `Settings.Save(settings, webdavPassword?, syncPassphrase?)`：后两个可选参数是同步凭据的独立
   写入通道——省略 = 保持既有条目，空串 = 删除条目。同步口令只 trim、不再校验长度（ADR 0049）；
@@ -1148,8 +1148,8 @@ fail-closed（仅在「全部」档可见）。详情页仍可访问，仅在关
 
 ## 7. IPC 命令设计
 
-绑定服务集中在 `internal/api`，每领域一个文件；13 个服务 / **102 个方法** =
-97 个原命令 + 5 个宿主桥接。前端调用名为小驼峰方法，参数按位置传递；下表「旧命令」是
+绑定服务集中在 `internal/api`，每领域一个文件；13 个服务 / **103 个方法** =
+97 个原命令 + 6 个新增方法。前端调用名为小驼峰方法，参数按位置传递；下表「旧命令」是
 迁移前的命令名，便于维护与检索。
 全部服务在创建主窗口前绑定，抓取任务事件在运行期取主窗口作为发送目标。
 
@@ -1236,11 +1236,12 @@ fail-closed（仅在「全部」档可见）。详情页仍可访问，仅在关
 | `tasks_delete` | `Tasks.DeleteMany` | `(taskIDs []string)` |
 | `tasks_delete_completed` | `Tasks.DeleteCompleted` | — |
 
-#### Settings（2）· Maintenance（4）
+#### Settings（3）· Maintenance（4）
 
 | 旧命令 | 新方法 | 参数 / 返回 |
 |---|---|---|
-| `settings_get` | `Settings.Get` | `() → json.RawMessage`（设置 + 凭据派生标志） |
+| `settings_get` | `Settings.Get` | `() → json.RawMessage`（设置 + 凭据派生标志，首次打开设置弹窗时读取） |
+| — | `Settings.Preferences` | `() → json.RawMessage`（设置快照，应用启动及以图识图读取，不访问系统凭据库） |
 | `settings_save` | `Settings.Save` | `(settings, webdavPassword *string, syncPassphrase *string) → json.RawMessage`（`{"status":"success"}`）；失败返回 `*ipcerr.Error` |
 | `clear_logs` | `Maintenance.ClearLogs` | `() → json.RawMessage` |
 | `maintenance_info` | `Maintenance.Info` | `() → json.RawMessage`（缓存 / 日志路径、字节数、文件数） |
@@ -1404,6 +1405,8 @@ bash ./dev.sh dev start  # 后台 Vite + go tool mygo dev + 窗口
    `update-<os>-<arch>.json` 清单；未配置时只发布安装程序。
 6. 旧版用户从 Release 手动安装 Pyxidanthera。新版发布 `pyxidanthera` 安装包与更新资产，
    首次启动可导入旧数据（§5.4）。
+7. macOS 发布可配置 Apple Developer ID 签名与公证。DMG 内的应用和自动更新包使用同一
+   发布身份，既有钥匙串授权可在同一 Team ID 和应用标识的版本之间沿用（ADR 0063）。
 
 打包前置、CI 细节、签名与系统通知要求以 `docs/PACKAGING.md` 为准，本文不重复。
 
@@ -1504,7 +1507,7 @@ Session 与 API Key 输入使用密码遮罩；翻译 Key 与同步凭据使用�
 | R15 | 旧 Windows MSI 用户无法应用内升级 | 中 | Release 正文写明手动卸载并安装 NSIS；数据与登录态不受影响（ADR 0059） |
 | R16 | Linux deb/rpm 安装的应用内更新不可用 | 中 | 明确提示继续用包管理器升级；`Updater.Enabled()` 返回 false |
 | R17 | 宿主级 CSP 降级为页面 meta | 低 | `index.html` meta 覆盖脚本 / object / 表单；验收检查无 CSP 违规 |
-| R18 | 安装包未做代码签名 | 低 | macOS ad hoc 签名，首次打开右键 → 打开；Windows SmartScreen 提示属正常 |
+| R18 | 安装包缺少发布签名 | 低 | macOS 可配置 Developer ID 签名与公证，缺少 Apple 凭据时沿用 ad hoc；Windows 仍可能出现 SmartScreen |
 | R19 | 翻译缓存 v1 只读兼容的保留期限未定 | 低 | 当前不设自动迁移 / 删除时间点，只由维护入口统一清理 |
 | R20 | 设置界面仍是 Web（M3），未做原生设置窗口 | 低 | 本轮明确保持 Web；菜单 / 对话框 / 通知用原生 |
 
@@ -1576,6 +1579,7 @@ Session 与 API Key 输入使用密码遮罩；翻译 Key 与同步凭据使用�
 | 0059 | 应用内更新改用 mygo.Updater（取代 0040） | [adr/0059-mygo-updater.md](adr/0059-mygo-updater.md) |
 | 0060 | 凭据存储改用 MyGo Secrets（旧条目迁移由 0062 调整） | [adr/0060-mygo-secrets-and-legacy-migration.md](adr/0060-mygo-secrets-and-legacy-migration.md) |
 | 0062 | 更名为 Pyxidanthera，并在首次启动时询问是否导入旧数据 | [adr/0062-pyxidanthera-brand.md](adr/0062-pyxidanthera-brand.md) |
+| 0063 | macOS 发布身份与按需读取系统凭据 | [adr/0063-macos-signing-and-keychain.md](adr/0063-macos-signing-and-keychain.md) |
 | 0061 | 本地图片协议限定主窗口与已登记文件 | [adr/0061-local-image-protocol-access.md](adr/0061-local-image-protocol-access.md) |
 
 ADR 按需追加，不强制一次性写完。

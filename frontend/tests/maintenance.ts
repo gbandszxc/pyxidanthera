@@ -23,8 +23,9 @@ const info = {
 };
 let log = '[WARN] 翻译服务流内错误：{"code":"1301","message":"内容审核拒绝"}';
 let reads = 0, clears = 0, copies = "", fail = false, cacheBusy = false;
+let settingsReads = 0;
 const stub: MyGoStub = installMyGoStub(async (method, args) => {
-  if (method === "Settings.Get") return settings.settings;
+  if (method === "Settings.Get") { settingsReads++; return settings.settings; }
   if (method === "Maintenance.Info") return structuredClone(info);
   if (method === "Maintenance.ReadLogs") { reads++; if (fail) throw "模拟日志读取失败"; return log; }
   if (method === "Maintenance.ClearCache") { if (cacheBusy) throw "小说翻译正在进行，请完成后再清理"; clears++; const kind = args[0] as "translation" | "images"; info[kind].bytes = 0; info[kind].files = 0; return {}; }
@@ -35,7 +36,10 @@ Object.defineProperty(navigator, "clipboard", { configurable: true, value: { wri
 const show = ref(false);
 createApp({ render: () => createVNode(Dialog, { show: show.value, "onUpdate:show": (value: boolean) => { show.value = value; } }) }).use(pinia).use(i18n).mount("#app");
 async function run() {
-  await settle(); show.value = true; await settle();
+  await settle();
+  assert(settingsReads === 0, "设置弹窗未打开时不应读系统凭据");
+  show.value = true; await settle();
+  await until(() => settingsReads === 1, "打开设置后读取凭据状态");
   [...document.querySelectorAll<HTMLElement>(".settings-nav-item")].find(el => el.textContent === "维护")!.click(); await settle();
   const panel = () => document.querySelector<HTMLElement>(".maintenance-storage")!;
   const click = async (root: Element, label: string) => { const button = [...root.querySelectorAll<HTMLElement>("md-text-button,md-filled-button")].find(el => el.textContent?.trim() === label); assert(button, `找到 ${label}`); button.click(); await settle(); };

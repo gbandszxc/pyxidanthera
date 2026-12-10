@@ -138,8 +138,8 @@ go tool mygo vet          # MyGo 侧的配置与绑定检查
   - 更新清单 `update-<os>-<arch>.json`（版本、发布说明、日期、归档与增量的 URL / 大小 / 签名）；
   - 增量包 `pyxidanthera-<旧版本>-to-<新版本>-<os>-<arch>.delta`。
 - 未配置签名私钥时只发布安装程序（Linux 另有应用归档），不生成清单，已安装应用收不到更新。
-- 安装包未做代码签名：macOS 使用 ad hoc 签名，Windows 无签名（SmartScreen 提示属于
-  正常现象）。对外分发需要的 Developer ID / 代码签名证书不在本仓库配置内。
+- macOS 可用 Apple Developer ID 签名并公证，设置见 §7.1。未配置 Apple 发布凭据时
+  继续使用 ad hoc 签名。Windows 安装包未签名，可能出现 SmartScreen 提示。
 
 ## 5. 更新签名密钥
 
@@ -203,6 +203,34 @@ go tool mygo vet          # MyGo 侧的配置与绑定检查
    不产生死链），最后用 `gh release edit` 回写正文。
 5. 同版本号重复执行只适用于发版当天的补救；已有人安装后，后续修复必须升版本号，
    否则已安装应用不会收到提示。
+
+### 7.1 macOS 发布签名与公证
+
+对外发布使用同一 Apple Developer Team 的 **Developer ID Application** 证书签名，
+并保持 `com.pyxidanthera.desktop` 不变。macOS 可以将已经选择「始终允许」的钥匙串条目
+授权沿用到同一发布身份的后续版本。临时签名会随构建变化，更新重开后可能再次弹窗。
+首次从临时签名版升级到 Developer ID 版，旧条目仍可能各要求一次授权。
+[Apple 代码签名与身份](https://developer.apple.com/documentation/technotes/tn3127-inside-code-signing-requirements)
+
+将以下五项设为仓库的 GitHub Actions secrets。全部缺省时 CI 使用 ad hoc 签名，配置不全或
+签名 / 公证失败则终止发布。启用后为后续发布保留同一 Team ID，续期证书可继续用同一团队。
+
+| Secret | 内容 |
+|---|---|
+| `MACOS_CERTIFICATE` | Developer ID Application 证书及私钥导出的密码保护 `.p12`，以 Base64 保存 |
+| `MACOS_CERTIFICATE_PASSWORD` | 导出 `.p12` 时设置的密码 |
+| `MACOS_NOTARY_KEY` | App Store Connect 团队 API 密钥的 `.p8` 原文 |
+| `MACOS_NOTARY_KEY_ID` | 团队 API 密钥的 Key ID |
+| `MACOS_NOTARY_ISSUER` | App Store Connect API 的 Issuer ID |
+
+CI 将凭据导入本次 macOS job 的临时钥匙串。MyGo 为应用包与 DMG 签名、公证并附加票据，
+再用同一份应用包生成自动更新归档。CI 校验应用签名和两种票据后收集产物。本地 macOS
+签名构建可通过 `PYXI_MACOS_SIGNING_IDENTITY` 指定已安装的签名身份，
+`PYXI_MACOS_NOTARY_PROFILE` 指定 `notarytool store-credentials` 保存的公证配置，
+使用独立钥匙串时另设 `PYXI_MACOS_NOTARY_KEYCHAIN` 路径。
+更新归档仍以 §5 的 `MYGO_UPDATER_PRIVATE_KEY` 签名。
+[Apple 签名证书](https://developer.apple.com/help/account/certificates/create-developer-id-certificates/) ·
+[Apple 公证工具](https://developer.apple.com/documentation/technotes/tn3147-migrating-to-the-latest-notarization-tool)
 
 ## 8. 旧版迁移
 

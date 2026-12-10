@@ -1,5 +1,5 @@
 <template>
-  <section class="settings-panel" :aria-label="t('settings.title')">
+  <section class="settings-panel" :aria-label="t('settings.title')" :aria-busy="!ready" :inert="!ready">
     <template v-if="section === 'general'">
       <div class="m3-field">
         <div class="field-label"><label for="startup-page">{{ t('settings.startupPage') }}</label><HelpTooltip :label="t('settings.startupPage')" :text="t('settings.startupPageHint')" /></div>
@@ -316,6 +316,8 @@ const authStore = useAuthStore();
 const formats = ["txt", "markdown", "epub"];
 const confirmDialog = ref<HTMLDialogElement | null>(null);
 const form = ref<Settings>({ ...settingsStore.settings });
+const ready = ref(false);
+let initialLoad: Promise<void> | undefined;
 const translationKey = ref("");
 const clearTranslationKey = ref(false);
 const translationJson = ref("{}");
@@ -649,7 +651,10 @@ watch(() => props.section, (section) => {
   }
 });
 watch(() => [form.value.theme, form.value.theme_color], applyPreview);
-onMounted(async () => { await settingsStore.fetchSettings(); if (typeof settingsStore.settings.max_wait_seconds !== "number") settingsStore.settings.max_wait_seconds = 180;
+async function initializeForm() {
+  // 凭据授权可能等待系统弹窗。初始化完成前保持表单只读，避免回填覆盖输入。
+  await settingsStore.fetchSettings().catch(() => {});
+  if (typeof settingsStore.settings.max_wait_seconds !== "number") settingsStore.settings.max_wait_seconds = 180;
   // 老配置 / mock 缺运行参数键时补后端默认值，避免草稿里出现 undefined 被当成越界
   form.value = normalizeTranslationAgentSettings({ ...settingsStore.settings });
   outputDirError.value = "";
@@ -664,10 +669,19 @@ onMounted(async () => { await settingsStore.fetchSettings(); if (typeof settings
   if (!form.value.webdav_url) form.value.webdav_url = "";
   if (!form.value.webdav_username) form.value.webdav_username = "";
   resetTranslationDraft(); resetSyncDraft(); savedSnapshot.value = snapshot(); if (form.value.language && form.value.language !== locale.value) applyLanguage(form.value.language);
-  // 诊断是会话级状态，不属于设置草稿：每次打开设置都以后端为准回显。
-  if (props.active) void loadDiagnosticStatus(); });
+  if (props.active) refreshOpenSection();
+  ready.value = true;
+}
+onMounted(() => { initialLoad = initializeForm(); });
 /** 设置弹窗每次打开时重新读取诊断开关（可能有别处改过，或应用重启后已复位）；直达维护分区时同样刷新历史计数。 */
-watch(() => props.active, (active) => { if (active) { void loadDiagnosticStatus(); if (props.section === "maintenance") { void refreshSaucenaoHistoryCount(); void refreshBrowseSearchHistoryCount(); } } });
+function refreshOpenSection() {
+  void loadDiagnosticStatus();
+  if (props.section === "maintenance") {
+    void refreshSaucenaoHistoryCount();
+    void refreshBrowseSearchHistoryCount();
+  }
+}
+watch(() => props.active, (active) => { if (active && ready.value) refreshOpenSection(); });
 /** 有未保存改动：弹窗据此决定关闭前是否提示。 */
 function hasUnsaved() { return Boolean(translationKey.value) || clearTranslationKey.value || Boolean(webdavPassword.value) || clearWebdavPassword.value || Boolean(syncPassphrase.value) || clearSyncPassphrase.value || Boolean(savedSnapshot.value) && savedSnapshot.value !== snapshot(); }
 /** 回滚到上次保存值（取消 / 确认放弃修改）。主题预览随表单回到已保存值。 */
@@ -681,7 +695,7 @@ function reset() {
   resetTranslationDraft(); resetSyncDraft(); syncStatus.value = null; savedSnapshot.value = snapshot();
   if (form.value.language && form.value.language !== locale.value) applyLanguage(form.value.language);
 }
-defineExpose({ save, reset, hasUnsaved, focusField });
+defineExpose({ save, reset, hasUnsaved, focusField, ready });
 /** 后端结构化错误 field → 错误 ref 回填（ADR 0044）；未列出的键落 Snackbar 兜底。 */
 const FIELD_ERROR_SETTERS: Record<string, (text: string) => void> = {
   output_dir: (text) => { outputDirError.value = text; },
@@ -692,6 +706,7 @@ const FIELD_ERROR_SETTERS: Record<string, (text: string) => void> = {
   novel_series_filename_template: (text) => { templateErrors.value.series = text; },
 };
 async function save(): Promise<boolean> {
+  if (!ready.value) return false;
   // 数字字段保存前预校验：空 / NaN / 越界在字段下方直接标红并阻止整表写入（同 output-dir 配方）。
   if (!Number.isFinite(form.value.max_wait_seconds) || form.value.max_wait_seconds < 30 || form.value.max_wait_seconds > 86400) {
     maxWaitError.value = t("settings.maxWaitInvalid");
@@ -786,7 +801,9 @@ function openSaucenaoKeyPage(): void {
  * 经 defineExpose 调用。
  */
 async function focusField(id: string): Promise<void> {
+  await initialLoad;
   await nextTick();
+  if (!props.active) return;
   // Material Web 组件等 updateComplete 再聚焦，否则内部 input 尚未就绪
   const field = document.getElementById(id) as (HTMLElement & { updateComplete?: Promise<boolean> }) | null;
   if (!field) return;

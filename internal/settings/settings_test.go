@@ -25,6 +25,7 @@ type memSecrets struct {
 	data    map[string][]byte
 	failGet bool
 	failSet bool
+	reads   int
 }
 
 func newMemSecrets() *memSecrets {
@@ -34,6 +35,7 @@ func newMemSecrets() *memSecrets {
 func (m *memSecrets) Get(key string) ([]byte, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.reads++
 	if m.failGet {
 		return nil, errors.New("凭据库不可用")
 	}
@@ -496,6 +498,25 @@ func TestTranslationKeyValidation(t *testing.T) {
 				t.Fatalf("凭据参数非法时不应落盘")
 			}
 		})
+	}
+}
+
+func TestPreferencesDoesNotReadSystemCredentials(t *testing.T) {
+	env := newTestEnv(t)
+	env.secrets.failGet = true
+	raw, err := env.service.Preferences()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var object map[string]jsontext.Value
+	if err := jsonv2.Unmarshal(raw, &object); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := object["startup_page"]; !ok {
+		t.Fatal("设置快照缺少默认启动页")
+	}
+	if _, ok := object["translation_key_configured"]; ok || env.secrets.reads != 0 {
+		t.Fatal("读取设置快照不应查询或返回系统凭据状态")
 	}
 }
 

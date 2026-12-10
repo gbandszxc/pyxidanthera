@@ -160,10 +160,8 @@ func (s *Service) Snapshot() *config.Settings {
 	return s.snapshot()
 }
 
-// Get 返回「当前有效设置 + 凭据派生标志」的 JSON（Rust `settings_get` 形状）：
-// 所有 Settings 字段 + translation_key_configured / translation_key_error /
-// webdav_password_configured / sync_passphrase_configured。凭据原文不出后端。
-func (s *Service) Get(ctx context.Context) (json.RawMessage, error) {
+// Preferences 返回设置快照，启动时可读取主题与默认页，无需访问系统凭据库。
+func (s *Service) Preferences() (json.RawMessage, error) {
 	current := s.Snapshot()
 	if current == nil {
 		return nil, errUnassembled
@@ -171,6 +169,15 @@ func (s *Service) Get(ctx context.Context) (json.RawMessage, error) {
 	data, err := jsonv2.Marshal(current)
 	if err != nil {
 		return nil, fmt.Errorf("无法读取设置: %w", err)
+	}
+	return json.RawMessage(data), nil
+}
+
+// Get 返回设置快照及翻译、同步凭据的配置状态，供设置弹窗使用。
+func (s *Service) Get(ctx context.Context) (json.RawMessage, error) {
+	data, err := s.Preferences()
+	if err != nil {
+		return nil, err
 	}
 	var object map[string]jsontext.Value
 	if err := jsonv2.Unmarshal(data, &object); err != nil {

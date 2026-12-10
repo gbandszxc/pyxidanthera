@@ -628,6 +628,8 @@ export const Settings = {
    * translation_key_error / webdav_password_configured / sync_passphrase_configured 等派生标志。
    */
   get: bind<[], unknown>("Settings.Get", () => []),
+  /** Preferences 返回设置快照，无需读取系统凭据库。 */
+  preferences: bind<[], unknown>("Settings.Preferences", () => []),
   /**
    * Save 以 partial JSON 更新设置（只更新出现的键）；webdavPassword / syncPassphrase
    * 是独立凭据写入参数：省略 = 保持，空串 = 删除。校验 / 保存失败返回结构化错误

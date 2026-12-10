@@ -42,6 +42,14 @@ func (s *Settings) Get(ctx context.Context) (json.RawMessage, error) {
 	return s.service.Get(ctx)
 }
 
+// Preferences 返回设置快照，无需读取系统凭据库。
+func (s *Settings) Preferences() (json.RawMessage, error) {
+	if s.service == nil {
+		return nil, errSettingsUnassembled
+	}
+	return s.service.Preferences()
+}
+
 // Save 以 partial JSON 更新设置（只更新出现的键）；webdavPassword / syncPassphrase
 // 是独立凭据写入参数：省略 = 保持，空串 = 删除。校验 / 保存失败返回结构化错误
 // `{code, field, message}`（ADR 0044）。

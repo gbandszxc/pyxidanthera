@@ -7,8 +7,7 @@
 #       签名归档、增量更新与 update-<os>-<arch>.json 清单，并随 Release 一起上传；
 #       不存在时只发布安装程序，日志里会给出 notice。
 # Release 正文：docs/releases/<版本>.md（存在则作为更新说明）＋ 按实际产物生成的安装包表格
-# 旧版 Tauri 用户：同一 Release 里附带旧命名的 macOS DMG / Linux deb 副本，
-#       使旧链接继续可用；Windows 旧版是 MSI，无等效副本，需手动迁移。
+# macOS：配置 Apple Developer ID 证书和公证密钥后，DMG 及应用内更新使用同一发布者身份。
 # 幂等：同版本号重复执行会先删除旧 v<版本> Release 与 Tag，再重建并覆盖产物
 name: Release
 
@@ -38,6 +37,8 @@ jobs:
     name: 校验版本号与发布说明
     runs-on: ubuntu-22.04
     timeout-minutes: 5
+    outputs:
+      macos_signed: ${{ steps.credentials.outputs.macos_signed }}
     steps:
       - uses: actions/checkout@v4
 
@@ -50,9 +51,14 @@ jobs:
           echo "本次发布：v$VERSION"
 
       - name: 检查发布说明与更新签名密钥
+        id: credentials
         env:
           UPDATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
+          MACOS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
         run: |
+          if [ -n "$MACOS_CERTIFICATE" ]; then
+            echo 'macos_signed=true' >> "$GITHUB_OUTPUT"
+          fi
           if [ -n "$UPDATE_KEY" ]; then
             echo "已配置 MYGO_UPDATER_PRIVATE_KEY：本次发版会签名更新并上传清单。"
           else
@@ -135,6 +141,56 @@ jobs:
             printf '\n\n' >> .dev/CHANGELOG.md
           done
 
+      - name: 导入 macOS 发布签名与公证凭据
+        if: runner.os == 'macOS'
+        shell: bash
+        env:
+          MACOS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          MACOS_NOTARY_KEY: ${{ secrets.MACOS_NOTARY_KEY }}
+          MACOS_NOTARY_KEY_ID: ${{ secrets.MACOS_NOTARY_KEY_ID }}
+          MACOS_NOTARY_ISSUER: ${{ secrets.MACOS_NOTARY_ISSUER }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${MACOS_CERTIFICATE}${MACOS_CERTIFICATE_PASSWORD}${MACOS_NOTARY_KEY}${MACOS_NOTARY_KEY_ID}${MACOS_NOTARY_ISSUER}" ]]; then
+            echo "::notice::尚未配置 Apple 发布凭据，macOS 本次沿用 ad hoc 签名。"
+            exit 0
+          fi
+          for name in MACOS_CERTIFICATE MACOS_CERTIFICATE_PASSWORD MACOS_NOTARY_KEY MACOS_NOTARY_KEY_ID MACOS_NOTARY_ISSUER; do
+            if [[ -z "${!name}" ]]; then
+              echo "::error::macOS 发布凭据缺少 $name。"
+              exit 1
+            fi
+          done
+
+          keychain="$RUNNER_TEMP/pyxidanthera-signing.keychain-db"
+          certificate="$RUNNER_TEMP/pyxidanthera-signing.p12"
+          notary_key="$RUNNER_TEMP/pyxidanthera-notary.p8"
+          trap 'rm -f "$certificate" "$notary_key"' EXIT
+          umask 077
+          password="$(openssl rand -hex 24)"
+          echo "::add-mask::$password"
+          printf '%s' "$MACOS_CERTIFICATE" | base64 --decode > "$certificate"
+          printf '%s' "$MACOS_NOTARY_KEY" > "$notary_key"
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          security import "$certificate" -k "$keychain" -P "$MACOS_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain"
+          security list-keychains -d user -s "$keychain"
+          identity="$(security find-identity -v -p codesigning "$keychain" | awk '/"Developer ID Application:/ { print $2 }')"
+          if [[ ! "$identity" =~ ^[A-F0-9]{40}$ ]]; then
+            echo "::error::临时钥匙串必须包含唯一有效的 Developer ID Application 签名身份。"
+            exit 1
+          fi
+          xcrun notarytool store-credentials pyxidanthera --keychain "$keychain" \
+            --key "$notary_key" --key-id "$MACOS_NOTARY_KEY_ID" --issuer "$MACOS_NOTARY_ISSUER"
+          {
+            printf 'PYXI_MACOS_SIGNING_IDENTITY=%s\n' "$identity"
+            printf 'PYXI_MACOS_NOTARY_PROFILE=pyxidanthera\n'
+            printf 'PYXI_MACOS_NOTARY_KEYCHAIN=%s\n' "$keychain"
+          } >> "$GITHUB_ENV"
+
       - name: mygo build
         shell: bash
         env:
@@ -143,7 +199,19 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: go tool mygo build -platform "${{ matrix.target }}" -version "$VERSION"
 
-      - name: 收集发布资产并生成旧版命名副本
+      - name: 验证 macOS 签名与公证票据
+        if: runner.os == 'macOS' && needs.validate.outputs.macos_signed == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          target='${{ matrix.target }}'
+          stage="build/${target//\//-}"
+          app="$stage/Pyxidanthera.app"
+          codesign --verify --deep --strict -R='anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and identifier "com.pyxidanthera.desktop"' "$app"
+          xcrun stapler validate "$app"
+          xcrun stapler validate "$stage"/*.dmg
+
+      - name: 收集发布资产
         shell: bash
         env:
           MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
@@ -179,7 +247,7 @@ jobs:
 
   release:
     name: 发布 Release（幂等覆盖）
-    needs: build
+    needs: [validate, build]
     runs-on: ubuntu-22.04
     timeout-minutes: 15
     steps:
@@ -193,6 +261,7 @@ jobs:
       - name: 覆盖式发布 v${{ env.VERSION }}
         env:
           GH_TOKEN: ${{ github.token }}
+          MACOS_SIGNED: ${{ needs.validate.outputs.macos_signed }}
         run: |
           set -euo pipefail
           TAG="v$VERSION"
@@ -260,7 +329,12 @@ jobs:
             echo "macOS 通用 DMG 同时支持 Intel 与 Apple Silicon；ARM64 一行另给 Apple Silicon 专用包。"
             echo "Linux 包要求 GTK 4.14+ 与 WebKitGTK 6.0；AppImage 已不再产出，请使用 deb / rpm。"
             echo
-            echo "安装包未做代码签名：macOS 使用 ad hoc 签名，首次打开需右键 → 打开；Windows SmartScreen 提示属正常现象。"
+            if [ "$MACOS_SIGNED" = true ]; then
+              echo "macOS 使用 Apple Developer ID 签名并已公证。首次从临时签名版升级时，已保存条目可能需要重新授权；在钥匙串提示中选择「始终允许」后，同一发布身份的后续版本可沿用授权。"
+            else
+              echo "macOS 使用 ad hoc 签名，系统可能在首次打开或读取钥匙串时要求确认。"
+            fi
+            echo "Windows 安装包未签名，可能出现 SmartScreen 提示。"
             echo
           } > release-notes.md
 

@@ -161,7 +161,7 @@ function detachDrag(): void {
 
 onMounted(() => {
   // 直跳本页时确保 settings 已就绪（App.vue 挂载时也拉过一次，幂等）
-  void settingsStore.fetchSettings().catch(() => {});
+  void settingsStore.fetchSettings(false).catch(() => {});
 });
 
 onActivated(() => {
