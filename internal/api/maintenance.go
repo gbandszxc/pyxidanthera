@@ -207,41 +207,35 @@ func maintExists(path string) bool {
 // maintCheckPath 拒绝操作数据目录本身、越界路径与符号链接 / Windows junction；
 // 不存在的路径直接放行（后续统计 / 清理会把它按空目录处理）。
 func maintCheckPath(appPaths paths.Paths, path string) error {
-	if !maintExists(path) {
+	rel, err := filepath.Rel(appPaths.DataDir, path)
+	rejected := errors.New("维护目录不是应用内的普通目录，拒绝操作")
+	if err != nil || rel == "." || !filepath.IsLocal(rel) {
+		return rejected
+	}
+	// 打开数据根时跟随目录联接，再检查根下每级路径，避免把受管子目录的联接当作普通目录。
+	root, err := os.OpenRoot(appPaths.DataDir)
+	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
-	base, err := filepath.EvalSymlinks(appPaths.DataDir)
 	if err != nil {
-		return fmt.Errorf("无法读取数据目录：%v", err)
+		return fmt.Errorf("无法读取数据目录：%w", err)
 	}
-	resolved, err := filepath.EvalSymlinks(path)
-	if err != nil {
-		return fmt.Errorf("无法读取维护目录：%v", err)
-	}
-	base = filepath.Clean(base)
-	resolved = filepath.Clean(resolved)
-	rel, relErr := filepath.Rel(base, resolved)
-	if stringEqualFoldPath(rel, ".") || relErr != nil || filepath.IsAbs(rel) ||
-		rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return errors.New("维护目录不是应用内的普通目录，拒绝操作")
-	}
-	metadata, err := os.Lstat(path)
-	if err != nil {
-		return errors.New(err.Error())
-	}
-	if metadata.Mode()&os.ModeSymlink != 0 {
-		return errors.New("维护目录不是应用内的普通目录，拒绝操作")
+	defer root.Close()
+	var current string
+	for component := range strings.SplitSeq(rel, string(filepath.Separator)) {
+		current = filepath.Join(current, component)
+		info, err := root.Lstat(current)
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("无法读取维护目录：%w", err)
+		}
+		if info.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0 {
+			return rejected
+		}
 	}
 	return nil
-}
-
-// stringEqualFoldPath 在 Windows 上按大小写不敏感比较路径分量（Rust 行为在
-// Windows 上区分大小写，但实际文件系统不区分；避免把同一目录误判为越界）。
-func stringEqualFoldPath(left, right string) bool {
-	if left == right {
-		return true
-	}
-	return filepath.Separator == '\\' && strings.EqualFold(left, right)
 }
 
 // maintUsage 递归统计目录占用：跳过符号链接，只累计普通文件与子目录。
@@ -261,7 +255,7 @@ func maintUsage(path string) (uint64, int64, error) {
 		if err != nil {
 			return 0, 0, errors.New(err.Error())
 		}
-		if metadata.Mode()&os.ModeSymlink != 0 {
+		if metadata.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0 {
 			continue
 		}
 		if metadata.IsDir() {
@@ -361,7 +355,7 @@ func maintClearDirectory(path string) error {
 		if err != nil {
 			return errors.New(err.Error())
 		}
-		if metadata.Mode()&os.ModeSymlink != 0 {
+		if metadata.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0 {
 			return errors.New("缓存包含链接，拒绝清理链接目标")
 		}
 		if metadata.IsDir() {

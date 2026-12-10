@@ -28,18 +28,24 @@ async function checkHelp(container: Element) {
   const buttons = [...container.querySelectorAll<HTMLButtonElement>(".help-trigger")];
   assert(buttons.length, "存在帮助入口");
   for (const button of buttons) {
+    // 键盘和指针进入同一个可见按钮，让布局滚动事件先于浮层交互完成。
+    button.scrollIntoView({ block: "nearest", behavior: "instant" });
+    await settle();
     const tip = document.getElementById(button.getAttribute("aria-describedby")!)!;
     assert(tip.textContent?.trim() && !tip.matches(":popover-open") && getComputedStyle(tip).display === "none", "说明默认隐藏且具有关联内容");
     button.dispatchEvent(new PointerEvent("pointerenter")); await settle();
-    assert(tip.matches(":popover-open"), "悬停显示说明");
+    assert(tip.matches(":popover-open"), `悬停显示说明：${button.getAttribute("aria-label")}`);
+    window.dispatchEvent(new Event("scroll"));
+    assert(tip.matches(":popover-open"), "锚点未移动的滚动事件保持说明打开");
     button.dispatchEvent(new PointerEvent("pointerleave"));
     tip.dispatchEvent(new PointerEvent("pointerenter"));
     await new Promise(resolve => setTimeout(resolve, 180));
     assert(tip.matches(":popover-open"), "可移动到说明继续阅读");
     window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true })); await settle();
     assert(!tip.matches(":popover-open"), "Esc 关闭说明");
-    button.focus(); await settle();
-    assert(tip.matches(":popover-open") && document.activeElement === button, "键盘聚焦显示，焦点留在按钮");
+    button.focus({ preventScroll: true }); await settle();
+    assert(document.activeElement === button, `键盘焦点留在按钮：${button.getAttribute("aria-label")}`);
+    assert(tip.matches(":popover-open"), `键盘聚焦显示说明：${button.getAttribute("aria-label")}`);
     button.click(); await settle();
     document.body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true })); await settle();
     assert(!tip.matches(":popover-open"), "点击外部关闭");

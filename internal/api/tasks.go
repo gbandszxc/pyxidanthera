@@ -46,9 +46,9 @@ func WithTasksSettings(source SettingsSource) TasksOption {
 	return func(s *Tasks) { s.settings = source }
 }
 
-// WithTasksWindow 注入事件目标主窗口（只 Emit，禁止 Broadcast）。
-func WithTasksWindow(win *mygo.Window) TasksOption {
-	return func(s *Tasks) { s.window = win }
+// WithTasksWindowSource 注入事件目标主窗口（只 Emit，禁止 Broadcast）。
+func WithTasksWindowSource(window func() *mygo.Window) TasksOption {
+	return func(s *Tasks) { s.window = window }
 }
 
 // Tasks 是抓取任务的绑定服务；返回体为原样 JSON（`{items}`、`{status}`、`{error}` 等）。
@@ -56,7 +56,7 @@ type Tasks struct {
 	manager  *crawl.TaskManager
 	cookies  CookieLoader
 	settings SettingsSource
-	window   *mygo.Window
+	window   func() *mygo.Window
 }
 
 // NewTasks 创建任务服务；选项由集成单元注入。
@@ -224,7 +224,10 @@ func (s *Tasks) settingsSnapshot() config.Settings {
 
 // taskSink 构建事件出口：只 Emit 到主窗口，窗口未注入时丢弃。
 func (s *Tasks) taskSink() crawl.Sink {
-	win := s.window
+	if s.window == nil {
+		return nil
+	}
+	win := s.window()
 	if win == nil {
 		return nil
 	}

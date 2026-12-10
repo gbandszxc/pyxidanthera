@@ -34,6 +34,7 @@
 | `mygo.Bind` 绑定 13 个服务 | `main.go`、`internal/api/*.go` |
 | 生成 TypeScript 客户端 | `frontend/src/mygo.ts`（`go tool mygo generate`；`main.go` 的 `MYGO_GENERATE` 分支用桩绑定） |
 | `mygo.Protocol.Handle` 注册四个协议 | `internal/app/host.go` |
+| `pixiv-download` 主窗口检查与原生拖放 | `mygo.CallerPage` / `Window.OnFileDrop`，见 ADR 0061 |
 | 窗口 / `OnClose` / `BindWindowControls` / 首帧主题 | `internal/app/host.go` |
 | `PageOptions` / `NewEphemeralSession` / `OnWillNavigate` | `internal/auth/**` |
 | `mygo.Secrets` | `internal/creds/**` |

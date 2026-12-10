@@ -27,6 +27,8 @@
 - 左上角复选框为纯透明方框设计，去除深灰色背景底衬；右上角在悬停（hover）时浮现胶囊操作条（查看详情 / 打开文件或目录 / 删除），未悬停时不占用空间；多 P 标牌（如 `7P`）置于右下角，避免与操作区重叠。
 ### 3. 本地已下载插画协议：`pixiv-download`
 
+> MyGo 版的文件授权与缓存策略已由 [ADR 0061](0061-local-image-protocol-access.md) 更新。
+
 - 注册本地自定义协议 `pixiv-download`：
   - Windows：`http://pixiv-download.localhost/<path>`
   - macOS / Linux：`pixiv-download://localhost/<path>`

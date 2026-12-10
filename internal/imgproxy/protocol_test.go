@@ -60,7 +60,7 @@ func TestAvatarHandlerServesCacheFile(t *testing.T) {
 
 func TestDownloadHandlerServesLocalImage(t *testing.T) {
 	dir := t.TempDir()
-	imagePath := filepath.Join(dir, "photo.jpg")
+	imagePath := filepath.Join(dir, "封面%25.jpg")
 	if err := os.WriteFile(imagePath, []byte("LOCAL"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -70,7 +70,11 @@ func TestDownloadHandlerServesLocalImage(t *testing.T) {
 	}
 	p := New(WithDataDir(dir))
 	handler := p.DownloadHandler()
-	target := "http://pixiv-download.localhost" + (&url.URL{Path: "/" + absolute}).EscapedPath()
+	target := "http://pixiv-download.localhost/" + url.PathEscape(absolute)
+	if response := serveHandler(handler, target); response.Code != http.StatusNotFound {
+		t.Fatalf("未登记的图片状态码 = %d，期望 404", response.Code)
+	}
+	p.AllowLocalImage(absolute)
 
 	response := serveHandler(handler, target)
 	if response.Code != http.StatusOK {
@@ -79,7 +83,7 @@ func TestDownloadHandlerServesLocalImage(t *testing.T) {
 	if got := response.Header().Get("Content-Type"); got != "image/jpeg" {
 		t.Errorf("Content-Type = %q", got)
 	}
-	if got := response.Header().Get("Cache-Control"); got != "public, max-age=86400" {
+	if got := response.Header().Get("Cache-Control"); got != "no-store" {
 		t.Errorf("Cache-Control = %q", got)
 	}
 	if !bytes.Equal(response.Body.Bytes(), []byte("LOCAL")) {
@@ -96,17 +100,13 @@ func TestDownloadHandlerServesLocalImage(t *testing.T) {
 	if response := serveHandler(handler, "http://pixiv-download.localhost/missing.jpg"); response.Code != http.StatusNotFound {
 		t.Errorf("缺失文件状态码 = %d，期望 404", response.Code)
 	}
-}
-
-func TestStripWindowsLeadingSeparators(t *testing.T) {
-	cases := map[string]string{
-		`/C:/Users/x.jpg`: `C:/Users/x.jpg`,
-		`\C:\x.jpg`:       `C:\x.jpg`,
-		`/C:x.jpg`:        `C:x.jpg`,
+	if err := os.Rename(imagePath, filepath.Join(dir, "previous.jpg")); err != nil {
+		t.Fatal(err)
 	}
-	for input, want := range cases {
-		if got := stripWindowsLeadingSeparators(input); got != want {
-			t.Errorf("stripWindowsLeadingSeparators(%q) = %q，期望 %q", input, got, want)
-		}
+	if err := os.WriteFile(imagePath, []byte("REPLACED"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if response := serveHandler(handler, target); response.Code != http.StatusNotFound {
+		t.Errorf("替换后的图片应重新登记，状态码 = %d", response.Code)
 	}
 }

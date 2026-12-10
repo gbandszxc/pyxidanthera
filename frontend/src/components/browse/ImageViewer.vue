@@ -955,14 +955,13 @@ function stepPage(delta: number): void {
 
 /** 一次滚轮手势限速，防止触控板惯性或密集滚轮事件连续跳过多页。胶卷仍原生滚动。
  *  竖屏模式下不拦截：滚轮交给浮层内自持滚动容器原生连续滚动（条漫自由浏览，无整页翻页）。
- *  非竖屏一律 preventDefault——模态窗口内不滚动背景：多页按跨页步进翻页，单页吞掉滚轮不动作。 */
+ *  普通翻页模式拦截滚轮，避免滚动模态窗背后的页面；缩放手势交给 WebView。 */
 let lastWheelPageAt = -Infinity;
 function onFullscreenWheel(e: WheelEvent): void {
-  if (verticalOn.value) return;
+  if (verticalOn.value || e.ctrlKey || e.metaKey) return;
   if (e.composedPath().some(node => node instanceof HTMLElement && node.classList.contains("fs-filmstrip"))) return;
   e.preventDefault();
-  // 缩放组合键（Ctrl/⌘+滚轮）与水平主导手势不参与翻页
-  if (e.ctrlKey || e.metaKey || !e.deltaY || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+  if (!e.deltaY || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
   if (!multi.value) return;
   const now = performance.now();
   if (now - lastWheelPageAt < 250) return;

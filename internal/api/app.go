@@ -58,6 +58,11 @@ func WithAppImagePicker(picker func() (string, error)) AppOption {
 	}
 }
 
+// WithAppLocalImages 登记用户从原生对话框选中的本地图片。
+func WithAppLocalImages(allow func(string)) AppOption {
+	return func(s *App) { s.allowImage = allow }
+}
+
 // WithAppThemeSetter 注入主题设置（测试替身；缺省用 mygo.Theme）。
 func WithAppThemeSetter(setter func(string) error) AppOption {
 	return func(s *App) {
@@ -84,6 +89,7 @@ type App struct {
 	opener        func(string) error
 	pickDirectory func(*string) (string, error)
 	pickImage     func() (string, error)
+	allowImage    func(string)
 	setTheme      func(string) error
 	exit          func()
 }
@@ -153,7 +159,11 @@ func (s *App) PickDirectory(ctx context.Context, defaultPath *string) (string, e
 // PickImageFile 打开图片文件选择对话框（png/jpg/jpeg/gif/webp）；取消返回空串。
 func (s *App) PickImageFile(ctx context.Context) (string, error) {
 	if s.pickImage != nil {
-		return s.pickImage()
+		path, err := s.pickImage()
+		if err == nil && path != "" && s.allowImage != nil {
+			s.allowImage(path)
+		}
+		return path, err
 	}
 	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
 		Parent: s.parentWindow(),
@@ -167,6 +177,9 @@ func (s *App) PickImageFile(ctx context.Context) (string, error) {
 	}
 	if len(paths) == 0 {
 		return "", nil
+	}
+	if s.allowImage != nil {
+		s.allowImage(paths[0])
 	}
 	return paths[0], nil
 }

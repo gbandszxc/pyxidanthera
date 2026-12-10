@@ -14,11 +14,13 @@ const trigger = ref<HTMLButtonElement | null>(null);
 const tooltip = ref<HTMLElement | null>(null);
 let pinned = false;
 let closeTimer: ReturnType<typeof setTimeout> | undefined;
+let lastAnchor: DOMRect | undefined;
 
 function cancelClose() { clearTimeout(closeTimer); }
 function close() {
   cancelClose();
   pinned = false;
+  lastAnchor = undefined;
   if (tooltip.value?.matches(":popover-open")) tooltip.value.hidePopover();
   window.removeEventListener("keydown", onKeydown, true);
   window.removeEventListener("pointerdown", onOutside, true);
@@ -32,16 +34,19 @@ function show() {
   if (!tip || !button || tip.matches(":popover-open")) return;
   // 原生 top layer 避免设置 dialog 的滚动区裁切说明。
   tip.showPopover();
-  const anchor = button.getBoundingClientRect();
+  position(tip, button.getBoundingClientRect());
+  window.addEventListener("keydown", onKeydown, true);
+  window.addEventListener("pointerdown", onOutside, true);
+  window.addEventListener("resize", close);
+  window.addEventListener("scroll", onScroll, true);
+}
+function position(tip: HTMLElement, anchor: DOMRect) {
+  lastAnchor = anchor;
   const gap = parseFloat(getComputedStyle(tip).getPropertyValue("--space-sm")) || 8;
   const margin = gap * 2;
   const below = anchor.bottom + gap;
   tip.style.left = `${Math.max(margin, Math.min(anchor.left, innerWidth - tip.offsetWidth - margin))}px`;
   tip.style.top = `${Math.max(margin, below + tip.offsetHeight <= innerHeight - margin ? below : anchor.top - gap - tip.offsetHeight)}px`;
-  window.addEventListener("keydown", onKeydown, true);
-  window.addEventListener("pointerdown", onOutside, true);
-  window.addEventListener("resize", close);
-  window.addEventListener("scroll", onScroll, true);
 }
 function scheduleClose() {
   if (!pinned && document.activeElement !== trigger.value) {
@@ -57,8 +62,14 @@ function onOutside(event: Event) {
   if (!root.value?.contains(event.target as Node)) close();
 }
 function onScroll(event: Event) {
-  if (event.target instanceof Node && tooltip.value?.contains(event.target)) return;
-  close();
+  const tip = tooltip.value;
+  const button = trigger.value;
+  if (!tip || !button || !lastAnchor || (event.target instanceof Node && tip.contains(event.target))) return;
+  const anchor = button.getBoundingClientRect();
+  // 布局已更新后才派发的滚动事件不会移动浮层的锚点。
+  if (anchor.left === lastAnchor.left && anchor.top === lastAnchor.top) return;
+  if (document.activeElement === button) position(tip, anchor);
+  else close();
 }
 function onKeydown(event: KeyboardEvent) {
   if (event.key !== "Escape") return;

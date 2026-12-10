@@ -3,7 +3,7 @@
 > **状态**：v1.4 · MyGo 1.0（`github.com/egoist/mygo` v1.0.0-beta.7）+ Go 1.27 · 2026-12-09
 > **真相源**：本文档是项目开发的唯一真相源。任何架构变更须先更新本文档（或追加 ADR），再改代码。
 > v1.4：宿主与后端迁移到 MyGo 1.0 / Go 1.27；绑定服务、类型化事件、通道与自定义协议取代旧命令 IPC，用户数据布局与产品行为不变（ADR 0057–0060）。
-> 应用版本仍以 `mygo.config.ts` 的 `version` 为准（当前 `1.3.11`），发版时由 `-version` 注入，本文的 v1.4 是规格文档版本。
+> 应用版本以 `mygo.config.ts` 的 `version` 为准（当前 `1.4.0`），发版时由 `-version` 注入，本文的 v1.4 是规格文档版本。
 
 ---
 
@@ -1067,6 +1067,8 @@ GitHub 入口 / 退出登录）。设置弹窗 `SettingsDialog` 为 M3 原生 di
 **下载页**：页签壳 `ToolsView`（默认 `/tools/tasks`）；任务卡片两行紧凑布局；下载历史支持
 列表 / 宫格双模式，本地已下载图片经 `pixiv-download` 协议回显，小说呈现立体书本封面；
 本地文件被移走时显示「图片已被移除」空态。偏好经 localStorage 持久化。
+`pixiv-download` 仅向主窗口回显本次会话已登记的图片。路径来自下载历史封面、以图识图历史、
+原生文件选择或拖放。回显时核对文件身份，响应不缓存（ADR 0061）。
 底部 32px 状态栏常驻，展示活跃任务与代表进度；共享 `task:progress` / `task:done` 订阅，
 保留 2s 轮询兜底。
 
@@ -1085,6 +1087,9 @@ fail-closed（仅在「全部」档可见）。详情页仍可访问，仅在关
 按同一语言代码选择。
 
 ### 6.3 设计系统
+
+帮助说明浮层在迟到的滚动事件到达而锚点未移动时保持打开。触发器保留键盘焦点时，
+浮层随滚动重新定位。
 
 - UI 层为 `@material/web`（M3 原语），视觉规范的真相源是根目录 `DESIGN.md`，
   `.impeccable/design.json` 与其保持同步。
@@ -1119,6 +1124,7 @@ fail-closed（仅在「全部」档可见）。详情页仍可访问，仅在关
   `/user-profile/` 等其它路径与 `original` 档原样返回。绝不构造 `{datePath}` 与文件名。
 - **作品查看器**：多页纵向渐进加载；详情页顶栏图片宽度缩放（`detail_image_scale`）；
   全屏浮层支持单页 / 双图 / 方向切换 / 竖屏模式、胶卷缩略图、键盘与 PgUp/PgDn；
+  Ctrl / Command 加滚轮交由 WebView 处理缩放。
   右键菜单保存单张 / 复制地址；R-18 遮罩。
 - **ugoira 播放**：`Browse.UgoiraFrames` 取帧（`src` 600×600 优先，回退 `originalSrc`、
   `zip_urls.original`），白名单解包到 `<data>/cache/img/ugoira/<id>/`，返回
@@ -1143,6 +1149,7 @@ fail-closed（仅在「全部」档可见）。详情页仍可访问，仅在关
 绑定服务集中在 `internal/api`，每领域一个文件；13 个服务 / **102 个方法** =
 97 个原命令 + 5 个宿主桥接。前端调用名为小驼峰方法，参数按位置传递；下表「旧命令」是
 迁移前的命令名，便于维护与检索。
+全部服务在创建主窗口前绑定，抓取任务事件在运行期取主窗口作为发送目标。
 
 ### 7.1 服务与方法
 
@@ -1411,6 +1418,7 @@ bash ./dev.sh dev start  # 后台 Vite + go tool mygo dev + 窗口
 - **维护**：设置维护组显示日志总大小、目录复制和确认后清理；清理截断当前及遗留轮转普通
   `.log` 文件，保留活动 logger 句柄；最近 200 行 / 64 KiB 轮询读取，读取前 `Flush` 并脱敏。
   缓存显示翻译 / 图片分类与总大小，翻译运行时禁止清理译文（ADR 0027）。
+  Windows 支持把数据根目录放在目录联接后面，受管子路径中的联接和符号链接不参与清理。
 - **诊断**：HTTP 错误正文读取上限 64 KiB，仅记录 code/type/message/param/request_id；
   流内错误保留同样诊断，截断 / 提前结束 / 超时 / 连接失败记录成因。Key、Cookie 等凭据与
   URL 脱敏，字符串限 4096 字并压平控制字符。非 JSON 错误正文只记格式与大小；模型 JSON
@@ -1565,6 +1573,7 @@ Session 与 API Key 输入使用密码遮罩；翻译 Key 与同步凭据使用�
 | 0058 | 模型传输与 Agent 内核改为 Go 自写（取代 0034 的框架依赖） | [adr/0058-go-llm-wire-and-agent-kernel.md](adr/0058-go-llm-wire-and-agent-kernel.md) |
 | 0059 | 应用内更新改用 mygo.Updater（取代 0040） | [adr/0059-mygo-updater.md](adr/0059-mygo-updater.md) |
 | 0060 | 凭据存储改用 MyGo Secrets 并迁移旧条目（补充 0009 / 0011） | [adr/0060-mygo-secrets-and-legacy-migration.md](adr/0060-mygo-secrets-and-legacy-migration.md) |
+| 0061 | 本地图片协议限定主窗口与已登记文件 | [adr/0061-local-image-protocol-access.md](adr/0061-local-image-protocol-access.md) |
 
 ADR 按需追加，不强制一次性写完。
 

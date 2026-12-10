@@ -84,7 +84,7 @@ func (h *Host) registerProtocols() error {
 	}{
 		{"pixiv-img", h.cfg.ImageProxy},
 		{"pixiv-avatar", h.cfg.ImageProxy.AvatarHandler()},
-		{"pixiv-download", h.cfg.ImageProxy.DownloadHandler()},
+		{"pixiv-download", h.mainWindowOnly(h.cfg.ImageProxy.DownloadHandler())},
 		{"pixiv-ugoira", h.cfg.Ugoira.FrameHandler()},
 	}
 	for _, entry := range handlers {
@@ -93,6 +93,17 @@ func (h *Host) registerProtocols() error {
 		}
 	}
 	return nil
+}
+
+func (h *Host) mainWindowOnly(handler http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		window := h.Window()
+		if window == nil || mygo.CallerPage(r.Context()) != window.Page() {
+			http.NotFound(w, r)
+			return
+		}
+		handler.ServeHTTP(w, r)
+	})
 }
 
 // applyInitialTheme 在首帧渲染前写入显式主题；auto 保持跟随系统（与 Rust
@@ -162,6 +173,11 @@ func (h *Host) CreateMainWindow() *mygo.Window {
 		AutoHideMenuBar: runtime.GOOS == "windows",
 	}
 	window := mygo.NewWindow(options)
+	window.OnFileDrop(func(event *mygo.FileDropEvent) {
+		for _, path := range event.Paths {
+			h.cfg.ImageProxy.AllowLocalImage(path)
+		}
+	})
 	if page := window.Page(); page != nil {
 		// 页面 <title> 是 pixiv-tool；窗口标题固定为产品名。
 		page.OnPageTitleUpdated(func(event *mygo.TitleEvent) {

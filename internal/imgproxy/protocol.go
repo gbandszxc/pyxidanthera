@@ -1,11 +1,11 @@
 package imgproxy
 
 import (
+	"io"
 	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
-
 	"strings"
 )
 
@@ -31,68 +31,67 @@ func (p *ImageProxy) AvatarHandler() http.Handler {
 	})
 }
 
-// DownloadHandler 实现 `pixiv-download`：回显本地已下载的图片文件。
-// 路径单次 percent-decode；Windows 剥掉协议 URL 自带的盘符前导斜杠；
-// 仅 jpg/jpeg/png/webp/gif 可读，其余 403；成功缓存一天。
+// AllowLocalImage 登记历史记录、原生文件选择或拖放提供的本地图片。
+func (p *ImageProxy) AllowLocalImage(path string) {
+	path = filepath.Clean(path)
+	if !filepath.IsAbs(path) || localImageMIME(path) == "" {
+		return
+	}
+	metadata, err := os.Stat(path)
+	if err != nil || !metadata.Mode().IsRegular() {
+		return
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return
+	}
+	defer file.Close()
+	if info, err := file.Stat(); err == nil && info.Mode().IsRegular() {
+		p.localImages.Store(path, info)
+	}
+}
+
+// DownloadHandler 仅回显本次会话已登记的本地图片。
 func (p *ImageProxy) DownloadHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		rawPath := r.URL.EscapedPath()
-		decoded, ok := percentDecode(rawPath)
-		if !ok {
-			decoded = rawPath
-		}
-		s := strings.TrimSpace(decoded)
+		path := r.URL.Path
 		if p.windowsPaths {
-			s = stripWindowsLeadingSeparators(s)
+			path = strings.TrimPrefix(path, "/")
 		}
-		ext := strings.ToLower(strings.TrimPrefix(filepath.Ext(s), "."))
-		mime := downloadMIME(ext)
+		path = filepath.Clean(path)
+		mime := localImageMIME(path)
 		if mime == "" {
-			slog.Warn("pixiv-download 协议拒绝非图片请求", "path", s)
 			writeStatic(w, http.StatusForbidden, "", "no-store", nil)
 			return
 		}
-		path := filepath.FromSlash(s)
-		data, err := os.ReadFile(path)
-		if err != nil {
-			slog.Warn("pixiv-download 本地图片读取失败", "path", path, "err", err)
+		approved, ok := p.localImages.Load(path)
+		if !ok {
 			writeStatic(w, http.StatusNotFound, "", "no-store", nil)
 			return
 		}
-		writeStatic(w, http.StatusOK, mime, "public, max-age=86400", data)
+		file, err := os.Open(path)
+		if err != nil {
+			writeStatic(w, http.StatusNotFound, "", "no-store", nil)
+			return
+		}
+		defer file.Close()
+		// 确认打开的还是登记时的文件，避免路径事后替换或改指向其他文件。
+		info, err := file.Stat()
+		if err != nil || !os.SameFile(approved.(os.FileInfo), info) {
+			writeStatic(w, http.StatusNotFound, "", "no-store", nil)
+			return
+		}
+		data, err := io.ReadAll(file)
+		if err != nil {
+			writeStatic(w, http.StatusNotFound, "", "no-store", nil)
+			return
+		}
+		writeStatic(w, http.StatusOK, mime, "no-store", data)
 	})
 }
 
-// stripWindowsLeadingSeparators 复刻 Rust 的盘符修正循环：`/C:/x` → `C:/x`，
-// 已无前导分隔符或遇到 `C:x` 形态时停止。
-func stripWindowsLeadingSeparators(s string) string {
-	for len(s) > 0 && (s[0] == '/' || s[0] == '\\') {
-		if len(s) >= 3 {
-			if c, ok := runeAt(s, 2); ok && c == ':' {
-				s = s[1:]
-				break
-			}
-		}
-		if len(s) >= 2 {
-			if c, ok := runeAt(s, 1); ok && c == ':' {
-				break
-			}
-		}
-		s = s[1:]
-	}
-	return s
-}
-
-// runeAt 返回第 idx 个 rune（从 0 起）；越界返回 false。避免为判断盘符分配切片。
-func runeAt(s string, idx int) (rune, bool) {
-	count := 0
-	for _, r := range s {
-		if count == idx {
-			return r, true
-		}
-		count++
-	}
-	return 0, false
+func localImageMIME(path string) string {
+	return downloadMIME(strings.ToLower(strings.TrimPrefix(filepath.Ext(path), ".")))
 }
 
 // lastPathSegment 复刻 Rust `Path::file_name`：按 `/` 与 `\` 切分，拒绝空串、

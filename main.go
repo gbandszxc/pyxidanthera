@@ -238,6 +238,12 @@ func run() error {
 	}
 
 	mygo.Bind(
+		api.NewTasks(
+			api.WithTasksManager(taskManager),
+			api.WithTasksCookies(cookieStore),
+			api.WithTasksSettings(settingsValue),
+			api.WithTasksWindowSource(host.Window),
+		),
 		api.NewTranslation(
 			api.WithTranslationService(translationService),
 			api.WithTranslationBrowseProvider(browseProvider),
@@ -267,8 +273,8 @@ func run() error {
 			api.WithLogFlush(flushLogs),
 		),
 		api.NewSync(api.WithSyncService(syncService)),
-		api.NewSaucenao(api.WithSaucenaoService(saucenaoService)),
-		api.NewHistory(api.WithHistoryDB(db)),
+		api.NewSaucenao(api.WithSaucenaoService(saucenaoService), api.WithSaucenaoLocalImages(imageProxy.AllowLocalImage)),
+		api.NewHistory(api.WithHistoryDB(db), api.WithHistoryLocalImages(imageProxy.AllowLocalImage)),
 		api.NewBrowseHistory(api.WithBrowseHistoryDB(db)),
 		api.NewLibrary(
 			api.WithLibraryDB(db),
@@ -279,6 +285,7 @@ func run() error {
 		api.NewApp(
 			api.WithAppVersionSource(func() string { return version }),
 			api.WithAppWindowSource(host.Window),
+			api.WithAppLocalImages(imageProxy.AllowLocalImage),
 			api.WithAppExit(host.Exit),
 		),
 		api.NewUpdate(api.WithUpdateService(updateService)),
@@ -289,15 +296,8 @@ func run() error {
 	}
 
 	mygo.App.WhenReady(func() {
-		window := host.CreateMainWindow()
-		// Tasks 需要主窗口作为事件目标；生成客户端时由契约桩路径覆盖同一服务。
-		mygo.Bind(api.NewTasks(
-			api.WithTasksManager(taskManager),
-			api.WithTasksCookies(cookieStore),
-			api.WithTasksSettings(settingsValue),
-			api.WithTasksWindow(window),
-		))
-		// 启动恢复在绑定之后执行：未结束的翻译任务标记为 interrupted。
+		host.CreateMainWindow()
+		// 主窗口就绪后恢复未结束的翻译任务为 interrupted。
 		host.StartRecovery(ctx)
 		slog.Info("Pixiv Tool 启动完成", "dev", dev, "version", version)
 	})

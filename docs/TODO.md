@@ -4,34 +4,27 @@
 
 ## 发版前必须完成
 
-- [ ] **签名密钥**：`go tool mygo keygen` 生成密钥对；把 `mygo-update.pub` 的内容填入 `mygo.config.ts` 的 `UPDATER_PUBLIC_KEY`（当前为占位值）；私钥用 `gh secret set MYGO_UPDATER_PRIVATE_KEY < mygo-update.key` 存入仓库 secret。**私钥丢失会导致已安装版本永远无法再自动更新**，需离线保管。
-- [ ] **版本号**：把 `mygo.config.ts` 的 `version` 从 `1.3.11` 改为 `1.4.0`，并确认 `docs/releases/1.4.0.md` 内容。
-- [ ] **发布说明**：签名发版前 `docs/releases/<版本>.md` 必须存在（CI 在配置了 `MYGO_UPDATER_PRIVATE_KEY` 时会强制校验）。
-- [ ] **Windows 旧版迁移**：旧版是 MSI、新版是 NSIS，旧版无法自动更新；README 与发版说明已写明「卸载旧版后安装新包，数据与登录态自动沿用」。发布后手动走一遍该路径（安装态数据固定在 `%LOCALAPPDATA%\pixiv-tool`）。
-- [ ] **发布后验证更新链路**：用测试签名 key 发一个版本，确认「检查更新 → 下载（签名校验、增量）→ 重启」全流程；确认无密钥发布的包提示「不支持应用内更新」。
+- [ ] **离线备份签名私钥**：维护者备份 `%APPDATA%\mygo\update-keys\mygo-update.key`；公钥和 GitHub Actions Secret `MYGO_UPDATER_PRIVATE_KEY` 已配置。
+- [ ] **关注流程的 reCAPTCHA 验收**：使用测试作者真实触发一次，验证可见窗口不抢焦点、挑战完成后正常继续关注。
+
+## 发布后验证
+
+- [ ] **Windows 旧版迁移**：在隔离环境中卸载旧 MSI、安装 1.4.0 NSIS，验证历史、译文、设置与登录态沿用。数据目录固定在 `%LOCALAPPDATA%\pixiv-tool`。
+- [ ] **GitHub 更新链路**：用已发布的签名版本验证「检查更新 → 下载安装 → 重启」。首个 MyGo 签名版本只有完整归档，增量要用两个签名版本验证。Windows 已完成本地构建验签及无签名包提示检查，增量和完整归档回退已有 MyGo 离线测试覆盖。
 
 ## 尚未实测的行为
 
-- [ ] macOS 与 Linux 实机启动（开发机仅有 Windows）。
-- [ ] Windows 原生菜单：Alt 唤出、设置 / 检查更新 / 退出各项点击。
-- [ ] 系统通知内容（翻译等待确认提醒）。
-- [ ] 目录选择框与图片选择框（`App.PickDirectory` / `App.PickImageFile`）。
-- [ ] 关注流程的 reCAPTCHA 铸 token（铸造窗已改为可见且不抢焦点，需真实触发一次）。
-- [ ] 真实模型端点的三协议对话（本机端点当时返回 404；需在可用端点验证 Chat Completions / Responses / Anthropic 各一轮工具调用）。
-- [ ] `dev` 模式的 HMR（9961 被另一份 checkout 占用，未实测）。
+- [ ] macOS 与 Linux 实机启动。Windows 已交叉构建 macOS arm64 应用与 Linux amd64 deb / rpm。
+- [ ] 翻译等待确认的系统通知横幅展示。端到端用例已核对触发和文案，Windows 已接受对应测试通知。
+- [ ] 可用模型端点的 Responses / Anthropic 工具往返。本机端点已通过 Chat Completions，Responses 请求遭遇传输错误，Anthropic 遭遇协议错误。
 
 ## 已知边界差异与风险（相对 Rust 版）
 
-- [ ] **维护页对 junction 子路径解析失败**：`internal/api/maintenance.go` 用 `filepath.EvalSymlinks`，当用户把 `data` 做成目录联接时对其子路径报「找不到路径」；Rust 的 `canonicalize` 经句柄解析可成功。仅影响手动 junction 场景，正常安装不复现。评估改用 Windows 句柄解析（`GetFinalPathNameByHandle`）。
-- [ ] **`pixiv-download` 协议无根目录限制**：与 Rust 行为一致（仅扩展名白名单），受信页面可读取任意本地 jpg/png/webp/gif；未受信页面无法外泄（无 CORS、响应只能是图片）。纵深防御建议：收紧为「输出目录或数据库已登记路径」。
-- [ ] **孤儿凭据条目**：`accounts.json` 未登记的 `u-<id>.pixiv-tool.cookies`（本机 28 条）不会被迁移或清理（Rust 同样如此）。如需清理可加维护入口。
-- [ ] **`startup-viewer` 验收页失败（迁移前既有）**：`ImageViewer.vue` 在 `ctrlKey` 判断之前无条件 `preventDefault()`，与测试「Ctrl 滚轮不抢占缩放」冲突。属既有产品行为变更，单独评估。
-- [ ] **`help-tooltips` 验收页在无头 Chrome 下偶发失败（迁移前既有）**：popover 时序 flaky，产品与测试相对基线零 diff。
+- [ ] **旧版未登记凭据条目**：系统凭据库可能由多个工作区共用，当前 `accounts.json` 无法证明条目已无主。人工清理前需核对其他工作区与安装版的账号索引。
 
 ## 可选改进
 
 - [ ] 设置界面按需改为 MyGo 原生绘制（当前设置仍为 Web，原生仅菜单）。
-- [ ] `internal/api` 的 `MYGO_GENERATE` 桩绑定分支与 `WithTasksWindowSource(func() *mygo.Window)`：降低生成绑定客户端时的窗口时序耦合。
 
 ## 评估记录
 

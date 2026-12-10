@@ -23,9 +23,15 @@ func WithSaucenaoService(service *saucenaodom.Service) SaucenaoOption {
 	return func(s *Saucenao) { s.service = service }
 }
 
+// WithSaucenaoLocalImages 登记以图识图历史中的本地图片。
+func WithSaucenaoLocalImages(allow func(string)) SaucenaoOption {
+	return func(s *Saucenao) { s.allowImage = allow }
+}
+
 // Saucenao 是 SauceNAO 以图搜图与搜索历史的绑定服务。
 type Saucenao struct {
-	service *saucenaodom.Service
+	service    *saucenaodom.Service
+	allowImage func(string)
 }
 
 // NewSaucenao 创建 SauceNAO 服务；选项由集成单元注入。
@@ -55,7 +61,18 @@ func (s *Saucenao) HistoryList(ctx context.Context, limit *uint32) ([]contract.S
 	if s.service == nil {
 		return nil, errSaucenaoUnassembled
 	}
-	return s.service.HistoryList(ctx, limit)
+	items, err := s.service.HistoryList(ctx, limit)
+	if err != nil {
+		return nil, err
+	}
+	if s.allowImage != nil {
+		for _, item := range items {
+			if item.SourceType == "file" {
+				s.allowImage(item.Source)
+			}
+		}
+	}
+	return items, nil
 }
 
 // HistoryDelete 删除单条搜索历史，返回 `{status,deleted}`。

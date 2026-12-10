@@ -20,9 +20,15 @@ func WithHistoryDB(db *store.DB) HistoryOption {
 	return func(s *History) { s.db = db }
 }
 
+// WithHistoryLocalImages 登记本页下载记录中的封面。
+func WithHistoryLocalImages(allow func(string)) HistoryOption {
+	return func(s *History) { s.allowImage = allow }
+}
+
 // History 是浏览 / 下载历史查询的绑定服务。
 type History struct {
-	db *store.DB
+	db         *store.DB
+	allowImage func(string)
 }
 
 // NewHistory 创建历史服务；选项由集成单元注入。
@@ -57,6 +63,13 @@ func (s *History) List(ctx context.Context, category string, page int64, pageSiz
 	items, total, err := s.db.ListHistory(ctx, category, page, pageSize, kw)
 	if err != nil {
 		return nil, err
+	}
+	if s.allowImage != nil {
+		for _, item := range items {
+			if item.CoverPath != nil {
+				s.allowImage(*item.CoverPath)
+			}
+		}
 	}
 	raw, err := jsonv2.Marshal(historyListResponse{
 		Items:    items,

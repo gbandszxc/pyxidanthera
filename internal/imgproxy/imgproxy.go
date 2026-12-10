@@ -117,6 +117,7 @@ type ImageProxy struct {
 
 	// windowsPaths 表示按 Windows 路径语义修正盘符（默认取运行时平台）。
 	windowsPaths bool
+	localImages  sync.Map // 绝对路径 → 授权时的 os.FileInfo
 
 	cdnGate chan struct{}
 	pending chan struct{}

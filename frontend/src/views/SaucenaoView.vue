@@ -12,8 +12,8 @@ import PageBackButton from "../components/navigation/PageBackButton.vue";
  *   （SauceNAO 免费档 4 次/30s，选定/拖入不自动发请求，统一由「搜索」触发，
  *   避免误拖烧配额）。
  * - 本地预览走仓库自建 pixiv-download 协议（默认 asset 协议未启用、CSP 不放行；
- *   协议按扩展名白名单 jpg/jpeg/png/webp/gif 读本地图片，与本页文件过滤器一致，
- *   由 Go 侧协议处理器注册）；浏览器 mock 无真实路径，仅显示文件名。
+ *   后端只回显原生选择、拖放或历史记录登记的图片，格式与本页文件过滤器一致）；
+ *   浏览器 mock 无真实路径，仅显示文件名。
  * - 状态机 idle | loading | done | empty | error；key 未配置时显示引导条
  *   （不打请求），「打开设置」派发 OPEN_SETTINGS_EVENT（携带 images 分区与 Key
  *   字段 id）由 App.vue 直达设置弹窗并聚焦，「获取 API Key」走系统浏览器外链。
@@ -76,8 +76,7 @@ const showEmptyZone = computed(() => inputMode.value === "file" && !adopted.valu
 const showUrlMode = computed(() => inputMode.value === "url" && !adopted.value);
 
 /**
- * MyGo 环境用仓库自建 pixiv-download 协议生成本地预览地址（该协议按扩展名白名单读
- * 任意本地图片）；浏览器环境无路径，预览跳过。
+ * MyGo 环境用 pixiv-download 协议显示已登记的图片；浏览器 mock 只显示文件名。
  */
 const previewSrc = computed(() =>
   filePath.value && isMyGo() ? protocolUrl("pixiv-download", filePath.value) : ""
