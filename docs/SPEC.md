@@ -1065,8 +1065,9 @@ CREATE INDEX IF NOT EXISTS idx_browse_search_history_searched
 「恢复本组推荐值」等行为不变。设置入口、更新入口、检查更新菜单由宿主 `internal/app/menu.go`
 与前端 `pyxi:open-settings` 事件协作。
 
-**下载页**：页签壳 `ToolsView`（默认 `/tools/tasks`）；任务卡片两行紧凑布局；下载历史支持
-列表 / 宫格双模式，本地已下载图片经 `pixiv-download` 协议回显，小说呈现立体书本封面；
+**下载页**：页签壳 `ToolsView`（默认 `/tools/tasks`）；任务卡片两行紧凑布局。下载面板在
+覆盖手动编辑的来源前弹出确认框。取消保留原草稿，前一次关闭事件即使晚到也不影响新的确认。
+下载历史支持列表 / 宫格双模式，本地已下载图片经 `pixiv-download` 协议回显，小说呈现立体书本封面；
 本地文件被移走时显示「图片已被移除」空态。偏好经 localStorage 持久化。
 `pixiv-download` 仅向主窗口回显本次会话已登记的图片。路径来自下载历史封面、以图识图历史、
 原生文件选择或拖放。回显时核对文件身份，响应不缓存（ADR 0061）。

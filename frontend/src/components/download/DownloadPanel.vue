@@ -31,7 +31,10 @@ function formatChange(value: string, checked: boolean) { draft.value.formats = c
 /** 译文格式勾选（小说单篇 / 系列表单渲染）；独立于原文 formats，提交时走本地导出命令 */
 function translationFormatChange(value: NovelTranslationExportFormat, checked: boolean) { draft.value.translationFormats = checked ? [...draft.value.translationFormats, value] : draft.value.translationFormats.filter(format => format !== value); }
 watch(() => panel.visible, async (visible) => { if (visible) { await nextTick(); root.value?.querySelector<HTMLElement>("md-outlined-text-field")?.focus(); } });
-watch(() => panel.pendingTarget, async (target) => { await nextTick(); if (target) confirm.value?.showModal(); else confirm.value?.close(); });
+watch(() => panel.pendingTarget, (target) => {
+  if (target) confirm.value?.showModal();
+  else confirm.value?.close();
+}, { flush: "post" });
 
 // ===== 插画单篇：按页选择 =====
 /** 只在插画单篇表单下工作；其余表单不渲染选择器 */
@@ -326,7 +329,14 @@ async function submit() {
         :disabled="panel.submitting"
       />
     </div>
-    <dialog ref="confirm" class="m3-dialog" aria-labelledby="replace-source-dialog-title" @cancel="panel.pendingTarget = null" @close="panel.pendingTarget = null"><h2 id="replace-source-dialog-title">{{ t('workspace.replaceSource') }}</h2><p>{{ t('workspace.replaceSourceHint') }}</p><div class="dialog-actions m3-row"><md-text-button @click="panel.pendingTarget = null">{{ t('common.cancel') }}</md-text-button><md-filled-button @click="panel.confirmTarget()">{{ t('common.confirm') }}</md-filled-button></div></dialog>
+    <dialog ref="confirm" class="m3-dialog" aria-labelledby="replace-source-dialog-title" @cancel.prevent="panel.pendingTarget = null">
+      <h2 id="replace-source-dialog-title">{{ t('workspace.replaceSource') }}</h2>
+      <p>{{ t('workspace.replaceSourceHint') }}</p>
+      <div class="dialog-actions m3-row">
+        <md-text-button @click="panel.pendingTarget = null">{{ t('common.cancel') }}</md-text-button>
+        <md-filled-button @click="panel.confirmTarget()">{{ t('common.confirm') }}</md-filled-button>
+      </div>
+    </dialog>
   </aside>
 </template>
 

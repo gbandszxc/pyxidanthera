@@ -44,10 +44,16 @@ async function run() {
   panel.open({ form:'novel', sourceType:'series', sourceId:77 }); await settle();
   assert(panel.pendingTarget && document.querySelector('.download-panel dialog[open]'), '覆盖手动来源先确认');
   const replaceDialog = () => document.querySelector<HTMLDialogElement>('.download-panel dialog')!;
-  panel.pendingTarget=null; await waitFor(() => !replaceDialog().open);
+  replaceDialog().querySelector<HTMLElement>("md-text-button")!.click();
+  await waitFor(() => !replaceDialog().open);
   assert(panel.drafts.novel.sourceId==='123', '取消保留原稿');
   panel.open({ form:'novel', sourceType:'series', sourceId:77 }); await waitFor(() => replaceDialog().open);
-  panel.confirmTarget(); await settle();
+  // 同一个 dialog 已经重开时，前一次关闭的 close 事件仍可能晚到。
+  replaceDialog().dispatchEvent(new Event("close"));
+  await settle();
+  assert(replaceDialog().open && panel.pendingTarget?.sourceId === 77, "前一次关闭不应清空新确认目标");
+  replaceDialog().querySelector<HTMLElement>("md-filled-button")!.click();
+  await settle();
   assert(panel.drafts.novel.sourceId==='77' && panel.drafts.novel.formats[0]==='markdown', `确认只替换来源，保留格式（id=${panel.drafts.novel.sourceId} formats=${JSON.stringify(panel.drafts.novel.formats)} edited=${panel.drafts.novel.edited} pending=${String(panel.pendingTarget)}）`);
   panel.close(); panel.open(); await settle(); assert(panel.drafts.novel.sourceId==='77', '关闭重开保留草稿');
   window.dispatchEvent(new KeyboardEvent('keydown',{ key:'Escape', bubbles:true })); await settle(); assert(!panel.visible,'Escape关闭面板');
