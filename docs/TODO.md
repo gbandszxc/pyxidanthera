@@ -5,7 +5,6 @@
 ## 发版前必须完成
 
 - [ ] **离线备份签名私钥**：维护者备份 `%APPDATA%\mygo\update-keys\mygo-update.key`；公钥和 GitHub Actions Secret `MYGO_UPDATER_PRIVATE_KEY` 已配置。
-- [ ] **关注流程的 reCAPTCHA 验收**：使用测试作者真实触发一次，验证可见窗口不抢焦点、挑战完成后正常继续关注。
 
 ## 发布后验证
 
