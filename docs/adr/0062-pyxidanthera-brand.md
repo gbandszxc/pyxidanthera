@@ -8,10 +8,10 @@
 
 ## 决策
 
-- 应用、窗口、安装程序和 Release 使用全名 **Pyxidanthera**，侧栏使用简称 **Pyxi**。
-- MyGo 根据展示名生成 Windows 可执行文件、默认安装目录和 macOS 应用包名称。Windows 默认安装到
-  `%LOCALAPPDATA%\Programs\Pyxidanthera`。macOS 手动升级时将 `Pyxidanthera.app` 拖入「应用程序」，
-  启动新版后可移除旧的 `Pixiv Tool.app`。
+- 应用内、Windows 安装程序和 Release 使用全名 **Pyxidanthera**，侧栏使用简称 **Pyxi**。
+- MyGo 构建名使用小写 `pyxidanthera`，用于 Windows 可执行文件、默认安装目录和 macOS 应用包。
+  Windows 默认安装到 `%LOCALAPPDATA%\Programs\pyxidanthera`。macOS 手动升级时将
+  `pyxidanthera.app` 拖入「应用程序」，启动新版后可移除旧的 `Pixiv Tool.app`。
 - 发行 slug 为 `pyxidanthera`，系统应用标识为 `com.pyxidanthera.desktop`。更新源指向当前
   GitHub 仓库 `gbandszxc/pyxidanthera`。旧版用户手动安装新版，发行流程只发布新品牌安装包。
 - 数据、配置与默认下载目录均使用 `pyxidanthera`。系统凭据使用新命名空间，WebDAV 上传和下载

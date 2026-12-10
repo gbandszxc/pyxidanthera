@@ -206,7 +206,7 @@ jobs:
           set -euo pipefail
           target='${{ matrix.target }}'
           stage="build/${target//\//-}"
-          app="$stage/Pyxidanthera.app"
+          app="$stage/pyxidanthera.app"
           codesign --verify --deep --strict -R='anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and identifier "com.pyxidanthera.desktop"' "$app"
           xcrun stapler validate "$app"
           xcrun stapler validate "$stage"/*.dmg

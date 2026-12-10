@@ -118,6 +118,7 @@ func runSession(ctx context.Context, dev bool) error {
 	}
 
 	version := hostapp.ResolveVersion()
+	mygo.App.SetName("Pyxidanthera")
 	mygo.App.SetVersion(version)
 
 	// 设置快照：磁盘由 settings.Service 保存，内存由 SettingsStore 原子替换。

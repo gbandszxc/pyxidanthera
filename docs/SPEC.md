@@ -1395,7 +1395,8 @@ bash ./dev.sh dev start  # 后台 Vite + go tool mygo dev + 窗口
 
 1. `go tool mygo build`：生成当前平台安装包；`-debug` 生成调试产物。
 2. `go tool mygo dev`：开发热重载；`-skip-dev-command` 由开发脚本复用 Vite。
-3. 品牌：窗口、安装程序和 Release 标题使用 Pyxidanthera，侧栏使用 Pyxi。图标由
+3. 品牌：窗口、Windows 安装程序和 Release 标题使用 Pyxidanthera，侧栏使用 Pyxi。
+   安装包、应用包与平台可执行文件均使用小写 `pyxidanthera` 命名。图标由
    `mygo.config.ts` 引用 `resources/icon.png`。发行 slug 和系统应用标识见 ADR 0062。
 4. 产物：Windows NSIS setup exe；macOS DMG（universal / arm64）；Linux deb / rpm。
    **不再产出 MSI / AppImage**。
@@ -1580,6 +1581,7 @@ Session 与 API Key 输入使用密码遮罩；翻译 Key 与同步凭据使用�
 | 0060 | 凭据存储改用 MyGo Secrets（旧条目迁移由 0062 调整） | [adr/0060-mygo-secrets-and-legacy-migration.md](adr/0060-mygo-secrets-and-legacy-migration.md) |
 | 0062 | 更名为 Pyxidanthera，并在首次启动时询问是否导入旧数据 | [adr/0062-pyxidanthera-brand.md](adr/0062-pyxidanthera-brand.md) |
 | 0063 | macOS 发布身份与按需读取系统凭据 | [adr/0063-macos-signing-and-keychain.md](adr/0063-macos-signing-and-keychain.md) |
+| 0064 | 仓库地址与发行文件名统一小写 | [adr/0064-lowercase-release-names.md](adr/0064-lowercase-release-names.md) |
 | 0061 | 本地图片协议限定主窗口与已登记文件 | [adr/0061-local-image-protocol-access.md](adr/0061-local-image-protocol-access.md) |
 
 ADR 按需追加，不强制一次性写完。

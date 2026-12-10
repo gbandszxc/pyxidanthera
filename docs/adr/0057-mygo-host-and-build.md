@@ -119,6 +119,7 @@ MyGo 1.0 提供了本项目正好需要的宿主原语：网页窗口、绑定�
 
 - MyGo 锁在 `v1.0.0-beta.7` 预发布版本；升级需要重新跑绑定、事件、协议与窗口验收。
 - 产物改为 NSIS / DMG / deb / rpm；旧 Windows MSI 用户无法应用内升级，需要手动迁移。
+- 2.0.0 起发行文件名统一为小写，见 [ADR 0064](0064-lowercase-release-names.md)。
 - Linux 运行依赖 GTK 4.14+ / WebKitGTK 6.0；旧发行版需要用户自行升级系统库。
 - 宿主级 CSP 降级为页面 meta，防护面比宿主注入略窄；以 `index.html` 策略与验收兜底。
 - 初始发布使用 macOS ad hoc 签名。现行 Developer ID 签名与公证配置见

@@ -98,7 +98,8 @@ go tool mygo vet          # MyGo 侧的配置与绑定检查
 
 | 字段 | 当前值 / 约束 |
 |---|---|
-| `name` | `Pyxidanthera`：用户可见的应用名、可执行文件名、菜单与安装程序标题 |
+| `name` | `pyxidanthera`：用于 `pyxidanthera.exe`、`pyxidanthera.app` 与应用包内的可执行文件 |
+| `windows.displayName` | `Pyxidanthera`：Windows 安装程序、快捷方式和应用列表中的显示名 |
 | `slug` | `pyxidanthera`：安装包、归档与更新文件名的 ASCII 前缀；**发布后不要修改**，否则 Linux 更新会留下旧可执行文件 |
 | `identifier` | `com.pyxidanthera.desktop`：系统记录偏好、权限与注册信息；发布后不要修改 |
 | `version` | 当前 `2.0.0`；`App.Version()` 与更新比较的来源。发版前改为目标版本，CI 再用 `-version` 覆盖构建 |
@@ -235,7 +236,7 @@ CI 将凭据导入本次 macOS job 的临时钥匙串。MyGo 为应用包与 DMG
 ## 8. 旧版迁移
 
 - 退出旧版后手动安装 Pyxidanthera。Windows 运行 NSIS EXE，默认安装到
-  `%LOCALAPPDATA%\Programs\Pyxidanthera`。macOS 将 `Pyxidanthera.app` 拖入「应用程序」。
+  `%LOCALAPPDATA%\Programs\pyxidanthera`。macOS 将 `pyxidanthera.app` 拖入「应用程序」。
   Linux 使用包管理器安装新的 `pyxidanthera` 包。
 - 首次启动检测旧品牌目录，Windows 也检查新版可执行文件同级的旧便携目录与常见旧安装位置。
   确认导入后复制设置、数据库和译文，旧目录与下载文件保留在原处。

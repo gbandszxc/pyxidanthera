@@ -17,7 +17,7 @@ Pyxidanthera（简称 Pyxi）是本地运行的个人 Pixiv 内容整理工具�
 ## 分发与契约
 
 - **单进程**：应用是 MyGo 宿主 + Go 后端 + 系统 webview 里的前端，不监听端口、不起额外后端进程、不提供本地 HTTP 服务；页面与后端经绑定服务直连。
-- **安装包**：Windows 提供当前用户安装的 EXE（`%LOCALAPPDATA%\Programs\Pyxidanthera`，免管理员），macOS 提供 DMG（拖入「应用程序」），Linux 提供 deb / rpm。不再提供 MSI 与 AppImage；Linux 需要 GTK 4.14+ 与 WebKitGTK 6.0。
+- **安装包**：Windows 提供当前用户安装的 EXE（`%LOCALAPPDATA%\Programs\pyxidanthera`，免管理员），macOS 提供 DMG（将 `pyxidanthera.app` 拖入「应用程序」），Linux 提供 deb / rpm。不再提供 MSI 与 AppImage；Linux 需要 GTK 4.14+ 与 WebKitGTK 6.0。
 - **应用内更新**：更新包使用 Ed25519 签名校验，优先增量、失败回退完整包，下载后重启生效；通过 deb / rpm 安装到系统目录时由包管理器负责升级，应用内更新不可用。
 - **数据与登录态**：应用内更新与安装版卸载都保留用户数据。Windows 安装版的数据在 `%LOCALAPPDATA%\pyxidanthera`，便携版在可执行文件同级的 `pyxidanthera` 子目录。首次启动可从旧目录导入设置、历史和译文。登录态、翻译 API Key、WebDAV 密码使用新版系统凭据项。
 
