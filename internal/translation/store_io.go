@@ -11,8 +11,8 @@ import (
 	"path/filepath"
 	"sort"
 
-	"github.com/gbandszxc/Pyxidanthera/internal/agent"
-	"github.com/gbandszxc/Pyxidanthera/internal/translate"
+	"github.com/gbandszxc/pyxidanthera/internal/agent"
+	"github.com/gbandszxc/pyxidanthera/internal/translate"
 )
 
 // StoreIo 把 Job 存储适配为产物访问器。

@@ -13,9 +13,9 @@ import (
 
 	"github.com/egoist/mygo"
 
-	"github.com/gbandszxc/Pyxidanthera/internal/config"
-	"github.com/gbandszxc/Pyxidanthera/internal/creds"
-	settingsdom "github.com/gbandszxc/Pyxidanthera/internal/settings"
+	"github.com/gbandszxc/pyxidanthera/internal/config"
+	"github.com/gbandszxc/pyxidanthera/internal/creds"
+	settingsdom "github.com/gbandszxc/pyxidanthera/internal/settings"
 )
 
 // apiTestSecrets 是凭据库的内存实现（测试不碰用户真实凭据）。

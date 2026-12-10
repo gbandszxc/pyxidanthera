@@ -16,10 +16,10 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/gbandszxc/Pyxidanthera/internal/agent"
-	"github.com/gbandszxc/Pyxidanthera/internal/contract"
-	"github.com/gbandszxc/Pyxidanthera/internal/paths"
-	"github.com/gbandszxc/Pyxidanthera/internal/translate"
+	"github.com/gbandszxc/pyxidanthera/internal/agent"
+	"github.com/gbandszxc/pyxidanthera/internal/contract"
+	"github.com/gbandszxc/pyxidanthera/internal/paths"
+	"github.com/gbandszxc/pyxidanthera/internal/translate"
 )
 
 // MergeReportOK 报告合并报告是否通过（覆盖、顺序、重复、缺失与标记问题全过）。

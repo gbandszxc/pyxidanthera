@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/gbandszxc/Pyxidanthera/internal/pixiv"
+	"github.com/gbandszxc/pyxidanthera/internal/pixiv"
 )
 
 func TestParseCommentMapsFieldsAndCompletesImgProtocol(t *testing.T) {

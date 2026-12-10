@@ -4,8 +4,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/gbandszxc/Pyxidanthera/internal/agent"
-	"github.com/gbandszxc/Pyxidanthera/internal/translate"
+	"github.com/gbandszxc/pyxidanthera/internal/agent"
+	"github.com/gbandszxc/pyxidanthera/internal/translate"
 )
 
 // newReadFixture 构造一个单测用 JobContext（真实 Job 目录、无 supervisor、

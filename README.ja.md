@@ -4,7 +4,7 @@
 
 # Pyxidanthera (Pyxi)
 
-[![Version](https://img.shields.io/github/v/release/gbandszxc/Pyxidanthera?label=version)](../../releases)
+[![Version](https://img.shields.io/github/v/release/gbandszxc/pyxidanthera?label=version)](../../releases)
 ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey)
 ![MyGo](https://img.shields.io/badge/MyGo-1.0-EE7C3C)
 ![Go](https://img.shields.io/badge/Go-1.27-00ADD8?logo=go&logoColor=white)

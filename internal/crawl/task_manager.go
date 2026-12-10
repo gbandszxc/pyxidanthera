@@ -18,9 +18,9 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/gbandszxc/Pyxidanthera/internal/config"
-	"github.com/gbandszxc/Pyxidanthera/internal/pixiv"
-	"github.com/gbandszxc/Pyxidanthera/internal/store"
+	"github.com/gbandszxc/pyxidanthera/internal/config"
+	"github.com/gbandszxc/pyxidanthera/internal/pixiv"
+	"github.com/gbandszxc/pyxidanthera/internal/store"
 )
 
 // ErrTaskNotFound 是「任务不存在」的结构化错误（绑定层按它返回 200+error）。

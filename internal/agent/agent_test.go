@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gbandszxc/Pyxidanthera/internal/llm"
+	"github.com/gbandszxc/pyxidanthera/internal/llm"
 )
 
 func TestJobStateTerminalAndWriteRules(t *testing.T) {

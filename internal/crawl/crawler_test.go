@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gbandszxc/Pyxidanthera/internal/pixiv"
-	"github.com/gbandszxc/Pyxidanthera/internal/store"
+	"github.com/gbandszxc/pyxidanthera/internal/pixiv"
+	"github.com/gbandszxc/pyxidanthera/internal/store"
 )
 
 // novelResponse 构造 /ajax/novel/{id} 的 body。

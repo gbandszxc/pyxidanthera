@@ -13,7 +13,7 @@
   `%LOCALAPPDATA%\Programs\Pyxidanthera`。macOS 手动升级时将 `Pyxidanthera.app` 拖入「应用程序」，
   启动新版后可移除旧的 `Pixiv Tool.app`。
 - 发行 slug 为 `pyxidanthera`，系统应用标识为 `com.pyxidanthera.desktop`。更新源指向当前
-  GitHub 仓库 `gbandszxc/Pyxidanthera`。旧版用户手动安装新版，发行流程只发布新品牌安装包。
+  GitHub 仓库 `gbandszxc/pyxidanthera`。旧版用户手动安装新版，发行流程只发布新品牌安装包。
 - 数据、配置与默认下载目录均使用 `pyxidanthera`。系统凭据使用新命名空间，WebDAV 上传和下载
   使用 `pyxidanthera-sync.bin`。已存放在旧服务名下的凭据继续由旧版使用。
 - 首次启动检测旧目录，确认后复制 `app.db`、`settings.json` 和 `translations/`。SQLite 通过

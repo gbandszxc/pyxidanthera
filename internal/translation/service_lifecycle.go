@@ -22,11 +22,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/gbandszxc/Pyxidanthera/internal/agent"
-	"github.com/gbandszxc/Pyxidanthera/internal/config"
-	"github.com/gbandszxc/Pyxidanthera/internal/contract"
-	"github.com/gbandszxc/Pyxidanthera/internal/paths"
-	"github.com/gbandszxc/Pyxidanthera/internal/translate"
+	"github.com/gbandszxc/pyxidanthera/internal/agent"
+	"github.com/gbandszxc/pyxidanthera/internal/config"
+	"github.com/gbandszxc/pyxidanthera/internal/contract"
+	"github.com/gbandszxc/pyxidanthera/internal/paths"
+	"github.com/gbandszxc/pyxidanthera/internal/translate"
 )
 
 // New 是生产构造：凭据走系统凭据库，事件出口为无宿主实现。

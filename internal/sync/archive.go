@@ -28,9 +28,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/gbandszxc/Pyxidanthera/internal/creds"
-	"github.com/gbandszxc/Pyxidanthera/internal/ipcerr"
-	"github.com/gbandszxc/Pyxidanthera/internal/store"
+	"github.com/gbandszxc/pyxidanthera/internal/creds"
+	"github.com/gbandszxc/pyxidanthera/internal/ipcerr"
+	"github.com/gbandszxc/pyxidanthera/internal/store"
 )
 
 // PayloadVersion 是载荷版本；不认识的一律 `sync_payload_invalid`。

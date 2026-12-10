@@ -6,7 +6,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/gbandszxc/Pyxidanthera/internal/agent"
+	"github.com/gbandszxc/pyxidanthera/internal/agent"
 )
 
 // memBlobStore 是 jobBlobStore 的内存实现：计划与版本戳的行为可以脱离 Job

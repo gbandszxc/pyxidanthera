@@ -13,11 +13,11 @@ import (
 
 	json "encoding/json/v2"
 
-	"github.com/gbandszxc/Pyxidanthera/internal/config"
-	"github.com/gbandszxc/Pyxidanthera/internal/contract"
-	"github.com/gbandszxc/Pyxidanthera/internal/creds"
-	"github.com/gbandszxc/Pyxidanthera/internal/ipcerr"
-	"github.com/gbandszxc/Pyxidanthera/internal/store"
+	"github.com/gbandszxc/pyxidanthera/internal/config"
+	"github.com/gbandszxc/pyxidanthera/internal/contract"
+	"github.com/gbandszxc/pyxidanthera/internal/creds"
+	"github.com/gbandszxc/pyxidanthera/internal/ipcerr"
+	"github.com/gbandszxc/pyxidanthera/internal/store"
 )
 
 // SettingsStore 是同步编排所需的设置视图与写回入口。

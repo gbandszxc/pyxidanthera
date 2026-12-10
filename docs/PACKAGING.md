@@ -107,7 +107,7 @@ go tool mygo vet          # MyGo 侧的配置与绑定检查
 | `bindings` | `frontend/src/mygo.ts`：`mygo generate` / `dev` / `build` 维护的生成客户端 |
 | `devUrl` / `devCommand` / `buildCommand` / `frontendDist` | `http://localhost:9961` / `bun run --cwd frontend dev` / `bun run --cwd frontend build` / `frontend/dist` |
 | `updates.publicKey` | 更新签名公钥（Ed25519，base64）；必须是 `go tool mygo keygen` 的实际输出 |
-| `updates.github` | `gbandszxc/Pyxidanthera`：更新清单与安装包所在仓库 |
+| `updates.github` | `gbandszxc/pyxidanthera`：更新清单与安装包所在仓库 |
 | `updates.changelog` | CI 通过 `MYGO_UPDATER_CHANGELOG` 指向拼接后的 `.dev/CHANGELOG.md`；本地不设时读仓库根的 `CHANGELOG.md`（不存在就不带发布说明） |
 
 `mygo.config.ts` 仅在 `MYGO_UPDATER_PRIVATE_KEY` 有值时启用 `updates`。私钥未配置时

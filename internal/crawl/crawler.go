@@ -23,12 +23,12 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/gbandszxc/Pyxidanthera/internal/contract"
-	"github.com/gbandszxc/Pyxidanthera/internal/epub"
-	"github.com/gbandszxc/Pyxidanthera/internal/filename"
-	"github.com/gbandszxc/Pyxidanthera/internal/paths"
-	"github.com/gbandszxc/Pyxidanthera/internal/pixiv"
-	"github.com/gbandszxc/Pyxidanthera/internal/store"
+	"github.com/gbandszxc/pyxidanthera/internal/contract"
+	"github.com/gbandszxc/pyxidanthera/internal/epub"
+	"github.com/gbandszxc/pyxidanthera/internal/filename"
+	"github.com/gbandszxc/pyxidanthera/internal/paths"
+	"github.com/gbandszxc/pyxidanthera/internal/pixiv"
+	"github.com/gbandszxc/pyxidanthera/internal/store"
 )
 
 // epubLanguage 是 EPUB `dc:language` 占位：pixiv 详情响应无语言字段，"und"

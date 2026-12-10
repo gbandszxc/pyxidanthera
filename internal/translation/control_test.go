@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/gbandszxc/Pyxidanthera/internal/agent"
+	"github.com/gbandszxc/pyxidanthera/internal/agent"
 )
 
 // TestControlPauseStopAndCancelAreIndependentSignals 迁移自 Rust

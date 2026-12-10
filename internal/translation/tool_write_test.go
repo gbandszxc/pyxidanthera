@@ -11,8 +11,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/gbandszxc/Pyxidanthera/internal/agent"
-	"github.com/gbandszxc/Pyxidanthera/internal/translate"
+	"github.com/gbandszxc/pyxidanthera/internal/agent"
+	"github.com/gbandszxc/pyxidanthera/internal/translate"
 )
 
 // newToolFixture 构造一个指向临时 Job 的最小上下文（不触网、不碰真实数据目录）。

@@ -8,7 +8,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/gbandszxc/Pyxidanthera/internal/pixiv"
+	"github.com/gbandszxc/pyxidanthera/internal/pixiv"
 )
 
 // CommentMaxChars 是评论正文字符上限（官方评论框 maxlength=140）。

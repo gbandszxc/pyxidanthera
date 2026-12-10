@@ -15,9 +15,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/gbandszxc/Pyxidanthera/internal/agent"
-	"github.com/gbandszxc/Pyxidanthera/internal/config"
-	"github.com/gbandszxc/Pyxidanthera/internal/translate"
+	"github.com/gbandszxc/pyxidanthera/internal/agent"
+	"github.com/gbandszxc/pyxidanthera/internal/config"
+	"github.com/gbandszxc/pyxidanthera/internal/translate"
 )
 
 // seedPlanForContext 写入两块计划与产物（c0001 待返工、c0002 已通过审查），并

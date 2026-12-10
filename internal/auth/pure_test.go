@@ -8,9 +8,9 @@ import (
 	"runtime"
 	"testing"
 
-	"github.com/gbandszxc/Pyxidanthera/internal/contract"
-	"github.com/gbandszxc/Pyxidanthera/internal/creds"
-	"github.com/gbandszxc/Pyxidanthera/internal/store"
+	"github.com/gbandszxc/pyxidanthera/internal/contract"
+	"github.com/gbandszxc/pyxidanthera/internal/creds"
+	"github.com/gbandszxc/pyxidanthera/internal/store"
 )
 
 func TestExtractPixivCookies(t *testing.T) {

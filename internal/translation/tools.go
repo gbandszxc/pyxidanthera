@@ -11,8 +11,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/gbandszxc/Pyxidanthera/internal/agent"
-	"github.com/gbandszxc/Pyxidanthera/internal/translate"
+	"github.com/gbandszxc/pyxidanthera/internal/agent"
+	"github.com/gbandszxc/pyxidanthera/internal/translate"
 )
 
 // ----------------------------------------------------------------------

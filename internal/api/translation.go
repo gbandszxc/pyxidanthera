@@ -13,15 +13,15 @@ import (
 
 	"github.com/egoist/mygo"
 
-	"github.com/gbandszxc/Pyxidanthera/internal/agent"
-	"github.com/gbandszxc/Pyxidanthera/internal/browse"
-	"github.com/gbandszxc/Pyxidanthera/internal/config"
-	"github.com/gbandszxc/Pyxidanthera/internal/contract"
-	"github.com/gbandszxc/Pyxidanthera/internal/filename"
-	"github.com/gbandszxc/Pyxidanthera/internal/llm"
-	"github.com/gbandszxc/Pyxidanthera/internal/store"
-	"github.com/gbandszxc/Pyxidanthera/internal/translate"
-	"github.com/gbandszxc/Pyxidanthera/internal/translation"
+	"github.com/gbandszxc/pyxidanthera/internal/agent"
+	"github.com/gbandszxc/pyxidanthera/internal/browse"
+	"github.com/gbandszxc/pyxidanthera/internal/config"
+	"github.com/gbandszxc/pyxidanthera/internal/contract"
+	"github.com/gbandszxc/pyxidanthera/internal/filename"
+	"github.com/gbandszxc/pyxidanthera/internal/llm"
+	"github.com/gbandszxc/pyxidanthera/internal/store"
+	"github.com/gbandszxc/pyxidanthera/internal/translate"
+	"github.com/gbandszxc/pyxidanthera/internal/translation"
 )
 
 // errTranslationUnassembled 是依赖未注入时的统一返回；集成单元注入领域服务后

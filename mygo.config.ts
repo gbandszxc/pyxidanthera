@@ -4,7 +4,7 @@ import type { Config } from "mygo-cli";
 //（Bun 求值配置时会擦除它），避免根目录解析不到运行时包。
 
 // 自动更新的发布位置：tag 形如 v<版本>，更新清单放在该 Release 的资产里。
-const UPDATER_GITHUB = "gbandszxc/Pyxidanthera";
+const UPDATER_GITHUB = "gbandszxc/pyxidanthera";
 
 // Ed25519 公钥随应用分发，配对的私钥保存在 MYGO_UPDATER_PRIVATE_KEY。
 const UPDATER_PUBLIC_KEY = "Lyl9YTCm7ZlYRrmcZ8AWrawLcwmtbjzUmF2NixIvG/I=";

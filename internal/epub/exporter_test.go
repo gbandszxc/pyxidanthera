@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/gbandszxc/Pyxidanthera/internal/filename"
+	"github.com/gbandszxc/pyxidanthera/internal/filename"
 )
 
 func TestRenderMarkdownChapterNewpageJumpPlaceholder(t *testing.T) {

@@ -20,13 +20,13 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/gbandszxc/Pyxidanthera/internal/agent"
-	"github.com/gbandszxc/Pyxidanthera/internal/config"
-	"github.com/gbandszxc/Pyxidanthera/internal/contract"
-	"github.com/gbandszxc/Pyxidanthera/internal/creds"
-	"github.com/gbandszxc/Pyxidanthera/internal/filename"
-	"github.com/gbandszxc/Pyxidanthera/internal/llm"
-	"github.com/gbandszxc/Pyxidanthera/internal/paths"
+	"github.com/gbandszxc/pyxidanthera/internal/agent"
+	"github.com/gbandszxc/pyxidanthera/internal/config"
+	"github.com/gbandszxc/pyxidanthera/internal/contract"
+	"github.com/gbandszxc/pyxidanthera/internal/creds"
+	"github.com/gbandszxc/pyxidanthera/internal/filename"
+	"github.com/gbandszxc/pyxidanthera/internal/llm"
+	"github.com/gbandszxc/pyxidanthera/internal/paths"
 )
 
 // NoopSink 是不产生任何输出的事件出口（无宿主或单元测试构造时使用）。

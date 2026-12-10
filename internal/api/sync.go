@@ -4,8 +4,8 @@ import (
 	"context"
 	"errors"
 
-	"github.com/gbandszxc/Pyxidanthera/internal/contract"
-	syncdom "github.com/gbandszxc/Pyxidanthera/internal/sync"
+	"github.com/gbandszxc/pyxidanthera/internal/contract"
+	syncdom "github.com/gbandszxc/pyxidanthera/internal/sync"
 )
 
 // errSyncUnassembled 是契约桩阶段的统一返回；集成单元注入 Sync 服务后删除。

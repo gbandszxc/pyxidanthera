@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/gbandszxc/Pyxidanthera/internal/browse"
-	"github.com/gbandszxc/Pyxidanthera/internal/pixiv"
-	"github.com/gbandszxc/Pyxidanthera/internal/store"
+	"github.com/gbandszxc/pyxidanthera/internal/browse"
+	"github.com/gbandszxc/pyxidanthera/internal/pixiv"
+	"github.com/gbandszxc/pyxidanthera/internal/store"
 )
 
 // stubBrowseCookies 是可切换的登录态读取器。

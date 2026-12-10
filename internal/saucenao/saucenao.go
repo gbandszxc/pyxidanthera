@@ -17,9 +17,9 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/gbandszxc/Pyxidanthera/internal/config"
-	"github.com/gbandszxc/Pyxidanthera/internal/contract"
-	"github.com/gbandszxc/Pyxidanthera/internal/store"
+	"github.com/gbandszxc/pyxidanthera/internal/config"
+	"github.com/gbandszxc/pyxidanthera/internal/contract"
+	"github.com/gbandszxc/pyxidanthera/internal/store"
 )
 
 // SearchEndpoint 是 SauceNAO JSON 搜索端点（GET / POST 共用）。

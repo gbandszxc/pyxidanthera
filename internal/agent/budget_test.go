@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/gbandszxc/Pyxidanthera/internal/config"
+	"github.com/gbandszxc/pyxidanthera/internal/config"
 )
 
 func TestEstimateTokensCJKAndASCII(t *testing.T) {

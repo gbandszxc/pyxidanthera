@@ -26,12 +26,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gbandszxc/Pyxidanthera/internal/agent"
-	"github.com/gbandszxc/Pyxidanthera/internal/config"
-	"github.com/gbandszxc/Pyxidanthera/internal/contract"
-	"github.com/gbandszxc/Pyxidanthera/internal/paths"
-	"github.com/gbandszxc/Pyxidanthera/internal/translate"
-	"github.com/gbandszxc/Pyxidanthera/internal/translation"
+	"github.com/gbandszxc/pyxidanthera/internal/agent"
+	"github.com/gbandszxc/pyxidanthera/internal/config"
+	"github.com/gbandszxc/pyxidanthera/internal/contract"
+	"github.com/gbandszxc/pyxidanthera/internal/paths"
+	"github.com/gbandszxc/pyxidanthera/internal/translate"
+	"github.com/gbandszxc/pyxidanthera/internal/translation"
 )
 
 // e2eAPIKey 是测试凭据（只走请求头，不得进入请求体 / manifest / 日志）。

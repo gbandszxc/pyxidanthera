@@ -14,7 +14,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/gbandszxc/Pyxidanthera/internal/paths"
+	"github.com/gbandszxc/pyxidanthera/internal/paths"
 )
 
 // errMaintenanceUnassembled 是依赖未注入时的统一返回；集成单元用 WithMaintenancePaths 装配。

@@ -14,7 +14,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/gbandszxc/Pyxidanthera/internal/agent"
+	"github.com/gbandszxc/pyxidanthera/internal/agent"
 )
 
 const (

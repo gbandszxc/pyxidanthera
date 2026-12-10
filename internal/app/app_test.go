@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/gbandszxc/Pyxidanthera/internal/config"
+	"github.com/gbandszxc/pyxidanthera/internal/config"
 )
 
 func TestLogOutputFormatAndAgentDebug(t *testing.T) {

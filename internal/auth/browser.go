@@ -23,7 +23,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/gbandszxc/Pyxidanthera/internal/pixiv"
+	"github.com/gbandszxc/pyxidanthera/internal/pixiv"
 )
 
 // 登录流程常量（与 Rust 一致）。

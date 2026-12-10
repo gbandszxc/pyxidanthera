@@ -14,7 +14,7 @@ import (
 
 	"github.com/coder/websocket"
 
-	"github.com/gbandszxc/Pyxidanthera/internal/pixiv"
+	"github.com/gbandszxc/pyxidanthera/internal/pixiv"
 )
 
 type fakeLiveness struct{ dead bool }

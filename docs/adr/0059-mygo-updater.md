@@ -65,7 +65,7 @@ MyGo 1.0 内置更新器提供 Ed25519 签名清单、增量更新、下载校�
   「无法识别当前安装包类型」的等价提示，不会执行未签名更新。
 - 公钥写在 `mygo.config.ts` 的 `updates.publicKey`；私钥丢失 = 已安装版本永远无法
   再更新，泄漏 = 可向用户发布代码。私钥必须离线保管并只配入 CI secret。
-- GitHub 源为 `gbandszxc/Pyxidanthera`，tag 前缀 `v`；`docs/releases/<版本>.md` 作为
+- GitHub 源为 `gbandszxc/pyxidanthera`，tag 前缀 `v`；`docs/releases/<版本>.md` 作为
   更新说明（缺失且配置了私钥时发版失败，避免静默发布无说明更新）。
 
 ### 5. 产物与旧版迁移

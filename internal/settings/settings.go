@@ -24,10 +24,10 @@ import (
 	"sync"
 	"unicode/utf16"
 
-	"github.com/gbandszxc/Pyxidanthera/internal/config"
-	"github.com/gbandszxc/Pyxidanthera/internal/creds"
-	"github.com/gbandszxc/Pyxidanthera/internal/filename"
-	"github.com/gbandszxc/Pyxidanthera/internal/ipcerr"
+	"github.com/gbandszxc/pyxidanthera/internal/config"
+	"github.com/gbandszxc/pyxidanthera/internal/creds"
+	"github.com/gbandszxc/pyxidanthera/internal/filename"
+	"github.com/gbandszxc/pyxidanthera/internal/ipcerr"
 )
 
 // errUnassembled 是依赖未注入时的统一返回；装配层必须注入快照、替换与路径。

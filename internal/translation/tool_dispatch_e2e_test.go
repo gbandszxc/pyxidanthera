@@ -16,8 +16,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/gbandszxc/Pyxidanthera/internal/llm"
-	"github.com/gbandszxc/Pyxidanthera/internal/translate"
+	"github.com/gbandszxc/pyxidanthera/internal/llm"
+	"github.com/gbandszxc/pyxidanthera/internal/translate"
 )
 
 // scriptedModel 按脚本顺序返回 SSE 流，并记录收到的请求体与并发峰值。

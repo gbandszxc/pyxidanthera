@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gbandszxc/Pyxidanthera/internal/agent"
+	"github.com/gbandszxc/pyxidanthera/internal/agent"
 )
 
 // TestJournalAppendBuffersInMemoryAndFlushesOnDemand 迁移自 Rust

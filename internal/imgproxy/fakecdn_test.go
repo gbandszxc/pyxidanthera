@@ -8,7 +8,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/gbandszxc/Pyxidanthera/internal/pixiv"
+	"github.com/gbandszxc/pyxidanthera/internal/pixiv"
 )
 
 // fakeCDN 是 httptest TLS 服务器 + URL 重写传输：pximg 白名单要求 https 与

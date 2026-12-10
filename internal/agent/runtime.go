@@ -20,8 +20,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/gbandszxc/Pyxidanthera/internal/contract"
-	"github.com/gbandszxc/Pyxidanthera/internal/llm"
+	"github.com/gbandszxc/pyxidanthera/internal/contract"
+	"github.com/gbandszxc/pyxidanthera/internal/llm"
 )
 
 // 预览事件的最小间隔（事件层还有 150ms 的合并窗口）。

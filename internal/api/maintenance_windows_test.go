@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/gbandszxc/Pyxidanthera/internal/paths"
+	"github.com/gbandszxc/pyxidanthera/internal/paths"
 )
 
 func TestMaintenanceWithDataJunction(t *testing.T) {

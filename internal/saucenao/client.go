@@ -18,9 +18,9 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/gbandszxc/Pyxidanthera/internal/fingerprint"
-	"github.com/gbandszxc/Pyxidanthera/internal/pixiv"
-	"github.com/gbandszxc/Pyxidanthera/internal/store"
+	"github.com/gbandszxc/pyxidanthera/internal/fingerprint"
+	"github.com/gbandszxc/pyxidanthera/internal/pixiv"
+	"github.com/gbandszxc/pyxidanthera/internal/store"
 )
 
 // RequestTimeout 是单请求总超时（Rust `REQUEST_TIMEOUT_SECS = 30`）。

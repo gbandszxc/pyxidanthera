@@ -5,8 +5,8 @@ import (
 	"context"
 	"strings"
 
-	"github.com/gbandszxc/Pyxidanthera/internal/agent"
-	"github.com/gbandszxc/Pyxidanthera/internal/translate"
+	"github.com/gbandszxc/pyxidanthera/internal/agent"
+	"github.com/gbandszxc/pyxidanthera/internal/translate"
 )
 
 // reviewIssueArg 是 `submit_review` 的单条问题参数。

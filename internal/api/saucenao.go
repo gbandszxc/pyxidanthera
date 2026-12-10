@@ -7,8 +7,8 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/gbandszxc/Pyxidanthera/internal/contract"
-	saucenaodom "github.com/gbandszxc/Pyxidanthera/internal/saucenao"
+	"github.com/gbandszxc/pyxidanthera/internal/contract"
+	saucenaodom "github.com/gbandszxc/pyxidanthera/internal/saucenao"
 )
 
 // errSaucenaoUnassembled 是领域服务未注入时的统一返回。

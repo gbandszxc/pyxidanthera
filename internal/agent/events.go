@@ -9,7 +9,7 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/gbandszxc/Pyxidanthera/internal/contract"
+	"github.com/gbandszxc/pyxidanthera/internal/contract"
 )
 
 // JobEventName 是前端订阅的 Job 事件名（原 `translation://job`）。

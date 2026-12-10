@@ -8,7 +8,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/gbandszxc/Pyxidanthera/internal/llm"
+	"github.com/gbandszxc/pyxidanthera/internal/llm"
 )
 
 // fakeCompletionClient 是脚本化的普通完成请求：成功返回固定摘要，或返回错误。

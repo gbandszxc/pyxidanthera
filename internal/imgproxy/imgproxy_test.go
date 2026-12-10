@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gbandszxc/Pyxidanthera/internal/pixiv"
+	"github.com/gbandszxc/pyxidanthera/internal/pixiv"
 )
 
 // imageTarget 把 pximg URL 编码成协议请求地址（模拟前端 encodeURIComponent）。

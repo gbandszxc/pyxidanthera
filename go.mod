@@ -1,4 +1,4 @@
-module github.com/gbandszxc/Pyxidanthera
+module github.com/gbandszxc/pyxidanthera
 
 go 1.27.3
 

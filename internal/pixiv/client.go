@@ -13,7 +13,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/gbandszxc/Pyxidanthera/internal/fingerprint"
+	"github.com/gbandszxc/pyxidanthera/internal/fingerprint"
 )
 
 // 与 Rust pixiv/client.rs 一致的常量（V1 写死，不暴露给用户）。

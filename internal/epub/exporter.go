@@ -10,7 +10,7 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/gbandszxc/Pyxidanthera/internal/filename"
+	"github.com/gbandszxc/pyxidanthera/internal/filename"
 )
 
 // rbRE 匹配行内注音 [rb:base>ruby]（对齐 Python 正则 [rb:([^>]+)>([^\]]+)]）。

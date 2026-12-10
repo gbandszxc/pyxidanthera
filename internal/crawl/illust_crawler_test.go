@@ -15,7 +15,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/gbandszxc/Pyxidanthera/internal/store"
+	"github.com/gbandszxc/pyxidanthera/internal/store"
 )
 
 // illustBody 构造 /ajax/illust/{id} body。

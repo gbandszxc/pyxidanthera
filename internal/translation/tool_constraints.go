@@ -5,8 +5,8 @@ import (
 	"context"
 	"strings"
 
-	"github.com/gbandszxc/Pyxidanthera/internal/agent"
-	"github.com/gbandszxc/Pyxidanthera/internal/translate"
+	"github.com/gbandszxc/pyxidanthera/internal/agent"
+	"github.com/gbandszxc/pyxidanthera/internal/translate"
 )
 
 // freezeConstraintsTool 构造 `freeze_constraints`：汇总全部块的扫描结果并冻结

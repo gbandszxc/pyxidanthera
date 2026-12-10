@@ -24,7 +24,7 @@ import (
 
 	"github.com/egoist/mygo/netproxy"
 
-	"github.com/gbandszxc/Pyxidanthera/internal/ipcerr"
+	"github.com/gbandszxc/pyxidanthera/internal/ipcerr"
 )
 
 // RequestTimeout 是单次请求总超时。

@@ -3,7 +3,7 @@ package app
 import (
 	"context"
 
-	"github.com/gbandszxc/Pyxidanthera/internal/translation"
+	"github.com/gbandszxc/pyxidanthera/internal/translation"
 )
 
 // TranslationCacheGate 把翻译服务适配为维护服务的清理门。

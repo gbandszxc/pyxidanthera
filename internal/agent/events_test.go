@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gbandszxc/Pyxidanthera/internal/contract"
+	"github.com/gbandszxc/pyxidanthera/internal/contract"
 )
 
 func eventsTestScope() JobScope {

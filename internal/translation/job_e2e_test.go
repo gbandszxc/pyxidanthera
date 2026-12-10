@@ -15,10 +15,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gbandszxc/Pyxidanthera/internal/config"
-	"github.com/gbandszxc/Pyxidanthera/internal/contract"
-	"github.com/gbandszxc/Pyxidanthera/internal/translate"
-	"github.com/gbandszxc/Pyxidanthera/internal/translation"
+	"github.com/gbandszxc/pyxidanthera/internal/config"
+	"github.com/gbandszxc/pyxidanthera/internal/contract"
+	"github.com/gbandszxc/pyxidanthera/internal/translate"
+	"github.com/gbandszxc/pyxidanthera/internal/translation"
 )
 
 // TestJobE2EFullFlowCompletesWithStablePageLineMapping 迁移自

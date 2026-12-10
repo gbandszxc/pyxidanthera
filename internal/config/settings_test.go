@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/gbandszxc/Pyxidanthera/internal/ipcerr"
+	"github.com/gbandszxc/pyxidanthera/internal/ipcerr"
 )
 
 // writeSettings 把 raw 写入临时 config 目录的 settings.json。

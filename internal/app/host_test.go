@@ -6,8 +6,8 @@ import (
 
 	"github.com/egoist/mygo"
 
-	"github.com/gbandszxc/Pyxidanthera/internal/imgproxy"
-	"github.com/gbandszxc/Pyxidanthera/internal/ugoira"
+	"github.com/gbandszxc/pyxidanthera/internal/imgproxy"
+	"github.com/gbandszxc/pyxidanthera/internal/ugoira"
 )
 
 func TestInstallRegistersProtocolsAndMenu(t *testing.T) {

@@ -4,8 +4,8 @@ package translation
 import (
 	"context"
 
-	"github.com/gbandszxc/Pyxidanthera/internal/agent"
-	"github.com/gbandszxc/Pyxidanthera/internal/translate"
+	"github.com/gbandszxc/pyxidanthera/internal/agent"
+	"github.com/gbandszxc/pyxidanthera/internal/translate"
 )
 
 // headChars 返回文本开头 count 个字符（Unicode 标量）。

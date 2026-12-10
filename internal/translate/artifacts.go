@@ -24,8 +24,8 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/gbandszxc/Pyxidanthera/internal/contract"
-	"github.com/gbandszxc/Pyxidanthera/internal/llm"
+	"github.com/gbandszxc/pyxidanthera/internal/contract"
+	"github.com/gbandszxc/pyxidanthera/internal/llm"
 )
 
 // SchemaVersion 是当前产物 schema 版本。

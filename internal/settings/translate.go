@@ -12,8 +12,8 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/gbandszxc/Pyxidanthera/internal/config"
-	"github.com/gbandszxc/Pyxidanthera/internal/llm"
+	"github.com/gbandszxc/pyxidanthera/internal/config"
+	"github.com/gbandszxc/pyxidanthera/internal/llm"
 )
 
 // targetLanguages 是目标语言白名单：code → 提示词语言名（附原文名便于模型对齐）。

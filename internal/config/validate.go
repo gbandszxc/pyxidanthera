@@ -10,8 +10,8 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/gbandszxc/Pyxidanthera/internal/ipcerr"
-	"github.com/gbandszxc/Pyxidanthera/internal/paths"
+	"github.com/gbandszxc/pyxidanthera/internal/ipcerr"
+	"github.com/gbandszxc/pyxidanthera/internal/paths"
 )
 
 // 列表/网格封面档位、详情页档位、全屏档位；与 Rust 常量逐字一致。

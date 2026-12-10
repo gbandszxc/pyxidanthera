@@ -13,10 +13,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gbandszxc/Pyxidanthera/internal/config"
-	"github.com/gbandszxc/Pyxidanthera/internal/contract"
-	saucenaodom "github.com/gbandszxc/Pyxidanthera/internal/saucenao"
-	"github.com/gbandszxc/Pyxidanthera/internal/store"
+	"github.com/gbandszxc/pyxidanthera/internal/config"
+	"github.com/gbandszxc/pyxidanthera/internal/contract"
+	saucenaodom "github.com/gbandszxc/pyxidanthera/internal/saucenao"
+	"github.com/gbandszxc/pyxidanthera/internal/store"
 )
 
 // saucenaoTestSettings 是可切换 Key 的设置视图。

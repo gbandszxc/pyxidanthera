@@ -8,10 +8,10 @@ import (
 
 	"github.com/egoist/mygo"
 
-	"github.com/gbandszxc/Pyxidanthera/internal/config"
-	"github.com/gbandszxc/Pyxidanthera/internal/creds"
-	"github.com/gbandszxc/Pyxidanthera/internal/ipcerr"
-	"github.com/gbandszxc/Pyxidanthera/internal/store"
+	"github.com/gbandszxc/pyxidanthera/internal/config"
+	"github.com/gbandszxc/pyxidanthera/internal/creds"
+	"github.com/gbandszxc/pyxidanthera/internal/ipcerr"
+	"github.com/gbandszxc/pyxidanthera/internal/store"
 )
 
 // memSecrets 是 creds.SecretStore 的内存实现（测试不碰用户真实凭据库）。
