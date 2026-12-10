@@ -109,11 +109,12 @@ go tool mygo vet          # MyGo 侧的配置与绑定检查
 | `devUrl` / `devCommand` / `buildCommand` / `frontendDist` | `http://localhost:9961` / `bun run --cwd frontend dev` / `bun run --cwd frontend build` / `frontend/dist` |
 | `updates.publicKey` | 更新签名公钥（Ed25519，base64）；必须是 `go tool mygo keygen` 的实际输出 |
 | `updates.github` | `gbandszxc/pyxidanthera`：更新清单与安装包所在仓库 |
+| `updates.privateKey` | Windows 本地构建自动使用存在的 `%APPDATA%\mygo\update-keys\mygo-update.key`；`MYGO_UPDATER_PRIVATE_KEY` 有值时优先使用其内容 |
 | `updates.changelog` | CI 通过 `MYGO_UPDATER_CHANGELOG` 指向拼接后的 `.dev/CHANGELOG.md`；本地不设时读仓库根的 `CHANGELOG.md`（不存在就不带发布说明） |
 
-`mygo.config.ts` 仅在 `MYGO_UPDATER_PRIVATE_KEY` 有值时启用 `updates`。私钥未配置时
-构建照常产出安装包，客户端不请求更新清单。签名构建会校验私钥与
-`updates.publicKey` 配对。
+GitHub Actions 使用仓库 secret `MYGO_UPDATER_PRIVATE_KEY`。Windows 本地执行
+`./dev.ps1 build release` 时，若未设置该环境变量则尝试上述默认文件。私钥未配置时构建照常
+产出安装包，客户端不请求更新清单。签名构建会校验私钥与 `updates.publicKey` 配对。
 
 应用更名后的发行标识与兼容约束见 [ADR 0062](adr/0062-pyxidanthera-brand.md)。
 

@@ -1351,7 +1351,7 @@ Broadcast 会把翻译预览、任务标题与错误码泄露给第三方页面 
 （优先增量、失败自动回退完整归档、Ed25519 验签、写盘），进度经通道推送
 `{phase:"downloading",file_name,downloaded,total,bytes_per_second}`，200ms 节流 + 2s 滑动窗口；
 `Update.Install` 调 `mygo.App.Relaunch`，重启后生效；`Update.OpenDirectory` 打开发布页。
-未配置 `MYGO_UPDATER_PRIVATE_KEY` 时发布仍可用，但应用内更新报「无法识别当前安装包类型」。
+构建未找到更新签名私钥时仍可分发安装包，应用内检查更新会提示「无法识别当前安装包类型」。
 旧版 Windows MSI 用户需手动卸载并安装 NSIS 包；Linux deb/rpm 由包管理器安装的应用
 `Updater.Enabled()` 为 false，应用内更新不可用（ADR 0059）。详见 `docs/PACKAGING.md`。
 
@@ -1405,6 +1405,7 @@ bash ./dev.sh dev start  # 后台 Vite + go tool mygo dev + 窗口
    两种 macOS 包由同一 Intel runner 构建。幂等覆盖
    `v<版本>` Release。配置 `MYGO_UPDATER_PRIVATE_KEY` 时额外生成签名归档、增量更新与
    `update-<os>-<arch>.json` 清单；未配置时只发布安装程序。
+   Windows 本地构建在该环境变量为空时尝试读取 MyGo 默认目录的私钥文件。
 6. 旧版用户从 Release 手动安装 Pyxidanthera。新版发布 `pyxidanthera` 安装包与更新资产，
    首次启动可导入旧数据（§5.4）。
 7. macOS 发布可配置 Apple Developer ID 签名与公证。DMG 内的应用和自动更新包使用同一

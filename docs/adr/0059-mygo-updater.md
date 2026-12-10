@@ -61,10 +61,12 @@ MyGo 1.0 内置更新器提供 Ed25519 签名清单、增量更新、下载校�
 
 - 仓库 secret `MYGO_UPDATER_PRIVATE_KEY` 存在时，`mygo build` 额外生成签名归档、
   增量更新与 `update-<os>-<arch>.json` 清单，并随 Release 上传。
+- Windows 本地构建也可使用该环境变量。变量为空时，MyGo 从
+  `%APPDATA%\mygo\update-keys\mygo-update.key` 读取私钥。
 - 未配置私钥时发布仍然可用：构建配置不注入更新源，不生成更新清单；已安装应用收到
   「无法识别当前安装包类型」的等价提示，不会执行未签名更新。
-- 公钥写在 `mygo.config.ts` 的 `updates.publicKey`；私钥丢失 = 已安装版本永远无法
-  再更新，泄漏 = 可向用户发布代码。私钥必须离线保管并只配入 CI secret。
+- 公钥写在 `mygo.config.ts` 的 `updates.publicKey`；私钥丢失后已有客户端无法验证
+  新密钥，泄漏后持钥方可发布客户端接受的更新。私钥文件保存在仓库外并离线备份。
 - GitHub 源为 `gbandszxc/pyxidanthera`，tag 前缀 `v`；`docs/releases/<版本>.md` 作为
   更新说明（缺失且配置了私钥时发版失败，避免静默发布无说明更新）。
 
