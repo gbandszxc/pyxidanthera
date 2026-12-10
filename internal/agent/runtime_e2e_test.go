@@ -23,9 +23,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gbandszxc/pixiv-tool/internal/agent"
-	"github.com/gbandszxc/pixiv-tool/internal/contract"
-	"github.com/gbandszxc/pixiv-tool/internal/llm"
+	"github.com/gbandszxc/Pyxidanthera/internal/agent"
+	"github.com/gbandszxc/Pyxidanthera/internal/contract"
+	"github.com/gbandszxc/Pyxidanthera/internal/llm"
 )
 
 // e2eAgentAPIKey 是测试凭据（只走请求头，不得进入错误文本）。

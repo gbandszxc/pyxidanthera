@@ -15,7 +15,7 @@ import (
 	"log/slog"
 	"runtime/debug"
 
-	"github.com/gbandszxc/pixiv-tool/internal/agent"
+	"github.com/gbandszxc/Pyxidanthera/internal/agent"
 )
 
 // errSupervisorPanic 是 supervisor panic 后落盘的稳定错误码。

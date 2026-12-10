@@ -15,8 +15,8 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/gbandszxc/pixiv-tool/internal/contract"
-	"github.com/gbandszxc/pixiv-tool/internal/llm"
+	"github.com/gbandszxc/Pyxidanthera/internal/contract"
+	"github.com/gbandszxc/Pyxidanthera/internal/llm"
 )
 
 // JobID 是任务标识：`<yyyymmddHHMMSS>-<6hex>`。

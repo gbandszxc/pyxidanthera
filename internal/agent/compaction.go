@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/gbandszxc/pixiv-tool/internal/llm"
+	"github.com/gbandszxc/Pyxidanthera/internal/llm"
 )
 
 // SummarySystem 是摘要请求的固定系统提示。不得改成「自由总结」。

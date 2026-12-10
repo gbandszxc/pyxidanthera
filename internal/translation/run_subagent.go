@@ -15,8 +15,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/gbandszxc/pixiv-tool/internal/agent"
-	"github.com/gbandszxc/pixiv-tool/internal/translate"
+	"github.com/gbandszxc/Pyxidanthera/internal/agent"
+	"github.com/gbandszxc/Pyxidanthera/internal/translate"
 )
 
 // translatorPrompt 是翻译子 Agent 的首条用户消息（角色规则与工具契约已在其

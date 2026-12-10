@@ -3,7 +3,7 @@ package imgproxy
 import (
 	"testing"
 
-	"github.com/gbandszxc/pixiv-tool/internal/config"
+	"github.com/gbandszxc/Pyxidanthera/internal/config"
 )
 
 func TestPercentDecodeRules(t *testing.T) {

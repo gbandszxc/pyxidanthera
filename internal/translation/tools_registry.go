@@ -7,7 +7,7 @@
 package translation
 
 import (
-	"github.com/gbandszxc/pixiv-tool/internal/agent"
+	"github.com/gbandszxc/Pyxidanthera/internal/agent"
 )
 
 // coordinatorTools 返回协调者工具集（16 个工具实例，19 个不同工具名之一部分）。

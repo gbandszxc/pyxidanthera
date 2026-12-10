@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/gbandszxc/pixiv-tool/internal/config"
+	"github.com/gbandszxc/Pyxidanthera/internal/config"
 )
 
 func TestEstimateTokensCJKAndASCII(t *testing.T) {

@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/gbandszxc/pixiv-tool/internal/creds"
-	"github.com/gbandszxc/pixiv-tool/internal/store"
+	"github.com/gbandszxc/Pyxidanthera/internal/creds"
+	"github.com/gbandszxc/Pyxidanthera/internal/store"
 )
 
 func TestNormalizeVisitedAt(t *testing.T) {

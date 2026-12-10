@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/gbandszxc/pixiv-tool/internal/paths"
+	"github.com/gbandszxc/Pyxidanthera/internal/paths"
 )
 
 func TestMaintenanceWithDataJunction(t *testing.T) {

@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/gbandszxc/pixiv-tool/internal/ipcerr"
+	"github.com/gbandszxc/Pyxidanthera/internal/ipcerr"
 )
 
 // TestTranslationAgentIntRuleBoundaries 保护区间规则表的每一条边界（迁移自 Rust

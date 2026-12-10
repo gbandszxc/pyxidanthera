@@ -14,9 +14,9 @@ import (
 
 	"github.com/egoist/mygo"
 
-	"github.com/gbandszxc/pixiv-tool/internal/config"
-	"github.com/gbandszxc/pixiv-tool/internal/creds"
-	"github.com/gbandszxc/pixiv-tool/internal/ipcerr"
+	"github.com/gbandszxc/Pyxidanthera/internal/config"
+	"github.com/gbandszxc/Pyxidanthera/internal/creds"
+	"github.com/gbandszxc/Pyxidanthera/internal/ipcerr"
 )
 
 // memSecrets 是凭据库的内存实现；failGet / failSet 用于模拟系统凭据不可用。

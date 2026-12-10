@@ -17,14 +17,14 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/gbandszxc/pixiv-tool/internal/agent"
-	"github.com/gbandszxc/pixiv-tool/internal/browse"
-	"github.com/gbandszxc/pixiv-tool/internal/config"
-	"github.com/gbandszxc/pixiv-tool/internal/contract"
-	"github.com/gbandszxc/pixiv-tool/internal/filename"
-	"github.com/gbandszxc/pixiv-tool/internal/paths"
-	"github.com/gbandszxc/pixiv-tool/internal/pixiv"
-	"github.com/gbandszxc/pixiv-tool/internal/translate"
+	"github.com/gbandszxc/Pyxidanthera/internal/agent"
+	"github.com/gbandszxc/Pyxidanthera/internal/browse"
+	"github.com/gbandszxc/Pyxidanthera/internal/config"
+	"github.com/gbandszxc/Pyxidanthera/internal/contract"
+	"github.com/gbandszxc/Pyxidanthera/internal/filename"
+	"github.com/gbandszxc/Pyxidanthera/internal/paths"
+	"github.com/gbandszxc/Pyxidanthera/internal/pixiv"
+	"github.com/gbandszxc/Pyxidanthera/internal/translate"
 )
 
 // exportFixtureSource 与 Rust 导出夹具同形：章节、ruby、分页，译文标题改写。

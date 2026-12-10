@@ -10,10 +10,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gbandszxc/pixiv-tool/internal/agent"
-	"github.com/gbandszxc/pixiv-tool/internal/config"
-	"github.com/gbandszxc/pixiv-tool/internal/paths"
-	"github.com/gbandszxc/pixiv-tool/internal/translate"
+	"github.com/gbandszxc/Pyxidanthera/internal/agent"
+	"github.com/gbandszxc/Pyxidanthera/internal/config"
+	"github.com/gbandszxc/Pyxidanthera/internal/paths"
+	"github.com/gbandszxc/Pyxidanthera/internal/translate"
 )
 
 // testPaths 返回指向临时目录的应用目录（data / config / logs 都已创建）。

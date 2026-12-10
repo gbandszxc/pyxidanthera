@@ -14,8 +14,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/gbandszxc/pixiv-tool/internal/contract"
-	"github.com/gbandszxc/pixiv-tool/internal/llm"
+	"github.com/gbandszxc/Pyxidanthera/internal/contract"
+	"github.com/gbandszxc/Pyxidanthera/internal/llm"
 )
 
 // recordedEvent 记录一次事件与一条日志，用于断言事件序列与诊断字段。

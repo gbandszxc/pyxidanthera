@@ -14,7 +14,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/gbandszxc/pixiv-tool/internal/agent"
+	"github.com/gbandszxc/Pyxidanthera/internal/agent"
 )
 
 const (

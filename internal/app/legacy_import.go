@@ -10,8 +10,8 @@ import (
 	"path/filepath"
 
 	"github.com/egoist/mygo"
-	"github.com/gbandszxc/pixiv-tool/internal/paths"
-	"github.com/gbandszxc/pixiv-tool/internal/store"
+	"github.com/gbandszxc/Pyxidanthera/internal/paths"
+	"github.com/gbandszxc/Pyxidanthera/internal/store"
 )
 
 const legacyImportStage = ".legacy-import"

@@ -11,7 +11,7 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/gbandszxc/pixiv-tool/internal/config"
+	"github.com/gbandszxc/Pyxidanthera/internal/config"
 )
 
 // 除输出预算外额外预留的安全余量（系统提示、工具定义与协议开销）。

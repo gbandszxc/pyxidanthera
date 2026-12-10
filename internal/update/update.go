@@ -27,12 +27,12 @@ import (
 
 	"github.com/egoist/mygo"
 
-	"github.com/gbandszxc/pixiv-tool/internal/contract"
+	"github.com/gbandszxc/Pyxidanthera/internal/contract"
 )
 
 // Version 是当前应用版本，默认 "dev"。
 //
-// 发布构建可用 `-ldflags "-X github.com/gbandszxc/pixiv-tool/internal/update.Version=1.3.11"`
+// 发布构建可用 `-ldflags "-X github.com/gbandszxc/Pyxidanthera/internal/update.Version=1.3.11"`
 // 注入；未注入时回退到 MyGo 的 App.Version()（即 mygo.config.ts 的 version），
 // 保证与控制 MyGo 更新器比较的版本号一致。
 var Version = "dev"
@@ -40,7 +40,7 @@ var Version = "dev"
 const (
 	// releasesURL 是发布列表页（无更新时的跳转目标，也是 OpenDirectory 的
 	// 回退目标，与 Rust 的 RELEASES_URL 一致）。
-	releasesURL = "https://github.com/gbandszxc/pixiv-tool/releases"
+	releasesURL = "https://github.com/gbandszxc/Pyxidanthera/releases"
 	// appSlug 是 MyGo 产物使用的 ASCII 名称（对齐 mygo.config.ts 的 slug），用于
 	// 生成展示用的更新归档文件名。
 	appSlug = "pyxidanthera"

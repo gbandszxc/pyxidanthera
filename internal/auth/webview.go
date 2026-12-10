@@ -20,7 +20,7 @@ import (
 
 	"github.com/egoist/mygo"
 
-	"github.com/gbandszxc/pixiv-tool/internal/pixiv"
+	"github.com/gbandszxc/Pyxidanthera/internal/pixiv"
 )
 
 // 登录窗口尺寸对齐规格 960×720。

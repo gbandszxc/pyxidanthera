@@ -5,8 +5,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gbandszxc/pixiv-tool/internal/config"
-	"github.com/gbandszxc/pixiv-tool/internal/llm"
+	"github.com/gbandszxc/Pyxidanthera/internal/config"
+	"github.com/gbandszxc/Pyxidanthera/internal/llm"
 )
 
 func staticConfig(global, novel, active int) RuntimeConfig {

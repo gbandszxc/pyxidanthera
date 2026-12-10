@@ -10,10 +10,10 @@ import (
 	"errors"
 	"sync"
 
-	"github.com/gbandszxc/pixiv-tool/internal/agent"
-	"github.com/gbandszxc/pixiv-tool/internal/config"
-	"github.com/gbandszxc/pixiv-tool/internal/paths"
-	"github.com/gbandszxc/pixiv-tool/internal/translate"
+	"github.com/gbandszxc/Pyxidanthera/internal/agent"
+	"github.com/gbandszxc/Pyxidanthera/internal/config"
+	"github.com/gbandszxc/Pyxidanthera/internal/paths"
+	"github.com/gbandszxc/Pyxidanthera/internal/translate"
 )
 
 // JobContext 是一个 Job 的只读上下文 + 运行期共享状态。

@@ -12,8 +12,8 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/gbandszxc/pixiv-tool/internal/config"
-	"github.com/gbandszxc/pixiv-tool/internal/llm"
+	"github.com/gbandszxc/Pyxidanthera/internal/config"
+	"github.com/gbandszxc/Pyxidanthera/internal/llm"
 )
 
 // targetLanguages 是目标语言白名单：code → 提示词语言名（附原文名便于模型对齐）。

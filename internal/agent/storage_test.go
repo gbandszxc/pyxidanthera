@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gbandszxc/pixiv-tool/internal/paths"
+	"github.com/gbandszxc/Pyxidanthera/internal/paths"
 )
 
 func storeFixture(t *testing.T) paths.Paths {

@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/gbandszxc/pixiv-tool/internal/llm"
+	"github.com/gbandszxc/Pyxidanthera/internal/llm"
 )
 
 func artifactsSampleDoc() SourceDoc {

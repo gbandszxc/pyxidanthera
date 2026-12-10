@@ -5,8 +5,8 @@ import (
 
 	"github.com/egoist/mygo"
 
-	"github.com/gbandszxc/pixiv-tool/internal/contract"
-	"github.com/gbandszxc/pixiv-tool/internal/update"
+	"github.com/gbandszxc/Pyxidanthera/internal/contract"
+	"github.com/gbandszxc/Pyxidanthera/internal/update"
 )
 
 // UpdateOption 配置更新服务的可选依赖。

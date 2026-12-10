@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/gbandszxc/pixiv-tool/internal/filename"
+	"github.com/gbandszxc/Pyxidanthera/internal/filename"
 )
 
 func TestRenderMarkdownChapterNewpageJumpPlaceholder(t *testing.T) {

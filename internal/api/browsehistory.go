@@ -6,8 +6,8 @@ import (
 	jsonv2 "encoding/json/v2"
 	"errors"
 
-	"github.com/gbandszxc/pixiv-tool/internal/contract"
-	"github.com/gbandszxc/pixiv-tool/internal/store"
+	"github.com/gbandszxc/Pyxidanthera/internal/contract"
+	"github.com/gbandszxc/Pyxidanthera/internal/store"
 )
 
 // errBrowseHistoryUnassembled 是依赖未注入时的统一返回；集成单元用 WithBrowseHistoryDB 装配。

@@ -4,8 +4,8 @@ package translation
 import (
 	"context"
 
-	"github.com/gbandszxc/pixiv-tool/internal/agent"
-	"github.com/gbandszxc/pixiv-tool/internal/translate"
+	"github.com/gbandszxc/Pyxidanthera/internal/agent"
+	"github.com/gbandszxc/Pyxidanthera/internal/translate"
 )
 
 // resetPhaseTool 构造 `reset_phase`：按依赖使目标阶段及下游产物失效。

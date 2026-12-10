@@ -25,7 +25,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/gbandszxc/pixiv-tool/internal/pixiv"
+	"github.com/gbandszxc/Pyxidanthera/internal/pixiv"
 )
 
 const (

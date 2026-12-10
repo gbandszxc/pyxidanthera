@@ -6,7 +6,7 @@ import (
 	jsonv2 "encoding/json/v2"
 	"fmt"
 
-	"github.com/gbandszxc/pixiv-tool/internal/pixiv"
+	"github.com/gbandszxc/Pyxidanthera/internal/pixiv"
 )
 
 // UserFollowRecaptchaGuidanceError 是关注终态 400（铸 token 重试后仍被拒 /

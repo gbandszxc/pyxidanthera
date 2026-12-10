@@ -17,9 +17,9 @@ package translation
 import (
 	"testing"
 
-	"github.com/gbandszxc/pixiv-tool/internal/agent"
-	"github.com/gbandszxc/pixiv-tool/internal/llm"
-	"github.com/gbandszxc/pixiv-tool/internal/translate"
+	"github.com/gbandszxc/Pyxidanthera/internal/agent"
+	"github.com/gbandszxc/Pyxidanthera/internal/llm"
+	"github.com/gbandszxc/Pyxidanthera/internal/translate"
 )
 
 // seedGatedChunk 写入块原文，并按需写入草稿 / 审查结论与当前版本戳。

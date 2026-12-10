@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/gbandszxc/pixiv-tool/internal/config"
+	"github.com/gbandszxc/Pyxidanthera/internal/config"
 )
 
 func TestLogOutputFormatAndAgentDebug(t *testing.T) {

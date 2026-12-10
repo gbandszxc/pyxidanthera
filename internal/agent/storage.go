@@ -12,7 +12,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/gbandszxc/pixiv-tool/internal/paths"
+	"github.com/gbandszxc/Pyxidanthera/internal/paths"
 )
 
 // CacheGeneration 是缓存世代：清理成功后递增；迟到回调携带旧世代即被拒绝。

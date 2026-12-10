@@ -4,8 +4,8 @@ import (
 	"encoding/json/jsontext"
 	"sync"
 
-	"github.com/gbandszxc/pixiv-tool/internal/config"
-	"github.com/gbandszxc/pixiv-tool/internal/filename"
+	"github.com/gbandszxc/Pyxidanthera/internal/config"
+	"github.com/gbandszxc/Pyxidanthera/internal/filename"
 )
 
 // SettingsStore 是设置的可读写快照：磁盘只在保存流程里由 settings.Service

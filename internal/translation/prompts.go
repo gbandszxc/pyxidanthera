@@ -11,8 +11,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/gbandszxc/pixiv-tool/internal/agent"
-	"github.com/gbandszxc/pixiv-tool/internal/config"
+	"github.com/gbandszxc/Pyxidanthera/internal/agent"
+	"github.com/gbandszxc/Pyxidanthera/internal/config"
 )
 
 // awaitingNotificationTexts 返回「术语与风格待确认」的系统通知文案（跟随界面

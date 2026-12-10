@@ -22,11 +22,11 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/gbandszxc/pixiv-tool/internal/filename"
-	"github.com/gbandszxc/pixiv-tool/internal/paths"
-	"github.com/gbandszxc/pixiv-tool/internal/pixiv"
-	"github.com/gbandszxc/pixiv-tool/internal/store"
-	"github.com/gbandszxc/pixiv-tool/internal/ugoira"
+	"github.com/gbandszxc/Pyxidanthera/internal/filename"
+	"github.com/gbandszxc/Pyxidanthera/internal/paths"
+	"github.com/gbandszxc/Pyxidanthera/internal/pixiv"
+	"github.com/gbandszxc/Pyxidanthera/internal/store"
+	"github.com/gbandszxc/Pyxidanthera/internal/ugoira"
 )
 
 // p0PageRE 匹配 p0 直链末尾的页码与扩展名（带 hash 的 URL 同样适用）。

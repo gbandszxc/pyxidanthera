@@ -111,7 +111,7 @@ function onAvatarError() {
 }
 watch(() => authStore.avatarUrl, () => { avatarFailed.value = false; avatarRetry.value = 0; window.clearTimeout(avatarRetryTimer); });
 
-const GITHUB_HOME = "https://github.com/gbandszxc/pixiv-tool";
+const GITHUB_HOME = "https://github.com/gbandszxc/Pyxidanthera";
 /** 版本回显动态读真实 app 版本；非 MyGo 环境读不到时保持占位符。 */
 const appVersion = ref("--");
 let startupUpdateTimer: number | undefined;

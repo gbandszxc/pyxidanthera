@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/gbandszxc/pixiv-tool/internal/paths"
+	"github.com/gbandszxc/Pyxidanthera/internal/paths"
 )
 
 // apiTestMaintenancePaths 构造临时 data / config / logs 目录（不碰用户真实数据）。

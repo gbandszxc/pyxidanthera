@@ -10,7 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/gbandszxc/pixiv-tool/internal/pixiv"
+	"github.com/gbandszxc/Pyxidanthera/internal/pixiv"
 )
 
 // avatarFilename 取头像 URL 最后一段做缓存文件名，白名单字符过滤防路径穿越；

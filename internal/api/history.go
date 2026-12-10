@@ -6,7 +6,7 @@ import (
 	jsonv2 "encoding/json/v2"
 	"errors"
 
-	"github.com/gbandszxc/pixiv-tool/internal/store"
+	"github.com/gbandszxc/Pyxidanthera/internal/store"
 )
 
 // errHistoryUnassembled 是依赖未注入时的统一返回。

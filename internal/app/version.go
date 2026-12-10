@@ -5,7 +5,7 @@ import (
 
 	"github.com/egoist/mygo"
 
-	"github.com/gbandszxc/pixiv-tool/internal/update"
+	"github.com/gbandszxc/Pyxidanthera/internal/update"
 )
 
 // ResolveVersion 返回应用版本，与更新检查使用同一来源：

@@ -14,7 +14,7 @@ import "../src/material";
 import type { UpdateCheckInfo } from "../src/api/appUpdate";
 import type { TranslationJobSnapshot } from "../src/api/translation";
 
-const info: UpdateCheckInfo = { has_update:true, current_version:"1.2.0", latest_version:"1.3.0", release_url:"https://github.com/gbandszxc/pixiv-tool/releases/tag/v1.3.0", platform:"windows", package_type:"msi" };
+const info: UpdateCheckInfo = { has_update:true, current_version:"1.2.0", latest_version:"1.3.0", release_url:"https://github.com/gbandszxc/Pyxidanthera/releases/tag/v1.3.0", platform:"windows", package_type:"msi" };
 let mode = "success", installMode = "error", cancelDownload: (() => void) | undefined;
 let directoryRequests = 0, downloads = 0, installs = 0;
 let finishInstall: (() => void) | undefined;

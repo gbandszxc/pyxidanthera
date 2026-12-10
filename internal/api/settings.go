@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 
-	settingsdom "github.com/gbandszxc/pixiv-tool/internal/settings"
+	settingsdom "github.com/gbandszxc/Pyxidanthera/internal/settings"
 )
 
 // errSettingsUnassembled 是依赖未注入时的统一返回；集成单元用 WithSettingsService 装配。

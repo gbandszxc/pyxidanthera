@@ -13,10 +13,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gbandszxc/pixiv-tool/internal/config"
-	"github.com/gbandszxc/pixiv-tool/internal/contract"
-	saucenaodom "github.com/gbandszxc/pixiv-tool/internal/saucenao"
-	"github.com/gbandszxc/pixiv-tool/internal/store"
+	"github.com/gbandszxc/Pyxidanthera/internal/config"
+	"github.com/gbandszxc/Pyxidanthera/internal/contract"
+	saucenaodom "github.com/gbandszxc/Pyxidanthera/internal/saucenao"
+	"github.com/gbandszxc/Pyxidanthera/internal/store"
 )
 
 // saucenaoTestSettings 是可切换 Key 的设置视图。

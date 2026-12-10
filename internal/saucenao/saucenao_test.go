@@ -13,9 +13,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gbandszxc/pixiv-tool/internal/config"
-	"github.com/gbandszxc/pixiv-tool/internal/pixiv"
-	"github.com/gbandszxc/pixiv-tool/internal/store"
+	"github.com/gbandszxc/Pyxidanthera/internal/config"
+	"github.com/gbandszxc/Pyxidanthera/internal/pixiv"
+	"github.com/gbandszxc/Pyxidanthera/internal/store"
 )
 
 // fakeSettings 是可变设置快照：每次 Search 读取最新值，验证「改 Key 立即生效」。

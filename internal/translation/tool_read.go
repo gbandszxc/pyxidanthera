@@ -13,8 +13,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/gbandszxc/pixiv-tool/internal/agent"
-	"github.com/gbandszxc/pixiv-tool/internal/translate"
+	"github.com/gbandszxc/Pyxidanthera/internal/agent"
+	"github.com/gbandszxc/Pyxidanthera/internal/translate"
 )
 
 // loadResourceTool 构造 `load_resource`：按 ID 加载内置资源，不接受路径。

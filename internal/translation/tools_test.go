@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/gbandszxc/pixiv-tool/internal/agent"
+	"github.com/gbandszxc/Pyxidanthera/internal/agent"
 )
 
 // TestCoordinatorContractNamesEveryDocumentedTool 迁移自 Rust

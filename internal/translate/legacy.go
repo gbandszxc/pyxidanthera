@@ -28,7 +28,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/gbandszxc/pixiv-tool/internal/contract"
+	"github.com/gbandszxc/Pyxidanthera/internal/contract"
 )
 
 // LegacyTerm 是 v1 设定集中的术语。

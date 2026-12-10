@@ -13,11 +13,11 @@ import (
 
 	json "encoding/json/v2"
 
-	"github.com/gbandszxc/pixiv-tool/internal/config"
-	"github.com/gbandszxc/pixiv-tool/internal/contract"
-	"github.com/gbandszxc/pixiv-tool/internal/creds"
-	"github.com/gbandszxc/pixiv-tool/internal/ipcerr"
-	"github.com/gbandszxc/pixiv-tool/internal/store"
+	"github.com/gbandszxc/Pyxidanthera/internal/config"
+	"github.com/gbandszxc/Pyxidanthera/internal/contract"
+	"github.com/gbandszxc/Pyxidanthera/internal/creds"
+	"github.com/gbandszxc/Pyxidanthera/internal/ipcerr"
+	"github.com/gbandszxc/Pyxidanthera/internal/store"
 )
 
 // SettingsStore 是同步编排所需的设置视图与写回入口。

@@ -12,7 +12,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/gbandszxc/pixiv-tool/internal/pixiv"
+	"github.com/gbandszxc/Pyxidanthera/internal/pixiv"
 )
 
 // NotLoggedIn 是未登录错误文案；前端以「登录」关键字识别并弹登录窗，逐字保留。

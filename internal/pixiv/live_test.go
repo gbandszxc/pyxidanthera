@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/netproxy"
-	"github.com/gbandszxc/pixiv-tool/internal/fingerprint"
+	"github.com/gbandszxc/Pyxidanthera/internal/fingerprint"
 )
 
 // liveResult 是一次匿名探测的记录。

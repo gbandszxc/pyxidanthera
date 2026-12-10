@@ -20,7 +20,7 @@ import (
 	"reflect"
 	"strings"
 
-	"github.com/gbandszxc/pixiv-tool/internal/paths"
+	"github.com/gbandszxc/Pyxidanthera/internal/paths"
 )
 
 // SettingsFileName 是配置文件在 config 目录下的文件名。

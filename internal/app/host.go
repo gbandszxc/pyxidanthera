@@ -15,12 +15,12 @@ import (
 
 	"github.com/egoist/mygo"
 
-	"github.com/gbandszxc/pixiv-tool/internal/config"
-	"github.com/gbandszxc/pixiv-tool/internal/imgproxy"
-	"github.com/gbandszxc/pixiv-tool/internal/settings"
-	"github.com/gbandszxc/pixiv-tool/internal/translation"
-	"github.com/gbandszxc/pixiv-tool/internal/ugoira"
-	"github.com/gbandszxc/pixiv-tool/internal/update"
+	"github.com/gbandszxc/Pyxidanthera/internal/config"
+	"github.com/gbandszxc/Pyxidanthera/internal/imgproxy"
+	"github.com/gbandszxc/Pyxidanthera/internal/settings"
+	"github.com/gbandszxc/Pyxidanthera/internal/translation"
+	"github.com/gbandszxc/Pyxidanthera/internal/ugoira"
+	"github.com/gbandszxc/Pyxidanthera/internal/update"
 )
 
 // Config 是宿主层的装配依赖；全部由 main.go 按依赖顺序构造后注入。

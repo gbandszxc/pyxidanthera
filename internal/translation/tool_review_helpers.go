@@ -6,9 +6,9 @@ import (
 	"sort"
 	"strconv"
 
-	"github.com/gbandszxc/pixiv-tool/internal/agent"
-	"github.com/gbandszxc/pixiv-tool/internal/llm"
-	"github.com/gbandszxc/pixiv-tool/internal/translate"
+	"github.com/gbandszxc/Pyxidanthera/internal/agent"
+	"github.com/gbandszxc/Pyxidanthera/internal/llm"
+	"github.com/gbandszxc/Pyxidanthera/internal/translate"
 )
 
 // applyReviewThinking 把审查请求的思考强度降到 low 档（按协议写对应字段）。

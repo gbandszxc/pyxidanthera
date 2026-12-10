@@ -5,8 +5,8 @@ import (
 	"context"
 	json "encoding/json/v2"
 
-	"github.com/gbandszxc/pixiv-tool/internal/agent"
-	"github.com/gbandszxc/pixiv-tool/internal/translate"
+	"github.com/gbandszxc/Pyxidanthera/internal/agent"
+	"github.com/gbandszxc/Pyxidanthera/internal/translate"
 )
 
 // submitTranslationTool 构造翻译子 Agent 的 `submit_translation`。

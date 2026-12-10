@@ -7,7 +7,7 @@ import (
 	"errors"
 	"fmt"
 
-	authdom "github.com/gbandszxc/pixiv-tool/internal/auth"
+	authdom "github.com/gbandszxc/Pyxidanthera/internal/auth"
 )
 
 // errAuthUnassembled 是依赖未注入时的统一返回；集成单元通过 WithAuthService 装配。

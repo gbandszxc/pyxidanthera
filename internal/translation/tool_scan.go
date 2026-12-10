@@ -5,8 +5,8 @@ import (
 	"context"
 	"strings"
 
-	"github.com/gbandszxc/pixiv-tool/internal/agent"
-	"github.com/gbandszxc/pixiv-tool/internal/translate"
+	"github.com/gbandszxc/Pyxidanthera/internal/agent"
+	"github.com/gbandszxc/Pyxidanthera/internal/translate"
 )
 
 // scanTermArg 是 `submit_scan` 的单条术语参数。

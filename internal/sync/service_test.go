@@ -9,10 +9,10 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/gbandszxc/pixiv-tool/internal/config"
-	"github.com/gbandszxc/pixiv-tool/internal/contract"
-	"github.com/gbandszxc/pixiv-tool/internal/creds"
-	"github.com/gbandszxc/pixiv-tool/internal/store"
+	"github.com/gbandszxc/Pyxidanthera/internal/config"
+	"github.com/gbandszxc/Pyxidanthera/internal/contract"
+	"github.com/gbandszxc/Pyxidanthera/internal/creds"
+	"github.com/gbandszxc/Pyxidanthera/internal/store"
 )
 
 func TestEndpointOverrideWinsOverSettings(t *testing.T) {

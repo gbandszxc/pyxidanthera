@@ -24,7 +24,7 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 
-	"github.com/gbandszxc/pixiv-tool/internal/ipcerr"
+	"github.com/gbandszxc/Pyxidanthera/internal/ipcerr"
 )
 
 // Magic 是包魔数。

@@ -20,13 +20,13 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/gbandszxc/pixiv-tool/internal/agent"
-	"github.com/gbandszxc/pixiv-tool/internal/config"
-	"github.com/gbandszxc/pixiv-tool/internal/contract"
-	"github.com/gbandszxc/pixiv-tool/internal/creds"
-	"github.com/gbandszxc/pixiv-tool/internal/filename"
-	"github.com/gbandszxc/pixiv-tool/internal/llm"
-	"github.com/gbandszxc/pixiv-tool/internal/paths"
+	"github.com/gbandszxc/Pyxidanthera/internal/agent"
+	"github.com/gbandszxc/Pyxidanthera/internal/config"
+	"github.com/gbandszxc/Pyxidanthera/internal/contract"
+	"github.com/gbandszxc/Pyxidanthera/internal/creds"
+	"github.com/gbandszxc/Pyxidanthera/internal/filename"
+	"github.com/gbandszxc/Pyxidanthera/internal/llm"
+	"github.com/gbandszxc/Pyxidanthera/internal/paths"
 )
 
 // NoopSink 是不产生任何输出的事件出口（无宿主或单元测试构造时使用）。

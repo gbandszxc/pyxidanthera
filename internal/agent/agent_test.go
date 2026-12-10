@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gbandszxc/pixiv-tool/internal/llm"
+	"github.com/gbandszxc/Pyxidanthera/internal/llm"
 )
 
 func TestJobStateTerminalAndWriteRules(t *testing.T) {

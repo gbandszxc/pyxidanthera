@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/gbandszxc/pixiv-tool/internal/store"
+	"github.com/gbandszxc/Pyxidanthera/internal/store"
 )
 
 // newAPIBrowseHistory 打开临时 SQLite 数据库并返回绑定服务（不碰用户真实数据）。

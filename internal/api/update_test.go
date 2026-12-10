@@ -5,7 +5,7 @@ import (
 
 	"github.com/egoist/mygo"
 
-	"github.com/gbandszxc/pixiv-tool/internal/contract"
+	"github.com/gbandszxc/Pyxidanthera/internal/contract"
 )
 
 // fakeUpdateProgressChannel 记录发送的进度载荷，并可模拟通道关闭。

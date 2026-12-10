@@ -12,11 +12,11 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	authdom "github.com/gbandszxc/pixiv-tool/internal/auth"
-	"github.com/gbandszxc/pixiv-tool/internal/browse"
-	"github.com/gbandszxc/pixiv-tool/internal/pixiv"
-	"github.com/gbandszxc/pixiv-tool/internal/store"
-	"github.com/gbandszxc/pixiv-tool/internal/ugoira"
+	authdom "github.com/gbandszxc/Pyxidanthera/internal/auth"
+	"github.com/gbandszxc/Pyxidanthera/internal/browse"
+	"github.com/gbandszxc/Pyxidanthera/internal/pixiv"
+	"github.com/gbandszxc/Pyxidanthera/internal/store"
+	"github.com/gbandszxc/Pyxidanthera/internal/ugoira"
 )
 
 // errBrowseUnassembled 是依赖未注入时的统一返回；集成单元注入 Cookie 读取器、

@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gbandszxc/pixiv-tool/internal/contract"
+	"github.com/gbandszxc/Pyxidanthera/internal/contract"
 )
 
 func eventsTestScope() JobScope {

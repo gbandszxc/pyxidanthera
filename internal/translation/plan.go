@@ -15,8 +15,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/gbandszxc/pixiv-tool/internal/agent"
-	"github.com/gbandszxc/pixiv-tool/internal/translate"
+	"github.com/gbandszxc/Pyxidanthera/internal/agent"
+	"github.com/gbandszxc/Pyxidanthera/internal/translate"
 )
 
 // 计划与检查点路径（Job 相对路径，不接受绝对路径或父目录）。

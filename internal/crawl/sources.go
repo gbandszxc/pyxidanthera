@@ -13,7 +13,7 @@ package crawl
 import (
 	"context"
 
-	"github.com/gbandszxc/pixiv-tool/internal/pixiv"
+	"github.com/gbandszxc/Pyxidanthera/internal/pixiv"
 )
 
 // NovelSourceKind 是小说来源类型。

@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gbandszxc/pixiv-tool/internal/agent"
+	"github.com/gbandszxc/Pyxidanthera/internal/agent"
 )
 
 // TestDriveHonoursStopSignalAsPause：停止令牌（检查点停）在运行开始后立即生效，

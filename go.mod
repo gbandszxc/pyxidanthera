@@ -1,4 +1,4 @@
-module github.com/gbandszxc/pixiv-tool
+module github.com/gbandszxc/Pyxidanthera
 
 go 1.27.3
 

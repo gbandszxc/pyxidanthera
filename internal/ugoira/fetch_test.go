@@ -14,7 +14,7 @@ import (
 
 	jsonv2 "encoding/json/v2"
 
-	"github.com/gbandszxc/pixiv-tool/internal/pixiv"
+	"github.com/gbandszxc/Pyxidanthera/internal/pixiv"
 )
 
 // rewriteTransportForTest 把所有请求改写到测试服务器（保留路径），

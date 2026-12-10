@@ -12,8 +12,8 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/gbandszxc/pixiv-tool/internal/contract"
-	"github.com/gbandszxc/pixiv-tool/internal/store"
+	"github.com/gbandszxc/Pyxidanthera/internal/contract"
+	"github.com/gbandszxc/Pyxidanthera/internal/store"
 )
 
 // Sink 是抓取任务的事件出口；绑定层实现为 Emit 到主窗口（禁止 Broadcast）。

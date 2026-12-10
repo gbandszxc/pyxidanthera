@@ -6,8 +6,8 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/gbandszxc/pixiv-tool/internal/filename"
-	"github.com/gbandszxc/pixiv-tool/internal/pixiv"
+	"github.com/gbandszxc/Pyxidanthera/internal/filename"
+	"github.com/gbandszxc/Pyxidanthera/internal/pixiv"
 )
 
 func testIllust(p0 string, metaPages []string, pageCount int64) pixiv.IllustData {

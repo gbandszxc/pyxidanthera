@@ -8,7 +8,7 @@ package api
 import (
 	"github.com/egoist/mygo"
 
-	"github.com/gbandszxc/pixiv-tool/internal/contract"
+	"github.com/gbandszxc/Pyxidanthera/internal/contract"
 )
 
 var (

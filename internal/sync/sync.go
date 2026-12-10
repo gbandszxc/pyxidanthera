@@ -9,7 +9,7 @@ package sync
 import (
 	"strings"
 
-	"github.com/gbandszxc/pixiv-tool/internal/ipcerr"
+	"github.com/gbandszxc/Pyxidanthera/internal/ipcerr"
 )
 
 // 同步错误码（与 Rust `SyncError` 的 code 逐字一致）。

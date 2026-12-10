@@ -57,7 +57,7 @@ CLI 由 `go.mod` 的 `tool` 指令固定版本，无需全局安装：
 go tool mygo dev          # 开发（脚本另管 Vite 时加 -skip-dev-command）
 go tool mygo generate     # 只重新生成 frontend/src/mygo.ts
 go tool mygo build        # 本机平台安装包
-go tool mygo build -platform "windows/amd64,linux/amd64" -version 1.4.0
+go tool mygo build -platform "windows/amd64,linux/amd64" -version 2.0.0
 go tool mygo doctor       # 检查 Go / Bun / NSIS / 平台 webview
 go tool mygo vet          # MyGo 侧的配置与绑定检查
 ```
@@ -101,13 +101,13 @@ go tool mygo vet          # MyGo 侧的配置与绑定检查
 | `name` | `Pyxidanthera`：用户可见的应用名、可执行文件名、菜单与安装程序标题 |
 | `slug` | `pyxidanthera`：安装包、归档与更新文件名的 ASCII 前缀；**发布后不要修改**，否则 Linux 更新会留下旧可执行文件 |
 | `identifier` | `com.pyxidanthera.desktop`：系统记录偏好、权限与注册信息；发布后不要修改 |
-| `version` | 当前 `1.4.0`；`App.Version()` 与更新比较的来源。发版前改为目标版本，CI 再用 `-version` 覆盖构建 |
+| `version` | 当前 `2.0.0`；`App.Version()` 与更新比较的来源。发版前改为目标版本，CI 再用 `-version` 覆盖构建 |
 | `icon` | `resources/icon.png`（1024×1024 正方形 PNG） |
 | `out` | `build` |
 | `bindings` | `frontend/src/mygo.ts`：`mygo generate` / `dev` / `build` 维护的生成客户端 |
 | `devUrl` / `devCommand` / `buildCommand` / `frontendDist` | `http://localhost:9961` / `bun run --cwd frontend dev` / `bun run --cwd frontend build` / `frontend/dist` |
 | `updates.publicKey` | 更新签名公钥（Ed25519，base64）；必须是 `go tool mygo keygen` 的实际输出 |
-| `updates.github` | `gbandszxc/pixiv-tool`：更新清单与安装包所在仓库 |
+| `updates.github` | `gbandszxc/Pyxidanthera`：更新清单与安装包所在仓库 |
 | `updates.changelog` | CI 通过 `MYGO_UPDATER_CHANGELOG` 指向拼接后的 `.dev/CHANGELOG.md`；本地不设时读仓库根的 `CHANGELOG.md`（不存在就不带发布说明） |
 
 `mygo.config.ts` 仅在 `MYGO_UPDATER_PRIVATE_KEY` 有值时启用 `updates`。私钥未配置时

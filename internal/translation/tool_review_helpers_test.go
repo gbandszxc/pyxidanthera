@@ -5,7 +5,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/gbandszxc/pixiv-tool/internal/translate"
+	"github.com/gbandszxc/Pyxidanthera/internal/translate"
 )
 
 // splittableChunk 返回四片段块：可被 splitChunk 对半细分。

@@ -4,8 +4,8 @@ package translation
 import (
 	"context"
 
-	"github.com/gbandszxc/pixiv-tool/internal/agent"
-	"github.com/gbandszxc/pixiv-tool/internal/translate"
+	"github.com/gbandszxc/Pyxidanthera/internal/agent"
+	"github.com/gbandszxc/Pyxidanthera/internal/translate"
 )
 
 // publishTool 构造 `publish`：仅在全部完成条件满足时写入合并稿与正式结果。

@@ -11,8 +11,8 @@ import (
 	json "encoding/json/v2"
 	"strings"
 
-	"github.com/gbandszxc/pixiv-tool/internal/config"
-	"github.com/gbandszxc/pixiv-tool/internal/ipcerr"
+	"github.com/gbandszxc/Pyxidanthera/internal/config"
+	"github.com/gbandszxc/Pyxidanthera/internal/ipcerr"
 )
 
 // writableKeys 是可写入 settings.json 的键白名单（Rust `WRITABLE_KEYS` 57 项）。

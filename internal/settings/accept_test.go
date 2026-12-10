@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/gbandszxc/pixiv-tool/internal/config"
+	"github.com/gbandszxc/Pyxidanthera/internal/config"
 )
 
 // TestApplyPatchAcceptsContractBoundaries 保护合法值不会被误拒（迁移 Rust
