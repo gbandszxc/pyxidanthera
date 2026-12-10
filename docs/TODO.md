@@ -2,10 +2,6 @@
 
 > 迁移到 MyGo 1.0 后的收尾清单。完成一项删除一项；不在此记录已完成的实现细节（见 `docs/SPEC.md` 与 `docs/adr/`）。
 
-## 发版前必须完成
-
-- [ ] **离线备份签名私钥**：维护者备份 `%APPDATA%\mygo\update-keys\mygo-update.key`；公钥和 GitHub Actions Secret `MYGO_UPDATER_PRIVATE_KEY` 已配置。
-
 ## 发布后验证
 
 - [ ] **Windows 旧版迁移**：在隔离环境中卸载旧 MSI、安装 1.4.0 NSIS，验证历史、译文、设置与登录态沿用。数据目录固定在 `%LOCALAPPDATA%\pixiv-tool`。
