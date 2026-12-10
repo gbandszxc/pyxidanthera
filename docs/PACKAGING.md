@@ -101,7 +101,7 @@ go tool mygo vet          # MyGo 侧的配置与绑定检查
 | `name` | `Pixiv Tool`：用户可见的应用名、可执行文件名、菜单与安装程序标题 |
 | `slug` | `pixiv-tool`：安装包、归档与更新文件名的 ASCII 前缀；**发布后不要修改**，否则 Linux 更新会留下旧可执行文件 |
 | `identifier` | `com.pixivtool.desktop`：系统记录偏好、权限与注册信息；发布后不要修改 |
-| `version` | 当前 `1.3.11`；`App.Version()` 与更新比较的来源。发版前改为目标版本（如 `1.4.0`），CI 再用 `-version` 覆盖构建 |
+| `version` | 当前 `1.4.0`；`App.Version()` 与更新比较的来源。发版前改为目标版本，CI 再用 `-version` 覆盖构建 |
 | `icon` | `resources/icon.png`（1024×1024 正方形 PNG） |
 | `out` | `build` |
 | `bindings` | `frontend/src/mygo.ts`：`mygo generate` / `dev` / `build` 维护的生成客户端 |
@@ -110,10 +110,9 @@ go tool mygo vet          # MyGo 侧的配置与绑定检查
 | `updates.github` | `gbandszxc/pixiv-tool`：更新清单与安装包所在仓库 |
 | `updates.changelog` | CI 通过 `MYGO_UPDATER_CHANGELOG` 指向拼接后的 `.dev/CHANGELOG.md`；本地不设时读仓库根的 `CHANGELOG.md`（不存在就不带发布说明） |
 
-`mygo.config.ts` 的注释说明公钥占位与 CI 行为：私钥未配置时构建照常产出安装包，
-但不写更新归档与清单；一旦 CI 注入私钥而公钥仍是占位值，构建会以「签名密钥与
-`updates.publicKey` 不匹配」失败。若仓库里的 `updates.publicKey` 仍是占位值，
-构建可通过，但已发布的应用无法验证签名更新，发版前必须替换。
+`mygo.config.ts` 仅在 `MYGO_UPDATER_PRIVATE_KEY` 有值时启用 `updates`。私钥未配置时
+构建照常产出安装包，客户端不请求更新清单。签名构建会校验私钥与
+`updates.publicKey` 配对。
 
 ## 4. 产物矩阵与命名
 

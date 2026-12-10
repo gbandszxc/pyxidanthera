@@ -82,7 +82,7 @@ MyGo 1.0 提供了本项目正好需要的宿主原语：网页窗口、绑定�
   无等效副本（见 ADR 0059 / PACKAGING）。
 - 无 cgo：Windows 不再需要 MSVC / LLVM / cmake；Linux 构建不依赖本地 webkit 开发包，
   运行时要求 GTK 4.14+ 与 WebKitGTK 6.0。
-- 版本号保持 `1.3.11`（`mygo.config.ts`）；发版时由 `-version` 注入，不回写仓库。
+- 迁移期间版本号保持 `1.3.11`；发版前更新 `mygo.config.ts`，CI 再通过 `-version` 注入目标版本。
 
 ### 6. 保持不变
 
