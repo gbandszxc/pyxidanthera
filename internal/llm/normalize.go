@@ -3,6 +3,7 @@ package llm
 import (
 	"encoding/json/v2"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -45,15 +46,8 @@ func ValidateExtra(value any, format Format) error {
 	}
 	for key := range object {
 		lower := strings.ToLower(key)
-		for _, reserved := range reservedExtraFields {
-			if lower == reserved {
-				return fmt.Errorf("高级 JSON 不能覆盖模型、消息、系统提示、输出格式、流式、工具或凭据字段")
-			}
-		}
-		for _, field := range own {
-			if lower == field {
-				return fmt.Errorf("高级 JSON 不能覆盖模型、消息、系统提示、输出格式、流式、工具或凭据字段")
-			}
+		if slices.Contains(reservedExtraFields, lower) || slices.Contains(own, lower) {
+			return fmt.Errorf("高级 JSON 不能覆盖模型、消息、系统提示、输出格式、流式、工具或凭据字段")
 		}
 	}
 	encoded, err := json.Marshal(value)
@@ -71,133 +65,84 @@ func ValidateExtra(value any, format Format) error {
 // 用户显式给出的同义字段永远优先，这里只补缺。返回新 map，不修改入参。
 func NormalizeExtra(extra map[string]any, format Format, inputChars int) map[string]any {
 	body := make(map[string]any, len(extra)+4)
-	for key, value := range extra {
-		body[key] = cloneJSON(value)
-	}
+	deepMerge(body, extra)
 	cap := DynamicOutputCap(inputChars)
 	switch format {
 	case FormatChatCompletions:
-		if max, ok := takeValue(body, "max_tokens"); ok {
-			if _, present := body["max_completion_tokens"]; !present {
-				body["max_completion_tokens"] = max
-			}
-		} else if max, ok := takeValue(body, "max_output_tokens"); ok {
-			if _, present := body["max_completion_tokens"]; !present {
-				body["max_completion_tokens"] = max
-			}
-		}
-		if _, present := body["max_completion_tokens"]; !present {
-			body["max_completion_tokens"] = float64(cap)
-		}
-		if _, present := body["reasoning_effort"]; !present {
-			if _, hasThinking := body["thinking"]; !hasThinking {
-				if _, hasReasoning := body["reasoning"]; !hasReasoning {
-					body["reasoning_effort"] = DefaultReasoningEffort
-				}
-			}
+		normalizeCap(body, "max_completion_tokens", cap)
+		_, effort := body["reasoning_effort"]
+		_, thinking := body["thinking"]
+		_, reasoning := body["reasoning"]
+		if !effort && !thinking && !reasoning {
+			body["reasoning_effort"] = DefaultReasoningEffort
 		}
 	case FormatResponses:
 		delete(body, "stream_options")
-		if max, ok := takeValue(body, "max_completion_tokens"); ok {
-			if _, present := body["max_output_tokens"]; !present {
-				body["max_output_tokens"] = max
-			}
-		} else if max, ok := takeValue(body, "max_tokens"); ok {
-			if _, present := body["max_output_tokens"]; !present {
-				body["max_output_tokens"] = max
-			}
-		}
-		if _, present := body["max_output_tokens"]; !present {
-			body["max_output_tokens"] = float64(cap)
-		}
-		effort, hasEffort := body["reasoning_effort"]
-		if !hasEffort {
+		normalizeCap(body, "max_output_tokens", cap)
+		effort, provided := body["reasoning_effort"]
+		delete(body, "reasoning_effort")
+		if !provided {
 			effort = DefaultReasoningEffort
 		}
-		delete(body, "reasoning_effort")
-		if reasoning, ok := body["reasoning"].(map[string]any); ok {
-			if _, present := reasoning["effort"]; !present {
-				reasoning["effort"] = effort
-			}
-			if level, ok := reasoning["effort"].(string); ok && level != "none" {
-				if _, present := reasoning["summary"]; !present {
-					reasoning["summary"] = "auto"
-				}
-			}
-			break
-		}
-		if _, present := body["reasoning"]; present {
+		value, present := body["reasoning"]
+		reasoning, ok := value.(map[string]any)
+		if present && !ok {
 			// 非对象形态交给服务判定，不擅自改写。
 			break
 		}
-		reasoning := map[string]any{}
-		if level, ok := effort.(string); ok && level != "none" {
-			reasoning["summary"] = "auto"
+		if reasoning == nil {
+			reasoning = map[string]any{}
+			body["reasoning"] = reasoning
 		}
-		reasoning["effort"] = effort
-		body["reasoning"] = reasoning
+		if _, present := reasoning["effort"]; !present {
+			reasoning["effort"] = effort
+		}
+		if level, ok := reasoning["effort"].(string); ok && level != "none" {
+			if _, present := reasoning["summary"]; !present {
+				reasoning["summary"] = "auto"
+			}
+		}
 	case FormatAnthropic:
 		delete(body, "stream_options")
-		if max, ok := takeValue(body, "max_completion_tokens"); ok {
-			if _, present := body["max_tokens"]; !present {
-				body["max_tokens"] = max
+		normalizeCap(body, "max_tokens", cap)
+		effort, provided := body["reasoning_effort"]
+		if !provided {
+			effort = asObject(body["reasoning"])["effort"]
+		}
+		delete(body, "reasoning")
+		delete(body, "reasoning_effort")
+		if _, present := body["thinking"]; !present {
+			maxTokens, ok := asUint(body["max_tokens"])
+			if !ok || maxTokens == 0 {
+				maxTokens = cap
 			}
-		} else if max, ok := takeValue(body, "max_output_tokens"); ok {
-			if _, present := body["max_tokens"]; !present {
-				body["max_tokens"] = max
+			level, _ := effort.(string)
+			thinking, enabled := anthropicThinking(maxTokens, &Reasoning{Effort: level})
+			if !enabled {
+				break
 			}
+			body["thinking"] = thinking
 		}
-		if _, present := body["max_tokens"]; !present {
-			body["max_tokens"] = float64(cap)
-		}
-		reasoning, hasReasoning := body["reasoning"]
-		if hasReasoning {
-			delete(body, "reasoning")
-		}
-		effort, hasEffort := body["reasoning_effort"]
-		if hasEffort {
-			delete(body, "reasoning_effort")
-		} else if hasReasoning {
-			if object, ok := reasoning.(map[string]any); ok {
-				effort = object["effort"]
-				hasEffort = effort != nil
-			}
-		}
-		if _, present := body["thinking"]; present {
-			pinAnthropicSampling(body)
-			break
-		}
-		level, _ := effort.(string)
-		if !hasEffort || level == "" {
-			level = DefaultReasoningEffort
-		}
-		if level == "none" || level == "disabled" || level == "minimal" {
-			break
-		}
-		maxTokens, ok := asUint(body["max_tokens"])
-		if !ok || maxTokens == 0 {
-			maxTokens = cap
-		}
-		if maxTokens <= 1024 {
-			break
-		}
-		budget := uint64(8192)
-		switch level {
-		case "low":
-			budget = 2048
-		case "medium":
-			budget = 4096
-		}
-		if limit := maxTokens - 1024; budget > limit {
-			budget = limit
-		}
-		if budget < 1024 {
-			budget = 1024
-		}
-		body["thinking"] = map[string]any{"type": "enabled", "budget_tokens": float64(budget)}
 		pinAnthropicSampling(body)
 	}
 	return body
+}
+
+// 目标字段优先，剩余别名按历史优先级选第一个。不论命中哪一个都要清除其他别名。
+var outputCapKeys = [...]string{"max_completion_tokens", "max_tokens", "max_output_tokens"}
+
+func normalizeCap(body map[string]any, key string, fallback uint64) {
+	value, found := body[key]
+	for _, alias := range outputCapKeys {
+		if !found {
+			value, found = body[alias]
+		}
+		delete(body, alias)
+	}
+	if !found {
+		value = float64(fallback)
+	}
+	body[key] = value
 }
 
 // Defaults 是一次请求的协议侧补丁：typed 输出上限 + 其余扩展字段。
@@ -241,39 +186,6 @@ func takeOutputCap(body map[string]any, key string) *uint64 {
 	}
 	delete(body, key)
 	return &number
-}
-
-func takeValue(body map[string]any, key string) (any, bool) {
-	value, present := body[key]
-	if !present {
-		return nil, false
-	}
-	delete(body, key)
-	return value, true
-}
-
-func asUint(value any) (uint64, bool) {
-	switch typed := value.(type) {
-	case float64:
-		if typed < 0 {
-			return 0, false
-		}
-		return uint64(typed), true
-	case int:
-		if typed < 0 {
-			return 0, false
-		}
-		return uint64(typed), true
-	case int64:
-		if typed < 0 {
-			return 0, false
-		}
-		return uint64(typed), true
-	case uint64:
-		return typed, true
-	default:
-		return 0, false
-	}
 }
 
 // pinAnthropicSampling 落实 Anthropic 开启思考后的采样硬约束：temperature

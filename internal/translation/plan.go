@@ -12,7 +12,8 @@ import (
 	json "encoding/json/v2"
 	"errors"
 	"fmt"
-	"sync"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/gbandszxc/pyxidanthera/internal/agent"
@@ -51,7 +52,7 @@ type PlanEntry struct {
 
 // PhaseVersions 是阶段版本：重置时把目标阶段及下游 +1，上游保持不变。
 //
-// 缺失文件时用 DefaultPhaseVersions 落盘全 1（零值会让任何产物都「版本匹配」）。
+// 缺失文件时用 DefaultPhaseVersions 落盘全 1，零值保留给无法读取的快照。
 type PhaseVersions struct {
 	// PrepareSource 是原文解析与切块的版本。
 	PrepareSource uint64 `json:"prepare_source"`
@@ -76,55 +77,51 @@ func DefaultPhaseVersions() PhaseVersions {
 	}
 }
 
-// Get 返回阶段对应的版本号；返工属于翻译组，发布属于复核组。
+// 返工与翻译共用一组，发布与整体复核共用一组。
+func phaseGroup(phase agent.Phase) int {
+	switch phase {
+	case agent.PhasePrepareSource:
+		return 0
+	case agent.PhasePrepareConstraints:
+		return 1
+	case agent.PhaseTranslate, agent.PhaseRepair:
+		return 2
+	case agent.PhaseReview:
+		return 3
+	default:
+		return 4
+	}
+}
+
+func (v *PhaseVersions) slots() [5]*uint64 {
+	return [5]*uint64{&v.PrepareSource, &v.PrepareConstraints, &v.Translate, &v.Review, &v.GlobalReview}
+}
+
 func (v PhaseVersions) Get(phase agent.Phase) uint64 {
-	switch phase {
-	case agent.PhasePrepareSource:
-		return v.PrepareSource
-	case agent.PhasePrepareConstraints:
-		return v.PrepareConstraints
-	case agent.PhaseTranslate, agent.PhaseRepair:
-		return v.Translate
-	case agent.PhaseReview:
-		return v.Review
-	default: // PhaseGlobalReview / PhasePublish
-		return v.GlobalReview
-	}
+	return *v.slots()[phaseGroup(phase)]
 }
 
-// Reset 把目标阶段与全部下游 +1（上游不变），饱和相加不溢出。
-func (v *PhaseVersions) Reset(phase agent.Phase) {
-	start := 0
-	switch phase {
-	case agent.PhasePrepareSource:
-		start = 0
-	case agent.PhasePrepareConstraints:
-		start = 1
-	case agent.PhaseTranslate, agent.PhaseRepair:
-		start = 2
-	case agent.PhaseReview:
-		start = 3
-	default: // PhaseGlobalReview / PhasePublish
-		start = 4
+// Reset 先检查所有下游版本，再一起推进，饱和停留会使旧戳继续有效。
+func (v *PhaseVersions) Reset(phase agent.Phase) error {
+	slots := v.slots()
+	downstream := slots[phaseGroup(phase):]
+	for _, slot := range downstream {
+		if *slot == ^uint64(0) {
+			return errors.New("阶段版本已达上限，无法重置")
+		}
 	}
-	slots := []*uint64{
-		&v.PrepareSource,
-		&v.PrepareConstraints,
-		&v.Translate,
-		&v.Review,
-		&v.GlobalReview,
+	for _, slot := range downstream {
+		(*slot)++
 	}
-	for _, slot := range slots[start:] {
-		*slot = addSaturating64(*slot, 1)
-	}
+	return nil
 }
 
-// addSaturating64 复刻 Rust u64 的 saturating_add。
-func addSaturating64(value, delta uint64) uint64 {
-	if value > ^uint64(0)-delta {
-		return ^uint64(0)
+// nextArtifactVersion 给草稿和冻结约束分配严格递增的版本，0 只表示尚未写入。
+func nextArtifactVersion(previous uint64) (uint64, error) {
+	if previous == ^uint64(0) {
+		return 0, errors.New("产物版本已达上限，不能覆盖")
 	}
-	return value + delta
+	return previous + 1, nil
 }
 
 // MetaPath 返回阶段产物的版本戳文件路径。
@@ -198,25 +195,50 @@ func writeJSONAt(store jobBlobStore, path string, value any) error {
 	return store.WriteAtomic(path, data)
 }
 
-// phaseVersionsAt 读取阶段版本；文件缺失时按默认（全 1）并落盘。
-func phaseVersionsAt(store jobBlobStore) PhaseVersions {
-	if versions, ok := readJSONAt[PhaseVersions](store, phasesPath); ok {
-		return versions
+var errPhaseVersions = errors.New("任务阶段版本无效，请检查任务存储")
+
+// 只对缺失文件应用旧任务的初始版本。损坏或不可读不能用版本 1 复活旧产物。
+func phaseVersionsAt(store jobBlobStore, initialize bool) (PhaseVersions, error) {
+	if store == nil {
+		return PhaseVersions{}, errStoreUnavailable
 	}
-	versions := DefaultPhaseVersions()
-	_ = writeJSONAt(store, phasesPath, versions)
-	return versions
+	data, err := store.Read(phasesPath)
+	if err != nil {
+		return PhaseVersions{}, err
+	}
+	if data == nil {
+		v := DefaultPhaseVersions()
+		if initialize {
+			if err := writeJSONAt(store, phasesPath, v); err != nil {
+				return PhaseVersions{}, err
+			}
+		}
+		return v, nil
+	}
+	var v PhaseVersions
+	if json.Unmarshal(data, &v) != nil {
+		return PhaseVersions{}, errPhaseVersions
+	}
+	for _, slot := range v.slots() {
+		if *slot == 0 {
+			return PhaseVersions{}, errPhaseVersions
+		}
+	}
+	return v, nil
 }
 
-// resetPhaseVersionsAt 递增目标阶段及下游版本并落盘。
-func resetPhaseVersionsAt(store jobBlobStore, phase agent.Phase) PhaseVersions {
-	versions, ok := readJSONAt[PhaseVersions](store, phasesPath)
-	if !ok {
-		versions = DefaultPhaseVersions()
+func resetPhaseVersionsAt(store jobBlobStore, phase agent.Phase) (PhaseVersions, error) {
+	v, err := phaseVersionsAt(store, false)
+	if err != nil {
+		return PhaseVersions{}, err
 	}
-	versions.Reset(phase)
-	_ = writeJSONAt(store, phasesPath, versions)
-	return versions
+	if err := v.Reset(phase); err != nil {
+		return PhaseVersions{}, err
+	}
+	if err := writeJSONAt(store, phasesPath, v); err != nil {
+		return PhaseVersions{}, err
+	}
+	return v, nil
 }
 
 // phaseStamp 是版本戳文件的载荷。
@@ -228,8 +250,11 @@ type phaseStamp struct {
 }
 
 // stampAt 记录产物写入时的阶段版本；版本不匹配即视为失效（不删除文件）。
-func stampAt(store jobBlobStore, kind, id string, phaseVersion uint64) {
-	_ = writeJSONAt(store, MetaPath(kind, id), phaseStamp{
+func stampAt(store jobBlobStore, kind, id string, phaseVersion uint64) error {
+	if phaseVersion == 0 {
+		return errPhaseVersions
+	}
+	return writeJSONAt(store, MetaPath(kind, id), phaseStamp{
 		PhaseVersion: phaseVersion,
 		At:           nowStamp(),
 	})
@@ -237,6 +262,9 @@ func stampAt(store jobBlobStore, kind, id string, phaseVersion uint64) {
 
 // stampedAt 判断产物戳是否等于当前阶段版本；戳缺失 / 损坏一律视为失效。
 func stampedAt(store jobBlobStore, kind, id string, phaseVersion uint64) bool {
+	if phaseVersion == 0 {
+		return false
+	}
 	stampValue, ok := readJSONAt[phaseStamp](store, MetaPath(kind, id))
 	return ok && stampValue.PhaseVersion == phaseVersion
 }
@@ -254,19 +282,39 @@ func writePlanAt(store jobBlobStore, plan ChunkPlan) error {
 	return writeJSONAt(store, planPath, plan)
 }
 
-// phaseVersions 读取阶段版本（JobContext 版本）。
+// 状态扫描在存储故障时使用全零快照。零不能匹配任何戳，也不能提交产物。
 func phaseVersions(ctx *JobContext) PhaseVersions {
-	return phaseVersionsAt(ctx.store)
+	ctx.phaseMu.Lock()
+	defer ctx.phaseMu.Unlock()
+	if ctx.store == nil {
+		return PhaseVersions{}
+	}
+	v, _ := phaseVersionsAt(ctx.store, true)
+	return v
 }
 
-// resetPhaseVersions 递增目标阶段及下游版本并落盘。
-func resetPhaseVersions(ctx *JobContext, phase agent.Phase) PhaseVersions {
+func resetPhaseVersions(ctx *JobContext, phase agent.Phase) (PhaseVersions, error) {
+	ctx.phaseMu.Lock()
+	defer ctx.phaseMu.Unlock()
+	if ctx.store == nil {
+		return PhaseVersions{}, errStoreUnavailable
+	}
 	return resetPhaseVersionsAt(ctx.store, phase)
 }
 
-// stamp 记录产物写入时的阶段版本。
-func stamp(ctx *JobContext, kind, id string, phaseVersion uint64) {
-	stampAt(ctx.store, kind, id, phaseVersion)
+func stamp(ctx *JobContext, kind, id string, phaseVersion uint64) error {
+	return stampAt(ctx.store, kind, id, phaseVersion)
+}
+
+// 版本必须在写入前有效。文件和元数据分别原子替换，任一失败均不能报告已提交。
+func writeStamped[T any](ctx *JobContext, kind, id string, version uint64, write func(*T) error, value *T) error {
+	if version == 0 {
+		return errPhaseVersions
+	}
+	if err := write(value); err != nil {
+		return err
+	}
+	return stamp(ctx, kind, id, version)
 }
 
 // stamped 判断产物戳是否等于当前阶段版本。
@@ -275,41 +323,6 @@ func stamped(ctx *JobContext, kind, id string, phaseVersion uint64) bool {
 }
 
 // ----- 分块计划 -----
-
-// planCache 是分块计划块 ID 的内存缓存（按计划顺序）。
-//
-// 只读路径（计数 / 待办分类 / job_status）不再逐块读盘反序列化原文；写路径
-// （prepare_source / split_chunk，均持 planLock）落盘成功即同步更新缓存。
-type planCache struct {
-	// mu 保护 ids。
-	mu sync.Mutex
-	// ids 为 nil 表示尚未从磁盘加载。
-	ids *[]string
-}
-
-// Load 返回缓存副本；ok=false 表示尚未加载。
-func (c *planCache) Load() ([]string, bool) {
-	if c == nil {
-		return nil, false
-	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.ids == nil {
-		return nil, false
-	}
-	return append([]string(nil), (*c.ids)...), true
-}
-
-// Store 覆盖缓存。
-func (c *planCache) Store(ids []string) {
-	if c == nil {
-		return
-	}
-	copied := append([]string(nil), ids...)
-	c.mu.Lock()
-	c.ids = &copied
-	c.mu.Unlock()
-}
 
 // readPlan 读取分块计划；缺失或损坏返回 ok=false。
 func readPlan(ctx *JobContext) (ChunkPlan, bool) {
@@ -336,7 +349,7 @@ func writePlan(ctx *JobContext, plan ChunkPlan) error {
 	if err := writePlanAt(ctx.store, plan); err != nil {
 		return err
 	}
-	ctx.planCache.Store(planEntryIDs(plan))
+	ctx.cachedIDs = planEntryIDs(plan)
 	return nil
 }
 
@@ -349,32 +362,19 @@ func planEntryIDs(plan ChunkPlan) []string {
 	return ids
 }
 
-// planIDsCached 返回计划块 ID（缓存优先，未命中读盘回填）。
-//
-// 只读路径（计数 / 待办分类 / job_status）用它替代 planChunks，避免为拿 ID
-// 与块数逐块读盘反序列化原文。回填持 planLock 双检：并发读在回填前若写路径
-// 已更新缓存，直接采用新值，防止旧计划回填覆盖。
-func planIDsCached(ctx *JobContext) ([]string, error) {
-	if ids, ok := ctx.planCache.Load(); ok {
-		return ids, nil
-	}
-	plan, err := requirePlan(ctx)
-	if err != nil {
-		return nil, err
-	}
-	ids := planEntryIDs(plan)
+// planIDs 与计划写入共用一把锁。缓存只在首次读取或计划成功落盘时更新，
+// 返回独立副本，避免调用方排序或过滤时改写计划。
+func (ctx *JobContext) planIDs() ([]string, error) {
 	ctx.planLock.Lock()
 	defer ctx.planLock.Unlock()
-	if fresh, ok := ctx.planCache.Load(); ok {
-		return fresh, nil
+	if ctx.cachedIDs == nil {
+		plan, err := requirePlan(ctx)
+		if err != nil {
+			return nil, err
+		}
+		ctx.cachedIDs = planEntryIDs(plan)
 	}
-	ctx.planCache.Store(ids)
-	return ids, nil
-}
-
-// planIDs 返回计划块 ID 副本。
-func planIDs(ctx *JobContext) ([]string, error) {
-	return planIDsCached(ctx)
+	return slices.Clone(ctx.cachedIDs), nil
 }
 
 // planChunks 返回计划中的有效块（按计划顺序）。
@@ -385,7 +385,7 @@ func planChunks(ctx *JobContext) ([]translate.Chunk, error) {
 	}
 	chunks := make([]translate.Chunk, 0, len(plan.Entries))
 	for _, entry := range plan.Entries {
-		chunk, found, err := ctx.artifacts().ReadChunk(entry.ID)
+		chunk, found, err := ctx.artifacts.ReadChunk(entry.ID)
 		if err != nil {
 			return nil, err
 		}
@@ -402,11 +402,15 @@ func planChunks(ctx *JobContext) ([]translate.Chunk, error) {
 // 新约束在扫描 / 冻结阶段已禁止假名锁定（见约束策略审计），这里只为已经
 // 冻结的旧任务保留可用路径：它们不算「未处理残留」。
 func kanaExemptTerms(ctx *JobContext) []string {
-	constraints, found, err := ctx.artifacts().ReadConstraints()
-	if err != nil || !found {
+	constraints := activeConstraints(ctx)
+	if constraints == nil {
 		return nil
 	}
-	terms := make([]string, 0, len(constraints.Terms))
+	return lockedKanaTerms(*constraints)
+}
+
+func lockedKanaTerms(constraints translate.Constraints) []string {
+	var terms []string
 	for _, term := range constraints.Terms {
 		if containsKana(term.LockedTranslation) {
 			terms = append(terms, term.LockedTranslation)
@@ -415,98 +419,6 @@ func kanaExemptTerms(ctx *JobContext) []string {
 	return terms
 }
 
-// containsKana 判断文本是否含假名（平假名 / 片假名 / 半角片假名）。
 func containsKana(text string) bool {
-	for _, ch := range text {
-		switch {
-		case ch >= 0x3040 && ch <= 0x309F, // 平假名
-			ch >= 0x30A0 && ch <= 0x30FF, // 片假名（含长音符）
-			ch >= 0x31F0 && ch <= 0x31FF, // 片假名扩展
-			ch >= 0xFF66 && ch <= 0xFF9D: // 半角片假名
-			return true
-		}
-	}
-	return false
-}
-
-// ----- 产物读写（同步；不跨阻塞调用持有 JobArtifacts） -----
-
-// readSource 读取原文文档。
-func readSource(ctx *JobContext) (translate.SourceDoc, bool, error) {
-	return ctx.artifacts().ReadSource()
-}
-
-// readChunk 读取单个分块。
-func readChunk(ctx *JobContext, chunkID string) (translate.Chunk, bool, error) {
-	return ctx.artifacts().ReadChunk(chunkID)
-}
-
-// listChunks 返回已落盘的块 ID（按数字升序）。
-func listChunks(ctx *JobContext) ([]string, error) {
-	return ctx.artifacts().ListChunks()
-}
-
-// writeChunk 写入分块。
-func writeChunk(ctx *JobContext, chunk *translate.Chunk) error {
-	return ctx.artifacts().WriteChunk(chunk)
-}
-
-// readScan 读取单块扫描记录。
-func readScan(ctx *JobContext, chunkID string) (translate.ScanNote, bool, error) {
-	return ctx.artifacts().ReadScan(chunkID)
-}
-
-// writeScan 写入单块扫描记录。
-func writeScan(ctx *JobContext, note *translate.ScanNote) error {
-	return ctx.artifacts().WriteScan(note)
-}
-
-// readConstraints 读取冻结约束。
-func readConstraints(ctx *JobContext) (translate.Constraints, bool, error) {
-	return ctx.artifacts().ReadConstraints()
-}
-
-// writeConstraints 写入冻结约束。
-func writeConstraints(ctx *JobContext, constraints *translate.Constraints) error {
-	return ctx.artifacts().WriteConstraints(constraints)
-}
-
-// readDraft 读取单块草稿。
-func readDraft(ctx *JobContext, chunkID string) (translate.Draft, bool, error) {
-	return ctx.artifacts().ReadDraft(chunkID)
-}
-
-// writeDraft 写入单块草稿（拒绝版本回退）。
-func writeDraft(ctx *JobContext, draft *translate.Draft) error {
-	return ctx.artifacts().WriteDraft(draft)
-}
-
-// readReview 读取单块审查记录。
-func readReview(ctx *JobContext, chunkID string) (translate.Review, bool, error) {
-	return ctx.artifacts().ReadReview(chunkID)
-}
-
-// writeReview 写入单块审查记录。
-func writeReview(ctx *JobContext, review *translate.Review) error {
-	return ctx.artifacts().WriteReview(review)
-}
-
-// readGlobalReview 读取整体复核记录。
-func readGlobalReview(ctx *JobContext) (translate.GlobalReview, bool, error) {
-	return ctx.artifacts().ReadGlobalReview()
-}
-
-// writeGlobalReview 写入整体复核记录。
-func writeGlobalReview(ctx *JobContext, review *translate.GlobalReview) error {
-	return ctx.artifacts().WriteGlobalReview(review)
-}
-
-// writeMergeReport 写入合并校验报告。
-func writeMergeReport(ctx *JobContext, report *translate.MergeReport) error {
-	return ctx.artifacts().WriteMergeReport(report)
-}
-
-// writeResult 写入正式翻译结果。
-func writeResult(ctx *JobContext, result *translate.TranslationResult) error {
-	return ctx.artifacts().WriteResult(result)
+	return strings.ContainsFunc(text, translate.IsKana)
 }

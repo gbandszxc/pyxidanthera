@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
@@ -318,17 +319,9 @@ func logCompact(scope JobScope, level slog.Level, event string, fields []slog.At
 func projectedTokens(history []llm.Message) uint32 {
 	var total uint32
 	for i := range history {
-		total = saturatingAdd32(total, EstimateTokens(renderMessage(history[i])))
+		total = addSaturatingU32(total, EstimateTokens(renderMessage(history[i])))
 	}
 	return total
-}
-
-func saturatingAdd32(a, b uint32) uint32 {
-	sum := a + b
-	if sum < a {
-		return ^uint32(0)
-	}
-	return sum
 }
 
 // recentStart 按「assistant 工具调用 + 对应 tool result」的配对边界，返回保留区起点。
@@ -346,12 +339,12 @@ func recentStart(history []llm.Message, recentTokens uint32) int {
 		start, end := units[index][0], units[index][1]
 		cost := uint32(0)
 		for i := start; i < end; i++ {
-			cost = saturatingAdd32(cost, EstimateTokens(renderMessage(history[i])))
+			cost = addSaturatingU32(cost, EstimateTokens(renderMessage(history[i])))
 		}
-		if total > 0 && saturatingAdd32(total, cost) > recentTokens {
+		if total > 0 && addSaturatingU32(total, cost) > recentTokens {
 			break
 		}
-		total = saturatingAdd32(total, cost)
+		total = addSaturatingU32(total, cost)
 		chosen = index
 		if total >= recentTokens {
 			break
@@ -435,105 +428,54 @@ func renderMessage(message llm.Message) string {
 
 // clipMiddle 截断超长输入，保留头尾；头部保留目标与约束，尾部保留最近进度。
 func clipMiddle(text string, limit uint32) string {
-	if EstimateTokens(text) <= limit {
-		return text
+	const omission = "\n…（中间历史省略）…\n"
+	prefix := tokenPrefix(text, limit)
+	cost := EstimateTokens(omission)
+	if len(prefix) == len(text) || limit <= cost {
+		return prefix
 	}
-	headBudget := limit / 3
-	if headBudget < 64 {
-		headBudget = 64
-	}
-	tailBudget := uint32(0)
-	if limit > headBudget {
-		tailBudget = limit - headBudget
-	}
-	if tailBudget < 64 {
-		tailBudget = 64
-	}
-	head := TruncateToTokens(text, headBudget)
-	runes := []rune(text)
-	low, high := 0, len(runes)
-	for low < high {
-		mid := (low + high + 1) / 2
-		tail := string(runes[len(runes)-mid:])
-		if EstimateTokens(tail) <= tailBudget {
-			low = mid
-		} else {
-			high = mid - 1
-		}
-	}
-	tail := string(runes[len(runes)-low:])
-	return head + "\n…（中间历史省略）…\n" + tail
+	remaining := limit - cost
+	head := max(remaining/3, min(64, remaining/2))
+	return tokenPrefix(prefix, head) + omission + tokenSuffix(text, remaining-head)
 }
 
 // EmergencyTruncate 截断较早的超大成功工具结果正文，直到总估算降到 targetTokens。
 //
-// 一轮截完仍不达标时按半深迭代收紧单条上限（最低 64 tokens），保证极小窗口
-// 下历史也能压到位。不调用模型、不改变消息结构（工具调用与结果保持配对）；
+// 一轮截完仍不达标时按半深迭代收紧单条上限（最低 64 tokens），全部成功结果都达到
+// 下限后仍超限就交回调用方处理。不调用模型、不改变消息结构（工具调用与结果保持配对）；
 // 错误结果不截。返回（截断后的历史, 截断条数）。
 func (c *Compactor) EmergencyTruncate(history []llm.Message, currentTokens, targetTokens, perResultTokens uint32) ([]llm.Message, int) {
-	if currentTokens <= targetTokens || len(history) == 0 {
-		return append([]llm.Message(nil), history...), 0
-	}
-	excess := currentTokens - targetTokens
-	per := perResultTokens
-	messages := append([]llm.Message(nil), history...)
-	totalTruncated := 0
-	for {
-		next, count := truncatePass(messages, &excess, per)
-		totalTruncated += count
-		messages = next
-		if excess == 0 || count == 0 || per <= 64 {
-			return messages, totalTruncated
+	const notice = "\n[已截断：正文过长，中段省略；如需完整内容请重新读取]"
+	const floor = 64
+	messages := slices.Clone(history)
+	excess := subtractSaturating(currentTokens, targetTokens)
+	count := 0
+	noticeCost := EstimateTokens(notice)
+	for cap := max(perResultTokens, floor); excess > 0; cap = max(cap/2, floor) {
+		for i := range messages {
+			m := &messages[i]
+			if m.Role != llm.RoleTool || m.ToolError {
+				continue
+			}
+			before := EstimateTokens(m.Text)
+			if before <= cap {
+				continue
+			}
+			// 始终从原文截取，收紧上限时不叠加旧省略标记。
+			if m.Text == history[i].Text {
+				count++
+			}
+			m.Text = clipMiddle(history[i].Text, cap-noticeCost) + notice
+			excess = subtractSaturating(excess, before-EstimateTokens(m.Text))
+			if excess == 0 {
+				break
+			}
 		}
-		per /= 2
-	}
-}
-
-// truncatePass 单遍截断：从旧到新把超出 perResultTokens 的工具结果正文替换为
-// 截断版本；返回（新历史, 修改的消息条数）。excess 按腾出的估算 token 递减。
-func truncatePass(history []llm.Message, excess *uint32, perResultTokens uint32) ([]llm.Message, int) {
-	messages := make([]llm.Message, 0, len(history))
-	truncated := 0
-	for index := range history {
-		replaced := replaceOversizedResult(history[index], perResultTokens, excess)
-		if replaced != nil {
-			truncated++
-			messages = append(messages, *replaced)
-		} else {
-			messages = append(messages, history[index])
-		}
-		if *excess == 0 {
-			messages = append(messages, history[index+1:]...)
+		if cap == floor {
 			break
 		}
 	}
-	return messages, truncated
-}
-
-// replaceOversizedResult 把单条消息中超大的工具结果正文替换为截断版本；
-// 返回 nil 表示该消息无需修改。excess 按腾出的估算 token 递减。
-func replaceOversizedResult(message llm.Message, perResultTokens uint32, excess *uint32) *llm.Message {
-	if message.Role != llm.RoleTool || message.ToolError || *excess == 0 {
-		return nil
-	}
-	textTokens := EstimateTokens(message.Text)
-	if textTokens <= perResultTokens {
-		return nil
-	}
-	clipped := clipMiddle(message.Text, perResultTokens) + "\n[已截断：正文过长，中段省略；如需完整内容请重新读取]"
-	saved := uint32(0)
-	if textTokens > perResultTokens+48 {
-		saved = textTokens - (perResultTokens + 48)
-	}
-	if saved > *excess {
-		*excess = 0
-	} else {
-		*excess -= saved
-	}
-	replaced := message
-	replaced.Text = clipped
-	replaced.ToolError = false
-	return &replaced
+	return messages, count
 }
 
 // 编译期接口断言：Compactor 必须始终实现 ContextCompactor。

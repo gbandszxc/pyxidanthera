@@ -75,9 +75,15 @@ async function run() {
     action.click();
     await until(() => !confirm.open, "清理确认框关闭");
   };
-  await askClear(translation);
-  assert(confirm.open && confirm.textContent?.includes("共享设定集"), "清理确认说明后果");
-  await click(confirm, "取消"); assert(clears === 0, "取消不清理");
+  for (const late of [0, 1, 3]) {
+    await askClear(translation);
+    for (let n = 0; n < late; n++) confirm.dispatchEvent(new Event("close"));
+    await settle();
+    assert(confirm.open && confirm.textContent?.includes("共享设定集"), "迟到的关闭事件不得改变译文清理目标");
+    await click(confirm, "取消");
+    await until(() => !confirm.open, "取消后关闭确认框");
+    assert(clears === 0 && info.translation.bytes === 2048 && info.logs.bytes === 8192, "每次取消均保留所有缓存和日志");
+  }
   cacheBusy = true; await askClear(translation); await confirmClear();
   assert(clears === 0 && panel().textContent?.includes("2 KiB"), "进行中拒绝不丢失统计");
   // 失败分支的 finally 会再刷新一次信息；等 busy 释放后按钮才能再次打开确认框。
@@ -89,11 +95,14 @@ async function run() {
   assert(translation.querySelector("md-text-button")?.hasAttribute("disabled"), "空缓存清理禁用");
   await askClear(panel(), "清除日志");
   // 上一次确认的 close 事件可能在下一次打开后才派发。
-  confirm.dispatchEvent(new Event("close"));
+  for (let n = 0; n < 3; n++) confirm.dispatchEvent(new Event("close"));
+  await settle();
+  assert(confirm.open && info.images.bytes === 1048576, "旧事件不得提早执行清理");
   await confirmClear();
   await until(() => document.querySelector(".maintenance-log")?.textContent === "暂无日志" && info.logs.bytes === 0, "清日志后显示空态");
   assert(document.querySelector<HTMLElement>(".maintenance-log")?.textContent === "暂无日志", "清日志后显示空态");
   assert(panel().textContent?.includes("0 B"), "清日志后大小归零");
+  assert(clears === 2 && info.images.bytes === 1048576, "两次明确确认只分别清理译文和日志");
   show.value = false; await settle(); const stoppedReads = reads; await wait(2100); assert(reads === stoppedReads, "关闭弹窗停止轮询");
   // 重新打开时 SettingsDialog 会按打开方意图回到「通用」分区，需要再次点「维护」。
   show.value = true; await settle(); await settle();

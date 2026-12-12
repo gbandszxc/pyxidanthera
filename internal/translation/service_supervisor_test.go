@@ -231,7 +231,7 @@ func TestConfirmWritesUserTermsAndResumes(t *testing.T) {
 	if err := service.Confirm(context.Background(), scope.JobID, edits); err != nil {
 		t.Fatalf("确认应成功: %v", err)
 	}
-	constraints, found, err := handle.Ctx.artifacts().ReadConstraints()
+	constraints, found, err := handle.Ctx.artifacts.ReadConstraints()
 	if err != nil || !found {
 		t.Fatalf("读约束: err=%v found=%v", err, found)
 	}

@@ -31,13 +31,38 @@ async function run() {
   const first = document.querySelector('.work-card');
   const path = router.currentRoute.value.fullPath;
   const historyPosition = router.options.history.state.position;
+  const download = () => document.querySelector<HTMLButtonElement>(".download-panel form md-filled-button")!;
   for (const [form, sourceType] of [['novel','single'], ['novel','series'], ['novel','user'], ['illustration','single'], ['illustration','user']] as const) {
     fillDownloadForm({ form, sourceType, sourceId:42 }); await settle();
     assert(panel.visible && panel.kind === form && panel.drafts[form].sourceType === sourceType, '所有来源就地返填');
     assert(router.currentRoute.value.fullPath === path && router.options.history.state.position === historyPosition, '面板不改变URL与路由历史');
     assert(document.querySelector('.work-card') === first, '展开面板不重挂浏览列表');
+    assert(download().textContent?.trim() === (sourceType === "single" ? "下载" : "下载全部"), "下载范围随作品来源变化");
     panel.close(); await settle();
   }
+  // 同一作品的 8 种本地保存集合 × 8 种选择集合，验证文案、可操作性和实际全选目标。
+  const pages = [0, 1, 2].map(() => ({ original: "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg'/>" }));
+  panel.open({ form: "illustration", sourceType: "single", sourceId: 43, pages });
+  await settle();
+  const masks = (mask: number) => [0, 1, 2].filter(i => mask & (1 << i));
+  const [selectAll, clear] = document.querySelectorAll<HTMLButtonElement>(".page-picker .picker-link");
+  for (let saved = 0; saved < 8; saved++) {
+    panel.pageCache.illustration!.saved = masks(saved);
+    const goal = saved === 7 ? 7 : 7 ^ saved;
+    for (let selected = 0; selected < 8; selected++) {
+      const chosen = masks(selected);
+      panel.setPageSelection("illustration", chosen);
+      await nextTick();
+      const expected = selected === 0 || selected === 7 ? "下载全部" : `下载所选 ${chosen.length} 项`;
+      assert(download().textContent?.trim() === expected && download().disabled === !selected, "下载文案和禁用态按实际选中数更新");
+      assert(selectAll.disabled === (selected === goal) && clear.disabled === !selected, "全选与清空只在可改变集合时启用");
+      selectAll.click(); await nextTick();
+      assert(panel.pageSelection.illustration.join() === masks(goal).join(), "优先全选未下载页，全部已下载时选全部页");
+      clear.click(); await nextTick();
+      assert(!panel.pageSelection.illustration.length, "清空移除所有选中页");
+    }
+  }
+  panel.close(); await settle();
   assert(Math.abs(main.scrollTop-top) < 2, '面板关闭恢复列表滚动');
   panel.open({ form:'novel', sourceType:'single', sourceId:42 });
   panel.drafts.novel.sourceId='123'; panel.drafts.novel.edited=true; panel.drafts.novel.formats=['markdown'];
@@ -47,11 +72,19 @@ async function run() {
   replaceDialog().querySelector<HTMLElement>("md-text-button")!.click();
   await waitFor(() => !replaceDialog().open);
   assert(panel.drafts.novel.sourceId==='123', '取消保留原稿');
-  panel.open({ form:'novel', sourceType:'series', sourceId:77 }); await waitFor(() => replaceDialog().open);
-  // 同一个 dialog 已经重开时，前一次关闭的 close 事件仍可能晚到。
-  replaceDialog().dispatchEvent(new Event("close"));
-  await settle();
-  assert(replaceDialog().open && panel.pendingTarget?.sourceId === 77, "前一次关闭不应清空新确认目标");
+  // 每轮重开后注入不同次数的旧 close 事件。只有本轮明确确认才能替换草稿。
+  for (const [sourceId, late] of [[53, 0], [61, 1], [77, 3]] as const) {
+    panel.open({ form: 'novel', sourceType: 'series', sourceId });
+    await waitFor(() => replaceDialog().open);
+    for (let n = 0; n < late; n++) replaceDialog().dispatchEvent(new Event("close"));
+    await settle();
+    assert(replaceDialog().open && panel.pendingTarget?.sourceId === sourceId, "迟到的关闭事件不能清空或替换新确认目标");
+    assert(panel.drafts.novel.sourceId === '123', '确认前不得提前覆盖草稿');
+    if (sourceId !== 77) {
+      replaceDialog().querySelector<HTMLElement>("md-text-button")!.click();
+      await waitFor(() => !replaceDialog().open);
+    }
+  }
   replaceDialog().querySelector<HTMLElement>("md-filled-button")!.click();
   await settle();
   assert(panel.drafts.novel.sourceId==='77' && panel.drafts.novel.formats[0]==='markdown', `确认只替换来源，保留格式（id=${panel.drafts.novel.sourceId} formats=${JSON.stringify(panel.drafts.novel.formats)} edited=${panel.drafts.novel.edited} pending=${String(panel.pendingTarget)}）`);

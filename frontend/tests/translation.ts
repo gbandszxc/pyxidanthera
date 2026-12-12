@@ -315,7 +315,11 @@ async function run() {
   assert(host.querySelector('[role="tab"][aria-selected="true"]')?.textContent?.trim() === "状态", "待确认重开浮层停在状态页");
   const guide = popover()!.querySelector<HTMLElement>(".confirm-guide");
   assert(guide?.textContent?.includes("术语与风格待确认"), "状态页显示待确认引导");
-  assert(!popover()!.querySelector("md-linear-progress"), "等待确认不渲染 0% 空进度条");
+  for (const translated of [0, 1, 3, 1]) {
+    emitJob({ counts: { pages: 2, chunks: 3, translated, reviewed: 0, needs_repair: 0, terms: 4 } });
+    await settle();
+    assert(popover()!.querySelector(".confirm-guide") && !popover()!.querySelector("md-linear-progress"), "等待确认时仅显示引导，不显示进度条");
+  }
   await click("前往确认");
   assert(host.querySelector('[role="tab"][aria-selected="true"]')?.textContent?.trim() === "术语与风格", "引导按钮切到术语与风格");
   const confirmButton = popover()!.querySelector<HTMLElement>(".confirm-button");

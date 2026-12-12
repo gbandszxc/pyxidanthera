@@ -26,10 +26,12 @@ manifest 持久化、重启可还原，但全仓库没有任何 IPC 命令或界
   - `amount` 校验 1 ~ 10 000，越界拒绝；
   - 进程内有句柄时：状态不得为 `completed` / `cancelled` / `deleted` /
     `awaiting_confirmation`（运行中、暂停、需要处理、中断均可追加），调用
-    `budget.add_manual(amount, "user_grant")` 并把 `manual_extra` 写回 manifest；
-  - 应用重启后无句柄时：读改 manifest 的 `attempts.manual_extra`，返回手算快照
+    `budget.add_manual(amount, "user_grant")`，Go 实现先持久化 `manual_extra`，写入失败则拒绝本次追加；
+  - 应用重启后无句柄时：读改 manifest 的 `attempts.manual_extra`，返回相同口径的快照
     （`resume` 重建句柄时既有逻辑会还原 `manual_extra`）；
   - 返回追加后的 `BudgetSnapshot { used, limit, remaining, manual_extra }`。
+- 清单的 `limit` 是基础额度，快照的 `limit` 包括累计追加。Go 实现串行处理追加和离线恢复，
+  直接装载 `model_calls`，包括此前已经消耗的追加额度。额度饱和到 uint32 上限，剩余下限为 0。
 - **不做自动追加**：`resume` 遇 `budget_exhausted` 不补预算，任务停在
   `needs_attention` 等用户显式决定。追加是用户对成本的显式授权，与「预算随检查点
   持久化、恢复不重置」（ADR 0036）共同构成「只增不减、只认手动」的口径。

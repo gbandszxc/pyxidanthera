@@ -16,6 +16,8 @@ import (
 	"math"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/gbandszxc/pyxidanthera/internal/textutil"
 )
 
 // ChunkConfig 是切块参数（由设置提供）。
@@ -73,106 +75,59 @@ func ChunkSource(doc *SourceDoc, config ChunkConfig) []Chunk {
 
 // ChunkSourceWithWarnings 切块并返回超限警告。
 //
-// 算法与 Rust 逐行一致：按片段前缀和填充到目标字符数，再用 chooseChunkCutoff 回退到
-// 章节 / 段落 / 行边界；章节边界强制另起一块，段落 / 行边界仅在块已填充至少一半
-// 目标时采用。单个片段超过硬上限时独占一块并报告，不截断。
+// 片段和切点同步展平，块之间不共享可追加的容量。章节、页首强制另起一块，
+// 其余边界在达到半个目标长度后才参与回退。
 func ChunkSourceWithWarnings(doc *SourceDoc, config ChunkConfig) ([]Chunk, []ChunkWarning) {
-	target := config.TargetChars
-	if target < 1 {
-		target = 1
-	}
-	maxChars := config.MaxChars
-	if maxChars < target {
-		maxChars = target
-	}
-
-	chunkAtoms := collectChunkAtoms(doc)
-	if len(chunkAtoms) == 0 {
-		return []Chunk{}, []ChunkWarning{}
-	}
-
-	// prefix[i] = 前 i 个 chunkAtom 的字符数之和。
-	prefix := make([]int, len(chunkAtoms)+1)
-	for index, chunkAtom := range chunkAtoms {
-		prefix[index+1] = prefix[index] + utf8.RuneCountInString(chunkAtom.segment.Text)
-	}
-
-	type span struct{ start, end int }
-	ranges := make([]span, 0, len(chunkAtoms)/4+1)
-	start := 0
-	for start < len(chunkAtoms) {
-		end := start
-		chars := 0
-		for end < len(chunkAtoms) {
-			segmentChars := prefix[end+1] - prefix[end]
-			if end > start && chars+segmentChars > target {
-				break
-			}
-			chars += segmentChars
-			end++
-			// 单个 segment 已超过硬上限：不再拼接后续内容。
-			if end-start == 1 && chars > maxChars {
-				break
+	target := max(1, config.TargetChars)
+	hard := max(target, config.MaxChars)
+	count := doc.SegmentCount()
+	segments := make([]SourceSegment, 0, count)
+	points := make([]cutPoint, 0, count)
+	for _, page := range doc.Pages {
+		for i, line := range page.Lines {
+			for j, seg := range line.Segments {
+				before := chunkBoundaryNone
+				if j == 0 {
+					switch {
+					case i == 0 || seg.Kind == SegmentKindChapter || strings.HasPrefix(seg.Text, "[chapter:"):
+						before = chunkBoundaryChapter
+					case line.Line > page.Lines[i-1].Line+1:
+						before = chunkBoundaryParagraph
+					default:
+						before = chunkBoundaryLine
+					}
+				}
+				segments = append(segments, seg)
+				points = append(points, cutPoint{before, utf8.RuneCountInString(seg.Text)})
 			}
 		}
-
-		cutoff := chooseChunkCutoff(chunkAtoms, prefix, start, end, target)
-		if cutoff < start+1 {
-			cutoff = start + 1
-		}
-		if cutoff > end {
-			cutoff = end
-		}
-		ranges = append(ranges, span{start: start, end: cutoff})
-		start = cutoff
 	}
 
-	texts := make([]string, len(ranges))
-	for index, item := range ranges {
-		texts[index] = chunkSegmentsText(chunkAtoms[item.start:item.end])
-	}
-
-	chunks := make([]Chunk, 0, len(ranges))
-	warnings := make([]ChunkWarning, 0)
-	for index, item := range ranges {
-		order := uint32(index + 1)
+	chunks := make([]Chunk, 0, min(count, len(doc.Pages)))
+	warnings := []ChunkWarning{}
+	for len(points) > 0 {
+		n, chars := nextChunk(points, target)
+		order := uint32(len(chunks) + 1)
 		id := formatChunkID(order)
-		segments := make([]SourceSegment, item.end-item.start)
-		for offset, chunkAtom := range chunkAtoms[item.start:item.end] {
-			segments[offset] = chunkAtom.segment
+		chunks = append(chunks, Chunk{ID: id, Order: order, Segments: segments[:n:n], Chars: saturatingUint32(chars)})
+		// 只有首片段可超过目标，且一定独占整块。
+		if chars > hard {
+			warnings = append(warnings, ChunkWarning{ChunkID: id, SegmentID: segments[0].ID, Chars: saturatingUint32(chars), MaxChars: saturatingUint32(hard)})
 		}
-		chars := prefix[item.end] - prefix[item.start]
-		prevContext := ""
-		if index > 0 {
-			prevContext = contextTailChars(texts[index-1], config.ContextChars)
-		}
-		nextContext := ""
-		if index+1 < len(texts) {
-			nextContext = contextHeadChars(texts[index+1], config.ContextChars)
-		}
-
-		for _, segment := range segments {
-			segmentChars := utf8.RuneCountInString(segment.Text)
-			if segmentChars > maxChars {
-				warnings = append(warnings, ChunkWarning{
-					ChunkID:   id,
-					SegmentID: segment.ID,
-					Chars:     saturatingUint32(segmentChars),
-					MaxChars:  saturatingUint32(maxChars),
-				})
-			}
-		}
-
-		chunks = append(chunks, Chunk{
-			ID:          id,
-			Order:       order,
-			Segments:    segments,
-			PrevContext: prevContext,
-			NextContext: nextContext,
-			Chars:       saturatingUint32(chars),
-		})
+		points, segments = points[n:], segments[n:]
 	}
 
+	if config.ContextChars > 0 && len(chunks) > 1 {
+		for i, chunk := range chunks {
+			text := SegmentsText(chunk.Segments)
+			if i > 0 {
+				chunks[i-1].NextContext = textutil.Head(text, config.ContextChars)
+			}
+			if i+1 < len(chunks) {
+				chunks[i+1].PrevContext = textutil.Tail(text, config.ContextChars)
+			}
+		}
+	}
 	return chunks, warnings
 }
 
@@ -181,150 +136,74 @@ func formatChunkID(order uint32) string {
 	return fmt.Sprintf("c%04d", order)
 }
 
-// chunkBoundary 是 chunkAtom 的切块边界优先级。
 type chunkBoundary uint8
 
 const (
-	// chunkBoundaryChapter：页面起点或章节标记，必须另起一块。
-	chunkBoundaryChapter chunkBoundary = iota
-	// chunkBoundaryParagraph：空行分隔的段落起点。
-	chunkBoundaryParagraph
-	// chunkBoundaryLine：普通行起点。
+	chunkBoundaryNone chunkBoundary = iota
 	chunkBoundaryLine
-	// chunkBoundaryNone：同一行的后续片段。
-	chunkBoundaryNone
+	chunkBoundaryParagraph
+	chunkBoundaryChapter
 )
 
-// chunkAtom 是切块的最小输入：片段 + 其起点边界。
-type chunkAtom struct {
-	segment       SourceSegment
-	chunkBoundary chunkBoundary
+type cutPoint struct {
+	before chunkBoundary
+	chars  int
 }
 
-// collectChunkAtoms 把 SourceDoc 展平为带边界标记的 chunkAtom 序列。
-//
-// 页面首个 chunkAtom 与章节标记同等对待；行号跳跃说明中间有空行（段落），同页连续
-// 行则只是行边界；同一行的后续片段不构成任何边界。
-func collectChunkAtoms(doc *SourceDoc) []chunkAtom {
-	chunkAtoms := make([]chunkAtom, 0, doc.SegmentCount())
-	for _, page := range doc.Pages {
-		for index, line := range page.Lines {
-			lineBoundary := chunkBoundaryLine
-			if index == 0 {
-				lineBoundary = chunkBoundaryChapter
-			} else if previous := page.Lines[index-1]; line.Line > previous.Line+1 {
-				lineBoundary = chunkBoundaryParagraph
-			}
-			firstIsChapter := false
-			if len(line.Segments) > 0 {
-				first := line.Segments[0]
-				firstIsChapter = first.Kind == SegmentKindChapter || strings.HasPrefix(first.Text, "[chapter:")
-			}
-
-			for segmentIndex, segment := range line.Segments {
-				itemBoundary := chunkBoundaryNone
-				if segmentIndex == 0 {
-					if firstIsChapter {
-						itemBoundary = chunkBoundaryChapter
-					} else {
-						itemBoundary = lineBoundary
-					}
-				}
-				chunkAtoms = append(chunkAtoms, chunkAtom{segment: segment, chunkBoundary: itemBoundary})
+// nextChunk 返回非空前缀的片段数和字符数。只记住半满后最后一次段落、行首的位置，
+// 遇到章节马上返回，避免在密集短页上反复扫描剩余正文。
+func nextChunk(points []cutPoint, target int) (int, int) {
+	half := target/2 + target%2
+	paragraph, paragraphChars := 0, 0
+	line, lineChars := 0, 0
+	total := points[0].chars
+	for i := 1; i < len(points); i++ {
+		p := points[i]
+		if p.before == chunkBoundaryChapter {
+			return i, total
+		}
+		if total >= half {
+			switch p.before {
+			case chunkBoundaryParagraph:
+				paragraph, paragraphChars = i, total
+			case chunkBoundaryLine:
+				line, lineChars = i, total
 			}
 		}
-	}
-	return chunkAtoms
-}
-
-// chooseChunkCutoff 在 `(start, end]` 内选择切点：章节边界强制生效；段落 / 行边界在
-// 块已填充至少一半目标时优先采用较晚者。
-func chooseChunkCutoff(chunkAtoms []chunkAtom, prefix []int, start, end, target int) int {
-	chunkBoundaryAt := func(index int) (chunkBoundary, bool) {
-		if index < 0 || index >= len(chunkAtoms) {
-			return chunkBoundaryNone, false
-		}
-		return chunkAtoms[index].chunkBoundary, true
-	}
-
-	// 章节 / 页面起点：最早出现者即切点，让章节标题开启新块。
-	for index := start + 1; index <= end; index++ {
-		if value, ok := chunkBoundaryAt(index); ok && value == chunkBoundaryChapter {
-			return index
-		}
-	}
-
-	minFill := (target + 1) / 2
-	fill := func(index int) int {
-		value := prefix[index] - prefix[start]
-		if value < 0 {
-			return 0
-		}
-		return value
-	}
-
-	for index := end; index >= start+1; index-- {
-		if value, ok := chunkBoundaryAt(index); ok && value == chunkBoundaryParagraph && fill(index) >= minFill {
-			return index
-		}
-	}
-
-	// 若本次填充恰好停在行中间，优先回退到最近的行首；文档末尾直接收尾。
-	if end < len(chunkAtoms) && chunkAtoms[end].chunkBoundary == chunkBoundaryNone {
-		for index := end; index >= start+1; index-- {
-			if value, ok := chunkBoundaryAt(index); ok && value == chunkBoundaryLine && fill(index) >= minFill {
-				return index
+		if total+p.chars > target {
+			switch {
+			case paragraph > 0:
+				return paragraph, paragraphChars
+			case p.before == chunkBoundaryNone && line > 0:
+				return line, lineChars
+			default:
+				return i, total
 			}
 		}
+		total += p.chars
 	}
-
-	return end
+	if paragraph > 0 {
+		return paragraph, paragraphChars
+	}
+	return len(points), total
 }
 
-// chunkSegmentsText 生成块内文本：不同行之间补 `\n`，同一行片段直接连接。
-//
-// 行键取自片段 ID 去掉 `-s` 序号的部分，因此同一行的续片不会被换行拆开。
-func chunkSegmentsText(chunkAtoms []chunkAtom) string {
-	var builder strings.Builder
-	previousLine := ""
-	havePrevious := false
-	for _, item := range chunkAtoms {
-		lineKey := item.segment.ID
-		if index := strings.LastIndex(lineKey, "-s"); index >= 0 {
-			lineKey = lineKey[:index]
+// SegmentsText 拼接相邻上下文。只有换行才补换行符，同一行即使被细分也直接拼接。
+func SegmentsText(segments []SourceSegment) string {
+	if len(segments) == 1 {
+		return segments[0].Text
+	}
+	var b strings.Builder
+	var previous string
+	for i, seg := range segments {
+		key, _, _ := strings.Cut(seg.ID, "-s")
+		if i > 0 && key != previous {
+			b.WriteByte('\n')
 		}
-		if havePrevious && previousLine != lineKey {
-			builder.WriteByte('\n')
-		}
-		builder.WriteString(item.segment.Text)
-		previousLine = lineKey
-		havePrevious = true
+		b.WriteString(seg.Text)
+		previous = key
 	}
-	return builder.String()
-}
-
-// contextHeadChars 取前 count 个 Unicode 标量；count 非正时返回空串。
-func contextHeadChars(text string, count int) string {
-	if count <= 0 {
-		return ""
-	}
-	chars := []rune(text)
-	if len(chars) <= count {
-		return text
-	}
-	return string(chars[:count])
-}
-
-// contextTailChars 取后 count 个 Unicode 标量；count 非正时返回空串。
-func contextTailChars(text string, count int) string {
-	if count <= 0 {
-		return ""
-	}
-	chars := []rune(text)
-	if len(chars) <= count {
-		return text
-	}
-	return string(chars[len(chars)-count:])
+	return b.String()
 }
 
 // saturatingUint32 把 int 饱和转换到 u32（Rust `saturating_u32` 的等价实现）。

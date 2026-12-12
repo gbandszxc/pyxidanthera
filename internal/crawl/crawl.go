@@ -15,7 +15,8 @@ import (
 	"crypto/rand"
 	"fmt"
 	"os"
-	"path/filepath"
+
+	"github.com/gbandszxc/pyxidanthera/internal/atomicfile"
 )
 
 // ugoiraType 是 pixiv 动图（ugoira）的 illustType。
@@ -35,33 +36,7 @@ func newTaskID() string {
 
 // writeFileAtomic 以「同目录临时文件 + rename」写文件，避免进程中断留下半截产物。
 func writeFileAtomic(path string, data []byte) error {
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(dir, ".pixiv-tool-*")
-	if err != nil {
-		return err
-	}
-	tmpName := tmp.Name()
-	cleanup := true
-	defer func() {
-		if cleanup {
-			_ = os.Remove(tmpName)
-		}
-	}()
-	if _, err := tmp.Write(data); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	if err := os.Rename(tmpName, path); err != nil {
-		return err
-	}
-	cleanup = false
-	return nil
+	return atomicfile.Write(path, data, atomicfile.Options{Pattern: ".pixiv-tool-*", CreateDir: true})
 }
 
 // fileExists 对齐 Rust `Path::exists`：任何 stat 失败都视为不存在。

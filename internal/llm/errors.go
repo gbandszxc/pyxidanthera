@@ -178,6 +178,10 @@ func streamError(payload any, key, fallback string) *Error {
 	}
 	e.Kind = ErrorStream
 	e.Class = ClassifyHTTP(0, e.Code, e.Message)
+	// 已经收到流内错误。网关消息里的连接诊断不足以证明原请求未发出。
+	if e.Class == FailureNotSent {
+		e.Class = FailureUnknownOutcome
+	}
 	return e
 }
 

@@ -276,7 +276,18 @@ func TestBrowserLoginCDPSequence(t *testing.T) {
 // TestLoginEndToEndWithFakeCDP 用同一份假浏览器跑完 Service.Login：CDP 序列
 // 成功后 Cookie 必须落到 default 镜像与账号条目，并触发会话缓存失效。
 func TestLoginEndToEndWithFakeCDP(t *testing.T) {
+	t.Setenv("PIXIV_TOOL_FORCE_WEBVIEW_LOGIN", "")
 	withShortCDPTiming(t)
+	for _, invalid := range []int{0, 1, 4} {
+		t.Run(fmt.Sprintf("无效会话轮数%d", invalid), func(t *testing.T) {
+			checkBrowserLogin(t, invalid)
+		})
+	}
+}
+
+func checkBrowserLogin(t *testing.T, invalid int) {
+	t.Helper()
+	probes := 0
 	script := &cdpScript{}
 	server := httptest.NewServer(serveFakeBrowser(t, script))
 	defer server.Close()
@@ -285,6 +296,13 @@ func TestLoginEndToEndWithFakeCDP(t *testing.T) {
 	service.findBrowser = func() (string, bool) { return "fake-browser", true }
 	service.browserLogin = func(context.Context, string, string) LoginResult {
 		return runFakeBrowserSession(t, script, server.URL, func(_ context.Context, phpsessid string) (*pixiv.SessionProbe, error) {
+			probes++
+			if phpsessid != "12345_abc" || service.accounts.Active() != "" || cache.count() != 0 {
+				t.Fatal("清除旧会话或验证前的账号状态错误")
+			}
+			if probes <= invalid {
+				return nil, &pixiv.ProbeError{Kind: pixiv.ProbeInvalid}
+			}
 			return &pixiv.SessionProbe{
 				CSRFToken: "csrf-test-token",
 				User:      &pixiv.UserInfo{UserID: "777", Name: "用户"},
@@ -296,12 +314,12 @@ func TestLoginEndToEndWithFakeCDP(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Login: %v", err)
 	}
-	if response.Status != "success" || response.User == nil || response.User.UserID != "777" {
-		t.Fatalf("登录响应 = %+v", response)
+	if probes != invalid+1 || response.Status != "success" || response.User == nil || response.User.UserID != "777" {
+		t.Fatalf("探测 %d 次，登录终态 %s", probes, response.Status)
 	}
 	cookies, err := service.cookies.Load()
 	if err != nil || cookies["PHPSESSID"] != "12345_abc" || cookies["x-csrf-token"] != "csrf-test-token" {
-		t.Fatalf("default 登录态 = %v, %v", cookies, err)
+		t.Fatal("验证通过后默认登录态不匹配")
 	}
 	if service.accounts.Active() != "777" || cache.count() != 1 {
 		t.Fatalf("active=%q invalidate=%d", service.accounts.Active(), cache.count())

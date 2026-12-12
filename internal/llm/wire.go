@@ -20,7 +20,7 @@ type wireDecoder interface {
 	// finalize 在流结束时收尾：输出工具调用结束、usage 与 Done；没有完成
 	// 信号时返回 ErrStreamTruncated。
 	finalize() ([]Event, error)
-	// outputItems 返回本轮原始输出项（仅 Responses 有；流提前结束时为空）。
+	// outputItems 返回本轮原始输出项（Responses / Anthropic；流提前结束时为空）。
 	outputItems() []jsontext.Value
 }
 
@@ -37,138 +37,89 @@ func newWireDecoder(format Format, key string) wireDecoder {
 	}
 }
 
-// openCall 是一个正在流式累积的工具调用。
+// 一个协议序号在一轮中只分配一次连续序号，结束后保留标记以忽略重复帧。
 type openCall struct {
-	id      string
-	name    string
-	args    strings.Builder
-	started bool
-	closed  bool
+	index           int
+	id, name        string
+	args            strings.Builder
+	final           string
+	started, closed bool
 }
 
-// callTracker 按协议序号（Chat tool_calls.index / Anthropic content block
-// index / Responses output_index）累积工具调用分片，并把事件里的 Index 归一
-// 为「流内第几个工具调用」（从 0 递增），让三协议产出相同的事件序列。
 type callTracker struct {
-	calls    map[int]*openCall
-	order    []int
-	ordinals map[int]int
-	next     int
-}
-
-func (t *callTracker) ordinal(index int) int {
-	if t.ordinals == nil {
-		t.ordinals = make(map[int]int)
-	}
-	ordinal, present := t.ordinals[index]
-	if !present {
-		ordinal = t.next
-		t.next++
-		t.ordinals[index] = ordinal
-	}
-	return ordinal
+	calls map[int]*openCall
+	order []*openCall
 }
 
 func (t *callTracker) get(index int) *openCall {
+	if call := t.calls[index]; call != nil {
+		return call
+	}
 	if t.calls == nil {
 		t.calls = make(map[int]*openCall)
 	}
-	call := t.calls[index]
-	if call == nil {
-		call = &openCall{}
-		t.calls[index] = call
-		t.order = append(t.order, index)
-	}
+	call := t.add()
+	t.calls[index] = call
 	return call
 }
 
-func (t *callTracker) has(index int) bool {
-	_, present := t.calls[index]
-	return present
-}
-
-// start 首次看到某个序号时登记调用；一旦拿到 id/name 就发出 Start 事件。
-func (t *callTracker) start(index int, id, name string, out *[]Event) *openCall {
-	call := t.get(index)
-	if id != "" && call.id == "" {
-		call.id = id
-	}
-	if name != "" && call.name == "" {
-		call.name = name
-	}
-	t.emitStart(call, index, out)
+func (t *callTracker) add() *openCall {
+	call := &openCall{index: len(t.order)}
+	t.order = append(t.order, call)
 	return call
 }
 
-func (t *callTracker) emitStart(call *openCall, index int, out *[]Event) {
-	if call.started || call.id == "" && call.name == "" {
+func (c *openCall) emitStart(out *[]Event) {
+	if c.started {
 		return
 	}
-	call.started = true
-	*out = append(*out, Event{
-		Kind:     EventToolCallStart,
-		Index:    t.ordinal(index),
-		ToolID:   call.id,
-		ToolName: call.name,
-	})
+	c.started = true
+	*out = append(*out, Event{Kind: EventToolCallStart, Index: c.index, ToolID: c.id, ToolName: c.name})
 }
 
-// appendArgs 追加一段参数 JSON 并发出增量事件；序号尚未 Start 时先补 Start。
-func (t *callTracker) appendArgs(index int, delta string, out *[]Event) *openCall {
-	call := t.get(index)
-	call.args.WriteString(delta)
-	if !call.started {
-		call.started = true
-		*out = append(*out, Event{
-			Kind:     EventToolCallStart,
-			Index:    t.ordinal(index),
-			ToolID:   call.id,
-			ToolName: call.name,
-		})
-	}
-	*out = append(*out, Event{Kind: EventToolCallDelta, Index: t.ordinal(index), ArgsDelta: delta})
-	return call
-}
-
-// finish 结束一个调用；完整参数来自累积值（或调用方给出的 authoritative）。
-func (t *callTracker) finish(index int, authoritative string, out *[]Event) {
-	call := t.calls[index]
-	if call == nil {
+func (c *openCall) start(id, name string, out *[]Event) {
+	if c.closed {
 		return
 	}
-	if !call.started {
-		call.started = true
-		*out = append(*out, Event{
-			Kind:     EventToolCallStart,
-			Index:    t.ordinal(index),
-			ToolID:   call.id,
-			ToolName: call.name,
-		})
+	if c.id == "" {
+		c.id = id
 	}
-	args := call.args.String()
-	if args == "" && authoritative != "" {
-		args = authoritative
+	if c.name == "" {
+		c.name = name
 	}
-	*out = append(*out, Event{
-		Kind:     EventToolCallStop,
-		Index:    t.ordinal(index),
-		ToolID:   call.id,
-		ToolName: call.name,
-		Args:     args,
-	})
-	call.closed = true
-	delete(t.calls, index)
+	if c.id != "" || c.name != "" {
+		c.emitStart(out)
+	}
 }
 
-// finishAll 收尾仍打开的调用（Chat 没有逐调用结束帧）。
+func (c *openCall) appendArgs(delta string, out *[]Event) {
+	if c.closed {
+		return
+	}
+	c.emitStart(out)
+	c.args.WriteString(delta)
+	*out = append(*out, Event{Kind: EventToolCallDelta, Index: c.index, ArgsDelta: delta})
+}
+
+// 显式结束帧提供的完整参数优先，完整值同时用于执行和协议回放。
+func (c *openCall) finish(out *[]Event) {
+	if c == nil || c.closed {
+		return
+	}
+	c.emitStart(out)
+	if c.final == "" {
+		c.final = c.args.String()
+	}
+	c.args.Reset()
+	c.closed = true
+	*out = append(*out, Event{Kind: EventToolCallStop, Index: c.index, ToolID: c.id, ToolName: c.name, Args: c.final})
+}
+
 func (t *callTracker) finishAll(out *[]Event) {
-	for _, index := range t.order {
-		t.finish(index, "", out)
+	for _, call := range t.order {
+		call.finish(out)
 	}
-	t.order = t.order[:0]
 }
-
-func (t *callTracker) count() int { return len(t.order) }
 
 // usageEvent 把累积用量包装成事件。
 func usageEvent(usage Usage) Event {

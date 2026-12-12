@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/gbandszxc/pyxidanthera/internal/pixiv"
@@ -243,6 +244,59 @@ func TestPauseResumeCancel(t *testing.T) {
 	if row, _ := db.GetTask(ctx, "t1"); row.Status != "canceled" {
 		t.Fatalf("取消状态未落库: %q", row.Status)
 	}
+	for _, change := range []func(context.Context, string) error{manager.Pause, manager.Resume, manager.Cancel} {
+		if err := change(ctx, "t1"); err != nil {
+			t.Fatal(err)
+		}
+		if row, err := db.GetTask(ctx, "t1"); err != nil || row.Status != "canceled" || controls.IsPaused() {
+			t.Fatalf("迟到的控制操作覆盖了取消状态，状态=%s", row.Status)
+		}
+	}
+}
+
+// 来源解析和收尾可能与用户命令交叠。晚到的启动写入只补分母，终态后不再接受命令。
+func TestTaskStateAcrossStartAndFinish(t *testing.T) {
+	db, dir := newTestDB(t)
+	manager := NewTaskManager(db, dir)
+	ctx := t.Context()
+	for _, initial := range []string{"running", "paused", "canceled"} {
+		now := store.NowISO()
+		task := &store.TaskInsert{TaskID: initial, SourceType: "single", SourceID: "1", Category: "novel", Status: "pending", Pages: "[]", CreatedAt: now, UpdatedAt: now}
+		if err := db.InsertTask(ctx, task); err != nil {
+			t.Fatal(err)
+		}
+		c := NewTaskControls()
+		manager.register(initial, c)
+		switch initial {
+		case "paused":
+			if err := manager.Pause(ctx, initial); err != nil {
+				t.Fatal(err)
+			}
+		case "canceled":
+			if err := manager.Cancel(ctx, initial); err != nil {
+				t.Fatal(err)
+			}
+		}
+		startTask(ctx, db, initial, c, 7)
+		row, err := db.GetTask(ctx, initial)
+		if err != nil || row.Status != initial {
+			t.Fatalf("启动覆盖 %s", initial)
+		}
+		finishTask(ctx, db, nil, initial, c, &taskCounters{Total: 7}, false, 0, nil)
+		for _, change := range []func(context.Context, string) error{manager.Pause, manager.Resume, manager.Cancel} {
+			if err := change(ctx, initial); err != nil {
+				t.Fatal(err)
+			}
+			want := "done"
+			if initial == "canceled" {
+				want = "canceled"
+			}
+			row, err := db.GetTask(ctx, initial)
+			if err != nil || row.Status != want || c.IsPaused() {
+				t.Fatalf("迟到命令覆盖 %s", want)
+			}
+		}
+	}
 }
 
 // TestRetryFailedValidation 保护重试失败的三种前置错误。
@@ -371,73 +425,77 @@ func TestTaskControlsPauseAndCancelFlags(t *testing.T) {
 	}
 }
 
-// TestWaitIfPausedBlocksUntilResume 保护暂停闸门的阻塞 / 唤醒与挂起计时。
-func TestWaitIfPausedBlocksUntilResume(t *testing.T) {
-	controls := NewTaskControls()
-	controls.SetPaused(true)
-	released := make(chan time.Duration, 1)
-	go func() { released <- controls.WaitIfPaused(context.Background()) }()
-
-	select {
-	case <-released:
-		t.Fatal("暂停期间不应返回")
-	case <-time.After(60 * time.Millisecond):
-	}
-	controls.SetPaused(false)
-	select {
-	case elapsed := <-released:
-		if elapsed < 50*time.Millisecond {
-			t.Fatalf("挂起时长应被统计: %s", elapsed)
+// 暂停、恢复、取消的全部长度为 6 的序列。每一步都必须符合模型，取消是吸收态。
+func TestControlSequences(t *testing.T) {
+	for sequence := range 729 {
+		c := NewTaskControls()
+		paused, cancelled := false, false
+		actions := sequence
+		for i := range 6 {
+			switch actions % 3 {
+			case 0:
+				c.SetPaused(true)
+				paused = !cancelled
+			case 1:
+				c.SetPaused(false)
+				paused = false
+			case 2:
+				c.Cancel()
+				cancelled = true
+				paused = false
+			}
+			if c.IsPaused() != paused || c.IsCancelled() != cancelled {
+				t.Fatalf("序列 %d 的第 %d 步，暂停=%v，取消=%v", sequence, i+1, c.IsPaused(), c.IsCancelled())
+			}
+			actions /= 3
 		}
-	case <-time.After(time.Second):
-		t.Fatal("恢复后应唤醒等待者")
-	}
-	// 未暂停时立即返回 0。
-	if d := controls.WaitIfPaused(context.Background()); d != 0 {
-		t.Fatalf("未暂停应返回 0，实际 %s", d)
 	}
 }
 
-// TestWaitIfPausedRechecksAfterResumeAndRepause 复现「恢复 → 再暂停」窗口：
-// 等待者醒来后若不复检，会在暂停已重新生效时放行，主循环多抓一项。
+// 用测试时钟和通道阻塞点重现「恢复后立即再次暂停」，不依赖实际调度延迟。
 func TestWaitIfPausedRechecksAfterResumeAndRepause(t *testing.T) {
-	controls := NewTaskControls()
-	controls.SetPaused(true)
-
-	observed := make(chan struct{}, 1)
-	waitObserved = func() {
-		select {
-		case observed <- struct{}{}:
-		default:
+	for _, rounds := range []int{0, 1, 4, 16} {
+		for _, finish := range []string{"resume", "cancel", "context"} {
+			synctest.Test(t, func(t *testing.T) {
+				c := NewTaskControls()
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				if c.WaitIfPaused(ctx) != 0 {
+					t.Fatal("未暂停却累计挂起时间")
+				}
+				c.SetPaused(true)
+				released := make(chan time.Duration, 4)
+				for range cap(released) {
+					go func() { released <- c.WaitIfPaused(ctx) }()
+				}
+				synctest.Wait()
+				for range rounds {
+					// 锁内替换通道，模拟等待者再次取得锁前已经先恢复再暂停。
+					c.mu.Lock()
+					close(c.wake)
+					c.wake = make(chan struct{})
+					c.mu.Unlock()
+					synctest.Wait()
+					if len(released) > 0 {
+						t.Fatal("再次暂停时错误放行")
+					}
+				}
+				time.Sleep(2 * time.Second)
+				switch finish {
+				case "resume":
+					c.SetPaused(false)
+				case "cancel":
+					c.Cancel()
+				case "context":
+					cancel()
+				}
+				for range cap(released) {
+					if elapsed := <-released; elapsed != 2*time.Second {
+						t.Fatalf("挂起时间 %v", elapsed)
+					}
+				}
+			})
 		}
-	}
-	defer func() { waitObserved = nil }()
-
-	returned := make(chan time.Duration, 1)
-	go func() { returned <- controls.WaitIfPaused(context.Background()) }()
-
-	select {
-	case <-observed:
-	case <-time.After(time.Second):
-		t.Fatal("等待者未进入暂停闸门")
-	}
-
-	// 关键序列：恢复（关闭旧 wake）后立即再次暂停（新 wake），等待者可能尚未被
-	// 调度回用户态——醒来必须复检 paused。
-	controls.SetPaused(false)
-	controls.SetPaused(true)
-
-	select {
-	case d := <-returned:
-		t.Fatalf("再次暂停已生效，等待者不应放行（返回 %s）", d)
-	case <-time.After(150 * time.Millisecond):
-	}
-
-	controls.SetPaused(false)
-	select {
-	case <-returned:
-	case <-time.After(time.Second):
-		t.Fatal("最终恢复后应唤醒等待者")
 	}
 }
 

@@ -37,13 +37,95 @@ func seedChunk(t *testing.T, ctx *JobContext, chunkID string, order uint32, segm
 		Segments: segments,
 		Chars:    uint32(chars),
 	}
-	if err := writeChunk(ctx, &chunk); err != nil {
+	if err := ctx.artifacts.WriteChunk(&chunk); err != nil {
 		t.Fatalf("写入分块失败：%v", err)
 	}
 	plan, _ := readPlan(ctx)
 	plan.Entries = append(plan.Entries, PlanEntry{ID: chunkID, Order: order, Depth: 0})
 	if err := writePlan(ctx, plan); err != nil {
 		t.Fatalf("写入计划失败：%v", err)
+	}
+}
+
+func TestConstraintResetAllowsRescanAndKeepsTerms(t *testing.T) {
+	for _, phase := range []agent.Phase{agent.PhasePrepareSource, agent.PhasePrepareConstraints, agent.PhaseTranslate, agent.PhaseReview, agent.PhaseGlobalReview} {
+		ctx := newToolFixture(t)
+		const id = "c0001"
+		seedForTests(ctx, []seedEntry{{chunkID: id, order: 1, source: "東京"}})
+		locked := translate.AgentTerm{SourceTerm: "東京", LockedTranslation: "东京", TermType: "place"}
+		if err := ctx.artifacts.WriteConstraints(&translate.Constraints{Frozen: true, Version: 1, Terms: []translate.AgentTerm{locked}}); err != nil {
+			t.Fatal(err)
+		}
+		before := phaseVersions(ctx)
+		if !pendingState(ctx).ConstraintsFrozen {
+			t.Fatal("初始冻结值不可用")
+		}
+		for _, alternatives := range []int{1, 3, 7} {
+			v, err := resetPhaseVersions(ctx, phase)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if phase == agent.PhasePrepareSource {
+				plan, ok := readPlan(ctx)
+				if !ok {
+					t.Fatal("计划缺失")
+				}
+				plan.Version = v.PrepareSource
+				if err := writePlan(ctx, plan); err != nil {
+					t.Fatal(err)
+				}
+			}
+			shouldRescan := v.PrepareConstraints != before.PrepareConstraints
+			state := pendingState(ctx)
+			if state.ConstraintsFrozen == shouldRescan || (len(state.PendingScan) > 0) != shouldRescan || (activeConstraints(ctx) == nil) != shouldRescan {
+				t.Fatalf("重置 %s 后扫描和冻结状态不一致，%+v", phase, state)
+			}
+			// 空派发只经过阶段检查，绝不请求模型。
+			_, scanErr := dispatchImpl(t.Context(), ctx, DispatchScan, nil)
+			_, translateErr := dispatchImpl(t.Context(), ctx, DispatchTranslate, nil)
+			if (scanErr == nil) != shouldRescan || (translateErr != nil) != shouldRescan {
+				t.Fatalf("重置 %s，扫描 %v，翻译 %v", phase, scanErr, translateErr)
+			}
+			if !shouldRescan {
+				continue
+			}
+			note := translate.ScanNote{ChunkID: id, Confidence: translate.ConfidenceHigh}
+			for i := range alternatives {
+				candidate := locked
+				candidate.LockedTranslation += "市" + string(rune('甲'+i))
+				note.Terms = append(note.Terms, candidate)
+			}
+			if err := writeStamped(ctx, "scan", id, v.PrepareConstraints, ctx.artifacts.WriteScan, &note); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := freezeConstraintsImpl(ctx); err != nil {
+				t.Fatal(err)
+			}
+			got, found, err := ctx.artifacts.ReadConstraints()
+			if err != nil || !found || !pendingState(ctx).ConstraintsFrozen || len(got.Terms) != 1 || got.Terms[0].LockedTranslation != locked.LockedTranslation || len(got.Conflicts) != alternatives {
+				t.Fatalf("重置 %s，%d 个冲突后锁定译名或冻结状态改变", phase, alternatives)
+			}
+		}
+	}
+}
+
+func TestArtifactVersionsCannotWrap(t *testing.T) {
+	ctx := newToolFixture(t)
+	seedForTests(ctx, []seedEntry{{chunkID: "c0001", order: 1, source: "本"}})
+	full := ^uint64(0)
+	if err := ctx.artifacts.WriteConstraints(&translate.Constraints{Frozen: true, Version: full}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := freezeConstraintsImpl(ctx); err == nil {
+		t.Error("冻结不应回绕到版本 0")
+	}
+	draft := patchedDraft()
+	draft.Version = full
+	if _, err := applyDraftPatches(draft, draft.Segments[:1]); err == nil {
+		t.Error("修订不能回绕到版本 0")
+	}
+	if got, _, err := ctx.artifacts.ReadConstraints(); err != nil || got.Version != full {
+		t.Fatal("不能覆盖最后一个有效版本")
 	}
 }
 
@@ -57,7 +139,7 @@ func simpleChunk(chunkID string, order uint32, segmentID, text string) (string, 
 // toolRun 调用工具并返回文本结果 / 错误。
 func toolRun(t *testing.T, tool agent.Tool, args map[string]any) (string, error) {
 	t.Helper()
-	raw, err := marshalToolJSON(args)
+	raw, err := marshalCompact(args)
 	if err != nil {
 		t.Fatalf("序列化参数失败：%v", err)
 	}
@@ -97,7 +179,7 @@ func TestSubmitScanWritesNoteAndRejectsPolicyConflict(t *testing.T) {
 	if payload["committed"] != true || payload["terms"] != float64(1) {
 		t.Fatalf("返回值不符：%v", payload)
 	}
-	note, found, err := readScan(ctx, chunkID)
+	note, found, err := ctx.artifacts.ReadScan(chunkID)
 	if err != nil || !found {
 		t.Fatalf("扫描记录应落盘：found=%v err=%v", found, err)
 	}
@@ -123,7 +205,7 @@ func TestSubmitScanWritesNoteAndRejectsPolicyConflict(t *testing.T) {
 	if code := toolErrorCode(t, err); code != "constraint_policy_conflict" {
 		t.Fatalf("期望 constraint_policy_conflict，实际 %q", code)
 	}
-	unchanged, _, _ := readScan(ctx, chunkID)
+	unchanged, _, _ := ctx.artifacts.ReadScan(chunkID)
 	if unchanged.Confidence != translate.ConfidenceHigh {
 		t.Fatalf("失败提交不得覆盖既有扫描记录：%q", unchanged.Confidence)
 	}
@@ -171,7 +253,7 @@ func TestSubmitScanNormalizesConflictingAnnotationPolicy(t *testing.T) {
 	seedChunk(t, ctx, chunkID, order, segments...)
 
 	tool := submitScanTool(ctx)
-	style, err := marshalToolJSON(map[string]any{"注释策略": "去除ruby标记", "语体": "原文语体"})
+	style, err := marshalCompact(map[string]any{"注释策略": "去除ruby标记", "语体": "原文语体"})
 	if err != nil {
 		t.Fatalf("构造 style 失败：%v", err)
 	}
@@ -184,7 +266,7 @@ func TestSubmitScanNormalizesConflictingAnnotationPolicy(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("扫描提交应成功：%v", err)
 	}
-	note, found, _ := readScan(ctx, chunkID)
+	note, found, _ := ctx.artifacts.ReadScan(chunkID)
 	if !found {
 		t.Fatal("扫描记录缺失")
 	}
@@ -231,7 +313,7 @@ func TestFreezeConstraintsRequiresCompleteScansAndKeepsExistingTerms(t *testing.
 		}, Style: "第一人称", Confidence: translate.ConfidenceHigh},
 	} {
 		copied := note
-		if err := writeScan(ctx, &copied); err != nil {
+		if err := ctx.artifacts.WriteScan(&copied); err != nil {
 			t.Fatalf("写入扫描失败：%v", err)
 		}
 		versions := phaseVersions(ctx)
@@ -246,7 +328,7 @@ func TestFreezeConstraintsRequiresCompleteScansAndKeepsExistingTerms(t *testing.
 	if payload["version"] != float64(1) || payload["terms"] == nil {
 		t.Fatalf("返回值不符：%v", payload)
 	}
-	constraints, found, err := readConstraints(ctx)
+	constraints, found, err := ctx.artifacts.ReadConstraints()
 	if err != nil || !found {
 		t.Fatalf("约束应落盘：found=%v err=%v", found, err)
 	}
@@ -262,7 +344,7 @@ func TestFreezeConstraintsRequiresCompleteScansAndKeepsExistingTerms(t *testing.
 	}
 
 	// 再次冻结：既有值优先，冲突只记录不覆盖，版本 +1。
-	if err := writeScan(ctx, &translate.ScanNote{
+	if err := ctx.artifacts.WriteScan(&translate.ScanNote{
 		ChunkID: chunkID,
 		Terms: []translate.AgentTerm{
 			{SourceTerm: "アリス", LockedTranslation: "艾莉丝", TermType: "character"},
@@ -278,7 +360,7 @@ func TestFreezeConstraintsRequiresCompleteScansAndKeepsExistingTerms(t *testing.
 	if _, err := toolRun(t, tool, map[string]any{}); err != nil {
 		t.Fatalf("二次冻结应成功：%v", err)
 	}
-	second, _, _ := readConstraints(ctx)
+	second, _, _ := ctx.artifacts.ReadConstraints()
 	if second.Version != 2 {
 		t.Fatalf("版本应递增：%d", second.Version)
 	}
@@ -309,7 +391,7 @@ func TestMergeDraftsAndPublishWriteResultAndMergedMarkdown(t *testing.T) {
 			}},
 		}},
 	}
-	if err := ctx.artifacts().WriteSource(&doc); err != nil {
+	if err := ctx.artifacts.WriteSource(&doc); err != nil {
 		t.Fatalf("写入原文失败：%v", err)
 	}
 
@@ -319,7 +401,7 @@ func TestMergeDraftsAndPublishWriteResultAndMergedMarkdown(t *testing.T) {
 		Version:  1,
 		Segments: []translate.TranslatedSegment{{ID: "p001-l000-s0", Text: "你好"}},
 	}
-	if err := writeDraft(ctx, &draft); err != nil {
+	if err := ctx.artifacts.WriteDraft(&draft); err != nil {
 		t.Fatalf("写入草稿失败：%v", err)
 	}
 	versions := phaseVersions(ctx)
@@ -329,7 +411,7 @@ func TestMergeDraftsAndPublishWriteResultAndMergedMarkdown(t *testing.T) {
 		DraftVersion: 1,
 		Verdict:      translate.ReviewVerdictPass,
 	}
-	if err := writeReview(ctx, &review); err != nil {
+	if err := ctx.artifacts.WriteReview(&review); err != nil {
 		t.Fatalf("写入审查失败：%v", err)
 	}
 	stamp(ctx, "review", chunkID, versions.Review)
@@ -403,13 +485,13 @@ func TestMergeTreatsSkippedChunksAsFallbackToSource(t *testing.T) {
 		Version:  1,
 		Segments: []translate.TranslatedSegment{{ID: "p001-l000-s0", Text: "你好"}},
 	}
-	if err := writeDraft(ctx, &draft); err != nil {
+	if err := ctx.artifacts.WriteDraft(&draft); err != nil {
 		t.Fatalf("写入草稿失败：%v", err)
 	}
 	versions := phaseVersions(ctx)
 	stamp(ctx, "draft", firstID, versions.Translate)
 	review := translate.Review{ChunkID: firstID, DraftVersion: 1, Verdict: translate.ReviewVerdictPass}
-	if err := writeReview(ctx, &review); err != nil {
+	if err := ctx.artifacts.WriteReview(&review); err != nil {
 		t.Fatalf("写入审查失败：%v", err)
 	}
 	stamp(ctx, "review", firstID, versions.Review)
@@ -448,7 +530,7 @@ func TestJobStatusReportsPendingBucketsAndCounts(t *testing.T) {
 	seedChunk(t, ctx, secondID, secondOrder, secondSegments...)
 
 	// c0001：已扫描、已译、审查 needs_fix（待返工）。
-	if err := writeScan(ctx, &translate.ScanNote{ChunkID: firstID, Confidence: translate.ConfidenceHigh}); err != nil {
+	if err := ctx.artifacts.WriteScan(&translate.ScanNote{ChunkID: firstID, Confidence: translate.ConfidenceHigh}); err != nil {
 		t.Fatalf("写入扫描失败：%v", err)
 	}
 	versions := phaseVersions(ctx)
@@ -458,7 +540,7 @@ func TestJobStatusReportsPendingBucketsAndCounts(t *testing.T) {
 		Version:  1,
 		Segments: []translate.TranslatedSegment{{ID: "p001-l000-s0", Text: "你好"}},
 	}
-	if err := writeDraft(ctx, &draft); err != nil {
+	if err := ctx.artifacts.WriteDraft(&draft); err != nil {
 		t.Fatalf("写入草稿失败：%v", err)
 	}
 	stamp(ctx, "draft", firstID, versions.Translate)
@@ -470,7 +552,7 @@ func TestJobStatusReportsPendingBucketsAndCounts(t *testing.T) {
 			{SegmentID: "p001-l000-s0", Kind: "accuracy", Severity: translate.SeverityMajor, Detail: "错译"},
 		},
 	}
-	if err := writeReview(ctx, &review); err != nil {
+	if err := ctx.artifacts.WriteReview(&review); err != nil {
 		t.Fatalf("写入审查失败：%v", err)
 	}
 	stamp(ctx, "review", firstID, versions.Review)
@@ -572,8 +654,14 @@ func TestUnknownOutcomePreservesDraftAndPreviewTracksReset(t *testing.T) {
 	reset := resetPhaseTool(ctx)
 	args := map[string]any{"phase": "translate"}
 	ctx.blockUnknown("c0002")
-	if _, err := toolRun(t, reset, args); toolErrorCode(t, err) != "unknown_outcome" {
-		t.Fatalf("结果未知时不能舍弃整阶段草稿：%v", err)
+	before := phaseVersions(ctx)
+	for _, phase := range []string{"prepare_source", "prepare_constraints", "translate", "repair", "review", "global_review", "publish"} {
+		if _, err := toolRun(t, reset, map[string]any{"phase": phase}); toolErrorCode(t, err) != "unknown_outcome" {
+			t.Fatalf("%s 结果未知时不能舍弃整阶段草稿：%v", phase, err)
+		}
+		if phaseVersions(ctx) != before {
+			t.Fatalf("被拒绝的重置 %s 修改了阶段版本", phase)
+		}
 	}
 	if preview, err := previewFromStore(ctx.store, id); err != nil || len(preview.Translated) != 1 {
 		t.Fatalf("其他块的草稿应仍然有效：%+v, %v", preview, err)
@@ -585,7 +673,7 @@ func TestUnknownOutcomePreservesDraftAndPreviewTracksReset(t *testing.T) {
 	if preview, err := previewFromStore(ctx.store, id); err != nil || len(preview.Translated) != 0 || len(preview.Segments) != 1 {
 		t.Fatalf("旧版本草稿不应标为已译，仍可预览原文：%+v, %v", preview, err)
 	}
-	if _, found, err := readDraft(ctx, id); err != nil || !found {
+	if _, found, err := ctx.artifacts.ReadDraft(id); err != nil || !found {
 		t.Fatalf("旧草稿文件应保留：found=%v err=%v", found, err)
 	}
 }
@@ -604,7 +692,7 @@ func TestSubmitTranslationRejectsStructureErrorsWithoutWriting(t *testing.T) {
 	if code := toolErrorCode(t, err); code != "draft_invalid" {
 		t.Fatalf("期望 draft_invalid，实际 %q", code)
 	}
-	if _, found, _ := readDraft(ctx, chunkID); found {
+	if _, found, _ := ctx.artifacts.ReadDraft(chunkID); found {
 		t.Fatal("校验失败不得写草稿")
 	}
 
@@ -655,7 +743,7 @@ func TestReviseDraftUsesFrozenConstraintsAndBoundedRounds(t *testing.T) {
 		t.Fatalf("期望 constraints_not_frozen，实际 %q", code)
 	}
 
-	if err := writeConstraints(ctx, &translate.Constraints{Version: 1, Frozen: true}); err != nil {
+	if err := ctx.artifacts.WriteConstraints(&translate.Constraints{Version: 1, Frozen: true}); err != nil {
 		t.Fatalf("写入约束失败：%v", err)
 	}
 	// 缺草稿时拒绝。
@@ -667,7 +755,7 @@ func TestReviseDraftUsesFrozenConstraintsAndBoundedRounds(t *testing.T) {
 		t.Fatalf("期望 draft_missing，实际 %q", code)
 	}
 
-	if err := writeDraft(ctx, &translate.Draft{
+	if err := ctx.artifacts.WriteDraft(&translate.Draft{
 		ChunkID:  chunkID,
 		Version:  1,
 		Segments: []translate.TranslatedSegment{{ID: "p001-l000-s0", Text: "你好"}},
@@ -690,7 +778,7 @@ func TestReviseDraftUsesFrozenConstraintsAndBoundedRounds(t *testing.T) {
 	if code := toolErrorCode(t, err); code != "revise_limit" {
 		t.Fatalf("第 5 轮应被拒绝，实际 %q", code)
 	}
-	draft, _, _ := readDraft(ctx, chunkID)
+	draft, _, _ := ctx.artifacts.ReadDraft(chunkID)
 	if draft.Version != 5 {
 		t.Fatalf("四轮修订后版本应为 5：%d", draft.Version)
 	}
@@ -700,7 +788,7 @@ func TestSubmitReviewGradingAndDraftMarkerSync(t *testing.T) {
 	ctx := newToolFixture(t)
 	chunkID, order, segments := simpleChunk("c0001", 1, "p001-l000-s0", "こんにちは")
 	seedChunk(t, ctx, chunkID, order, segments...)
-	if err := writeDraft(ctx, &translate.Draft{
+	if err := ctx.artifacts.WriteDraft(&translate.Draft{
 		ChunkID:  chunkID,
 		Version:  1,
 		Segments: []translate.TranslatedSegment{{ID: "p001-l000-s0", Text: "你好"}},
@@ -749,11 +837,11 @@ func TestSubmitReviewGradingAndDraftMarkerSync(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("needs_fix 提交应成功：%v", err)
 	}
-	review, found, _ := readReview(ctx, chunkID)
+	review, found, _ := ctx.artifacts.ReadReview(chunkID)
 	if !found || review.Verdict != translate.ReviewVerdictNeedsFix || review.DraftVersion != 1 {
 		t.Fatalf("审查记录不符：%+v", review)
 	}
-	draft, _, _ := readDraft(ctx, chunkID)
+	draft, _, _ := ctx.artifacts.ReadDraft(chunkID)
 	if draft.NeedsRepair != true || draft.Reviewed != false {
 		t.Fatalf("草稿标记未同步：%+v", draft)
 	}
@@ -767,7 +855,7 @@ func TestSubmitReviewGradingAndDraftMarkerSync(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("pass 提交应成功：%v", err)
 	}
-	draft, _, _ = readDraft(ctx, chunkID)
+	draft, _, _ = ctx.artifacts.ReadDraft(chunkID)
 	if draft.Reviewed != true || draft.NeedsRepair != false {
 		t.Fatalf("草稿标记未随结论翻转：%+v", draft)
 	}
@@ -797,7 +885,7 @@ func TestReadReviewSummaryCountsSeveritiesAndUnresolved(t *testing.T) {
 		},
 	} {
 		copied := review
-		if err := writeReview(ctx, &copied); err != nil {
+		if err := ctx.artifacts.WriteReview(&copied); err != nil {
 			t.Fatalf("写入审查失败：%v", err)
 		}
 	}

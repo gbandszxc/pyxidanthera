@@ -3,69 +3,52 @@ package translation
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/gbandszxc/pyxidanthera/internal/translate"
 )
 
-// draftPatchArg 是 `revise_draft` 的单条片段补丁。
-type draftPatchArg struct {
-	// SegmentID 是原文片段 ID。
-	SegmentID string `json:"segment_id"`
-	// Text 是替换后的译文。
-	Text string `json:"text"`
-}
-
 // applyDraftPatches 把补丁应用到既有草稿：只替换点名的片段，未点名片段原样保留。
 //
 // 不新增、删除或重排片段；版本号 +1，并清除上一版审查留下的 reviewed /
 // needs_repair 标记（新版本必须重新审查）。
-func applyDraftPatches(existing translate.Draft, patches []draftPatchArg) (translate.Draft, error) {
+func applyDraftPatches(existing translate.Draft, patches []translate.TranslatedSegment) (translate.Draft, error) {
 	if len(patches) == 0 {
 		return translate.Draft{}, toolError("invalid_args", "patches 不能为空")
 	}
-	seen := make(map[string]struct{}, len(patches))
-	replacements := make(map[string]string, len(patches))
-	known := make(map[string]struct{}, len(existing.Segments))
-	for _, segment := range existing.Segments {
-		known[segment.ID] = struct{}{}
+	// 下标 -1 表示本次已经修订。只改副本，后续补丁校验失败也不会污染旧版。
+	index := make(map[string]int, len(existing.Segments))
+	for i, s := range existing.Segments {
+		index[s.ID] = i
 	}
+	existing.Segments = slices.Clone(existing.Segments)
 	for _, patch := range patches {
-		id := strings.TrimSpace(patch.SegmentID)
+		id := strings.TrimSpace(patch.ID)
 		if id == "" {
 			return translate.Draft{}, toolError("invalid_args", "patches 的 segment_id 不能为空")
 		}
-		if _, duplicate := seen[id]; duplicate {
-			return translate.Draft{}, toolErrorWith("duplicate_segment", "patches 中存在重复 segment_id",
-				map[string]any{"segment_id": id})
+		i, ok := index[id]
+		if !ok {
+			return translate.Draft{}, toolErrorWith("unknown_segment", "patch 引用了本块草稿之外的片段", map[string]any{"segment_id": id})
 		}
-		seen[id] = struct{}{}
-		if _, exists := known[id]; !exists {
-			return translate.Draft{}, toolErrorWith("unknown_segment", "patch 引用了本块草稿之外的片段",
-				map[string]any{"segment_id": id})
+		if i < 0 {
+			return translate.Draft{}, toolErrorWith("duplicate_segment", "patches 中存在重复 segment_id", map[string]any{"segment_id": id})
 		}
 		if strings.TrimSpace(patch.Text) == "" {
-			return translate.Draft{}, toolErrorWith("empty_translation", "patch text 不能为空",
-				map[string]any{"segment_id": id})
+			return translate.Draft{}, toolErrorWith("empty_translation", "patch text 不能为空", map[string]any{"segment_id": id})
 		}
-		replacements[id] = patch.Text
+		existing.Segments[i].Text = patch.Text
+		index[id] = -1
 	}
-	segments := make([]translate.TranslatedSegment, 0, len(existing.Segments))
-	for _, segment := range existing.Segments {
-		if text, replaced := replacements[segment.ID]; replaced {
-			segments = append(segments, translate.TranslatedSegment{ID: segment.ID, Text: text})
-			continue
-		}
-		segments = append(segments, segment)
+	version, err := nextArtifactVersion(existing.Version)
+	if err != nil {
+		return translate.Draft{}, storageError(err)
 	}
-	return translate.Draft{
-		ChunkID:     existing.ChunkID,
-		Version:     existing.Version + 1,
-		Segments:    segments,
-		Usage:       existing.Usage,
-		Reviewed:    false,
-		NeedsRepair: false,
-	}, nil
+	existing.Version = version
+	existing.Reviewed = false
+	existing.NeedsRepair = false
+	return existing, nil
 }
 
 // checkReviewGrading 校验审查分级：minor 不阻塞，major / critical 才阻塞块级通过。

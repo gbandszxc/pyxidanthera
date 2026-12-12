@@ -3,13 +3,15 @@
 // `drive` 是任务级收敛点（ADR 0036）：单次运行的轮次上限只约束一轮，任务推进
 // 由本循环承担。三类续跑分开计数——无进展（idle）、零工具调用（empty）、
 // 命中单轮轮次上限（turn）；可重试的服务端失败按设置退避重试整轮，不消耗上面
-// 三类的额度。任何产物增长都重置 idle / empty 计数。
+// 三类的额度。有效产物增长重置 idle，有工具调用重置 empty。
 package translation
 
 import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 
@@ -28,6 +30,27 @@ const (
 	maxEmptyRuns = 2
 )
 
+// 只有正常结束但未完成的轮次计入空转。重置、回退和重复读状态不能抬高进度。
+type continuationGuard struct {
+	best        uint64
+	idle, empty uint32
+}
+
+func (g *continuationGuard) stop(progress uint64, empty bool) bool {
+	if progress > g.best {
+		g.best = progress
+		g.idle = 0
+	} else {
+		g.idle++
+	}
+	if empty {
+		g.empty++
+	} else {
+		g.empty = 0
+	}
+	return g.idle >= maxIdleContinuations || g.empty >= maxEmptyRuns
+}
+
 // drive 驱动一个 Job 直到终态（completed / cancelled / paused /
 // awaiting_confirmation / needs_attention）。
 func (s *TranslationService) drive(handle *JobHandle) error {
@@ -37,23 +60,20 @@ func (s *TranslationService) drive(handle *JobHandle) error {
 		s.transition(handle, agent.JobStateCancelled, "cancelled", &code)
 		return nil
 	}
-	s.transition(handle, agent.JobStateRunning, "running", nil)
-	phase := agent.PhasePrepareSource
-	if manifest, err := ctx.readManifest(); err == nil && manifest != nil {
-		phase = manifest.Phase
-	}
+	initial, counts := s.transition(handle, agent.JobStateRunning, "running", nil)
+	phase := initial.phase
 	limits := ctx.coordinatorRunLimits()
 	maxTokens, params, err := ctx.model.RequestParams(int(maxInt64(ctx.settings.TranslationAgentChunkMaxChars, 1)))
 	if err != nil {
 		return err
 	}
 	system := fmt.Sprintf("%s\n\n%s\n\n%s", agent.SystemPrompt(), agent.RolePrompt(agent.RoleMain), CoordinatorToolContract)
-	prompt := mainPrompt(ctx)
+	prompt := mainPrompt(ctx, initial, counts)
 
 	stop := ctx.control.StopSignal()
 	var carried []llm.Message
-	lastProgress := s.progressSnapshot(ctx)
-	var idleRuns, emptyRuns, turnContinuations, runIndex, providerRetries uint32
+	guard := continuationGuard{best: initial.progress}
+	var turnContinuations, runIndex, providerRetries uint32
 	var turnLimitGaveUp *uint32
 	var lastStopText string
 	retryPolicy := retryPolicy(ctx)
@@ -153,7 +173,7 @@ func (s *TranslationService) drive(handle *JobHandle) error {
 				"budget_used": ctx.budget.Snapshot().Used,
 			})
 			s.recordUsage(handle, run.Usage)
-			if trimmed := trimSpace(run.Text); trimmed != "" {
+			if trimmed := strings.TrimSpace(run.Text); trimmed != "" {
 				lastStopText = run.Text
 			}
 			if s.verifyComplete(ctx) {
@@ -161,22 +181,11 @@ func (s *TranslationService) drive(handle *JobHandle) error {
 				outcome = nil
 				break
 			}
-			progress := s.progressSnapshot(ctx)
-			if progress > lastProgress {
-				lastProgress = progress
-				idleRuns = 0
-			} else {
-				idleRuns++
-			}
-			if run.ToolCalls == 0 {
-				emptyRuns++
-			} else {
-				emptyRuns = 0
-			}
-			if idleRuns >= maxIdleContinuations || emptyRuns >= maxEmptyRuns {
+			pending := pendingState(ctx)
+			if guard.stop(pending.progress, run.ToolCalls == 0) {
 				logJob(ctx, "main", phase, "", "continuation_stopped", map[string]string{
 					"runs":  fmt.Sprint(runIndex),
-					"empty": fmt.Sprint(emptyRuns),
+					"empty": fmt.Sprint(guard.empty),
 				})
 				outcomeOK = true
 				outcome = nil
@@ -184,15 +193,15 @@ func (s *TranslationService) drive(handle *JobHandle) error {
 			}
 			logJob(ctx, "main", phase, "", "run_continue", map[string]string{
 				"runs":  fmt.Sprint(runIndex),
-				"idle":  fmt.Sprint(idleRuns),
-				"empty": fmt.Sprint(emptyRuns),
+				"idle":  fmt.Sprint(guard.idle),
+				"empty": fmt.Sprint(guard.empty),
 			})
 			// 续跑提示直接给出磁盘产物推导出的下一步动作；单纯重放主提示会让
 			// 模型重复「只读状态、不写产物」的空转模式。
 			carried = append([]llm.Message(nil), run.History...)
 			carried = append(carried, llm.Message{
 				Role: llm.RoleUser,
-				Text: continuationNudge(ctx, "上一轮回复没有产生任何新的磁盘产物", run.ToolCalls == 0),
+				Text: pending.continuationNudge(ctx, "上一轮结束时任务尚未通过完成校验", run.ToolCalls == 0),
 			})
 			continue
 		}
@@ -227,7 +236,7 @@ func (s *TranslationService) drive(handle *JobHandle) error {
 				// 下一步的指令，避免模型从头重新扫描或重译。
 				carried = append(carried, llm.Message{
 					Role: llm.RoleUser,
-					Text: continuationNudge(ctx,
+					Text: pendingState(ctx).continuationNudge(ctx,
 						"上一轮达到单轮轮次上限，已完成产物均已落盘；先调用 job_status / read_review_summary 定位下一步，不要重新扫描或重译已完成块",
 						false),
 				})
@@ -263,7 +272,7 @@ func (s *TranslationService) drive(handle *JobHandle) error {
 		// 失败轮没有可带回的历史；保留上一轮 carried，补一条带动作的提示。
 		carried = append(carried, llm.Message{
 			Role: llm.RoleUser,
-			Text: continuationNudge(ctx, "上一轮模型请求被服务端暂时拒绝，已按退避重试", false),
+			Text: pendingState(ctx).continuationNudge(ctx, "上一轮模型请求被服务端暂时拒绝，已按退避重试", false),
 		})
 	}
 
@@ -279,7 +288,7 @@ func (s *TranslationService) drive(handle *JobHandle) error {
 		code := stageCode
 		message := base
 		stepPhase := stagePhase
-		if emptyRuns >= maxEmptyRuns && excerpt != "" {
+		if guard.empty >= maxEmptyRuns && excerpt != "" {
 			code = "model_declined"
 			message = fmt.Sprintf("模型未调用工具即结束：%s", excerpt)
 			stepPhase = phase
@@ -347,50 +356,17 @@ func compactionFor(ctx *JobContext) agent.ContextCompactor {
 // incompleteStage 按磁盘产物定位卡住的阶段与用户可读原因；`None`（返回
 // incomplete）表示定位失败。块级判定与派发、续跑提示共用同一套 gate。
 func incompleteStage(ctx *JobContext) (code string, phase agent.Phase, message string) {
-	chunkIDs, err := planIDsCached(ctx)
-	if err != nil || len(chunkIDs) == 0 {
+	state, _ := scanPendingAndCounts(ctx)
+	if len(state.ChunkIDs) == 0 {
 		return "incomplete_prepare", agent.PhasePrepareSource, "原文尚未完成分块"
 	}
-	skipped := map[string]struct{}{}
-	if manifest, err := ctx.readManifest(); err == nil && manifest != nil {
-		for _, id := range manifest.SkippedChunks {
-			skipped[id] = struct{}{}
-		}
+	if n := len(state.PendingScan); n > 0 {
+		return "incomplete_scan", agent.PhasePrepareSource, fmt.Sprintf("还有 %d 个分块未完成扫描", n)
 	}
-	active := make([]string, 0, len(chunkIDs))
-	for _, chunkID := range chunkIDs {
-		if _, isSkipped := skipped[chunkID]; isSkipped {
-			continue
-		}
-		active = append(active, chunkID)
-	}
-	versions := phaseVersions(ctx)
-	scanned := 0
-	for _, chunkID := range active {
-		if readScanForProgressWith(ctx, chunkID, &versions) {
-			scanned++
-		}
-	}
-	if scanned < len(active) {
-		return "incomplete_scan", agent.PhasePrepareSource,
-			fmt.Sprintf("还有 %d 个分块未完成扫描", len(active)-scanned)
-	}
-	constraints, hasConstraints, _ := ctx.artifacts().ReadConstraints()
-	if !hasConstraints || !constraints.Frozen {
+	if !state.ConstraintsFrozen {
 		return "incomplete_constraints", agent.PhasePrepareConstraints, "术语与风格尚未冻结"
 	}
-	var pendingTranslate, pendingRework, pendingReview []string
-	for _, chunkID := range active {
-		gate := chunkGate(ctx, chunkID, &versions)
-		switch {
-		case !gate.DraftValid:
-			pendingTranslate = append(pendingTranslate, chunkID)
-		case gate.NeedsRework:
-			pendingRework = append(pendingRework, chunkID)
-		case !gate.ReviewPass:
-			pendingReview = append(pendingReview, chunkID)
-		}
-	}
+	pendingTranslate, pendingRework, pendingReview := state.PendingTranslate, state.PendingRework, state.PendingReview
 	if len(pendingTranslate) > 0 {
 		// 全部未译块都在被拒清单：继续自动派发只会重复同样的拒绝，需要用户
 		// 显式跳过后任务才能推进。
@@ -405,7 +381,7 @@ func incompleteStage(ctx *JobContext) (code string, phase agent.Phase, message s
 		if allRefused {
 			return "content_refused", agent.PhaseTranslate, fmt.Sprintf(
 				"%d 个分块当前模型无法处理（%s）：已重试仍被拒绝，可跳过这些分块后继续其余部分",
-				len(pendingTranslate), joinIDs(pendingTranslate),
+				len(pendingTranslate), strings.Join(pendingTranslate, "、"),
 			)
 		}
 		return "incomplete_translate", agent.PhaseTranslate,
@@ -430,63 +406,11 @@ func incompleteStage(ctx *JobContext) (code string, phase agent.Phase, message s
 		return "incomplete_review", agent.PhaseReview,
 			fmt.Sprintf("还有 %d 个分块未通过审查", len(pendingRework)+len(pendingReview))
 	}
-	global, hasGlobal, _ := ctx.artifacts().ReadGlobalReview()
-	if !hasGlobal || !global.Passed {
+	global, hasGlobal, _ := ctx.artifacts.ReadGlobalReview()
+	if !hasGlobal || !global.Passed || !stamped(ctx, "global_review", "global", phaseVersions(ctx).GlobalReview) {
 		return "incomplete_global_review", agent.PhaseGlobalReview, "整体复核未完成或未通过"
 	}
 	return "incomplete_publish", agent.PhasePublish, "合并或发布未完成"
-}
-
-// joinIDs 用中文顿号连接块 ID（用户可见原因里的列举格式）。
-func joinIDs(ids []string) string {
-	result := ""
-	for index, id := range ids {
-		if index > 0 {
-			result += "、"
-		}
-		result += id
-	}
-	return result
-}
-
-// progressSnapshot 是任务推进度的粗粒度快照：直接数磁盘产物（草稿、审查、冻结、
-// 发布），只用于判断「续跑是否带来进展」，不是精确度量。
-func (s *TranslationService) progressSnapshot(ctx *JobContext) uint64 {
-	chunkIDs, err := planIDsCached(ctx)
-	if err != nil {
-		return 0
-	}
-	skipped := map[string]struct{}{}
-	if manifest, err := ctx.readManifest(); err == nil && manifest != nil {
-		for _, id := range manifest.SkippedChunks {
-			skipped[id] = struct{}{}
-		}
-	}
-	versions := phaseVersions(ctx)
-	var progress uint64
-	for _, chunkID := range chunkIDs {
-		if _, isSkipped := skipped[chunkID]; isSkipped {
-			continue
-		}
-		// 扫描是 Pass 1 的主要工作量，计入进展避免扫描中途的续跑被误判无进展。
-		if readScanForProgressWith(ctx, chunkID, &versions) {
-			progress++
-		}
-		if _, found, err := readDraftForVerify(ctx, chunkID); err == nil && found {
-			progress += 4
-		}
-		if _, found, err := readReviewForVerify(ctx, chunkID); err == nil && found {
-			progress += 2
-		}
-	}
-	artifacts := ctx.artifacts()
-	if _, found, err := artifacts.ReadConstraints(); err == nil && found {
-		progress += 8
-	}
-	if _, found, err := artifacts.ReadResult(); err == nil && found {
-		progress += 16
-	}
-	return progress
 }
 
 // recordUsage 把一次运行的用量累计到 runtime 与 manifest（跨重启保留）。
@@ -498,62 +422,15 @@ func (s *TranslationService) recordUsage(handle *JobHandle, usage agent.TokenUsa
 // verifyComplete 是完成判据：全部块草稿结构校验通过 + 审查通过（版本匹配）+
 // 整体复核通过 + 合并五项通过 + 正式结果 Complete。
 func (s *TranslationService) verifyComplete(ctx *JobContext) bool {
-	chunks, err := planChunks(ctx)
-	if err != nil || len(chunks) == 0 {
+	result, found, err := ctx.artifacts.ReadResult()
+	if err != nil || !found || result.Status != translate.PublishStatusComplete || result.Unresolved != 0 ||
+		result.NovelID != ctx.scope.NovelID || result.JobID != ctx.scope.JobID || result.TargetLanguage != ctx.targetLanguage {
 		return false
 	}
-	// 用户跳过的块直接视为满足：不要求草稿 / 审查，也不参与合并校验（产物页
-	// 行中已回退原文，与 computeMerge 同一口径）。
-	skipped := map[string]struct{}{}
-	if manifest, err := ctx.readManifest(); err == nil && manifest != nil {
-		for _, id := range manifest.SkippedChunks {
-			skipped[id] = struct{}{}
-		}
-	}
-	active := make([]translate.Chunk, 0, len(chunks))
-	for _, chunk := range chunks {
-		if _, isSkipped := skipped[chunk.ID]; isSkipped {
-			continue
-		}
-		active = append(active, chunk)
-	}
-	if len(active) == 0 {
-		return false
-	}
-	drafts := make([]translate.Draft, 0, len(active))
-	reviews := make([]translate.Review, 0, len(active))
-	for _, chunk := range active {
-		draft, found, err := readDraftForVerify(ctx, chunk.ID)
-		if err != nil || !found {
-			return false
-		}
-		review, found, err := readReviewForVerify(ctx, chunk.ID)
-		if err != nil || !found {
-			return false
-		}
-		if review.DraftVersion != draft.Version || review.Verdict != translate.ReviewVerdictPass {
-			return false
-		}
-		drafts = append(drafts, draft)
-		reviews = append(reviews, review)
-	}
-	artifacts := ctx.artifacts()
-	global, found, err := artifacts.ReadGlobalReview()
-	if err != nil || !found || !global.Passed {
-		return false
-	}
-	pages := translate.MergePages(active, drafts)
-	exempt := kanaExemptTerms(ctx)
-	target := ctx.targetLanguage
-	report := translate.ValidateMergeWithPolicy(active, drafts, pages, &target, exempt)
-	if !MergeReportOK(report) {
-		return false
-	}
-	if translate.PublishStatusWithPolicy(active, drafts, reviews, &global, &target, exempt) != translate.PublishStatusComplete {
-		return false
-	}
-	result, found, err := artifacts.ReadResult()
-	return err == nil && found && result.Status == translate.PublishStatusComplete
+	// 与发布共用跳过回填、阶段版本及审查规则。旧的 complete 文件不能替代当前草稿。
+	merged, err := computeMerge(ctx)
+	return err == nil && merged.status == translate.PublishStatusComplete && stamped(ctx, "result", "result", merged.version) &&
+		maps.EqualFunc(result.Pages, merged.pages, slices.Equal[[]translate.TranslatedLine])
 }
 
 // backoffWithStop 按重试策略退避；停止令牌取消时返回 false。
@@ -571,6 +448,3 @@ func elapsedMillisOf(handle *JobHandle) uint64 {
 	}
 	return uint64(time.Since(handle.Started).Milliseconds())
 }
-
-// trimSpace 是 strings.TrimSpace 的薄包装（避免在热循环里反复取包名）。
-func trimSpace(value string) string { return strings.TrimSpace(value) }

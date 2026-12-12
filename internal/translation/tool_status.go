@@ -37,7 +37,10 @@ func resetPhaseTool(ctx *JobContext) agent.Tool {
 				return "", toolError("unknown_outcome", "部分块的请求结果未知，保留现有产物，继续处理未阻塞的块；阻塞块等待用户继续任务")
 			}
 			reason, _ := args["reason"].(string)
-			versions := resetPhaseVersions(ctx, phase)
+			versions, err := resetPhaseVersions(ctx, phase)
+			if err != nil {
+				return "", storageError(err)
+			}
 			ctx.control.NoteReset(phase, reason)
 			if phase == agent.PhasePrepareSource {
 				// 原文或切分策略变化：重新解析并按新阶段版本重建计划。
@@ -98,14 +101,18 @@ func recordResetNote(ctx *JobContext, phase agent.Phase, reason string) {
 	_ = writeJSONAt(ctx.store, resetNotesPath, notes)
 }
 
-// pendingState 是磁盘产物推导出的待办清单。
+// PendingState 是磁盘产物推导出的待办清单。
 //
 // `job_status` 与续跑提示共用同一套判定，避免模型在续跑时凭历史回忆猜测剩余
 // 工作。
 type PendingState struct {
-	ChunkIDs         []string `json:"chunk_ids"`
-	PendingScan      []string `json:"pending_scan"`
-	PendingTranslate []string `json:"pending_translate"`
+	// 续跑指令和进度与待办取自同一次扫描，内部字段不进入工具响应。
+	progress          uint64
+	phase             agent.Phase
+	constraintVersion uint64
+	ChunkIDs          []string `json:"chunk_ids"`
+	PendingScan       []string `json:"pending_scan"`
+	PendingTranslate  []string `json:"pending_translate"`
 	// PendingRework 是草稿有效但需要返工（审查 needs_fix，或草稿标了 needs_repair）。
 	PendingRework     []string `json:"pending_rework"`
 	PendingReview     []string `json:"pending_review"`
@@ -119,6 +126,20 @@ func pendingState(ctx *JobContext) PendingState {
 	return state
 }
 
+// artifactNames 是单次扫描的候选集，只用于跳过缺失文件；已有产物仍校验内容和版本戳。
+// 目录读取失败时返回 nil，回退到逐项读取，不把 I/O 错误当作空目录。
+func artifactNames(io translate.ArtifactIO, dir string) map[string]bool {
+	names, err := io.List(dir)
+	if err != nil {
+		return nil
+	}
+	set := make(map[string]bool, len(names))
+	for _, name := range names {
+		set[dir+"/"+name] = true
+	}
+	return set
+}
+
 // scanPendingAndCounts 一轮逐块扫描同时产出待办分类与计数。
 //
 // `pendingState` 与 `computeCounts` 的唯一实现：块集合取自计划缓存（不再逐块
@@ -126,27 +147,58 @@ func pendingState(ctx *JobContext) PendingState {
 // 所需结果。两个口径的判定与各自单独调用时完全一致（同一份 chunkGate）。
 func scanPendingAndCounts(ctx *JobContext) (PendingState, agent.JobCounts) {
 	versions := phaseVersions(ctx)
-	chunkIDs, err := planIDsCached(ctx)
+	chunkIDs, err := ctx.planIDs()
 	if err != nil {
 		chunkIDs = nil
 	}
-	state := PendingState{ChunkIDs: chunkIDs}
+	state := PendingState{ChunkIDs: chunkIDs, phase: agent.PhasePrepareSource}
 	manifest, manifestErr := ctx.readManifest()
 	skipped := make(map[string]struct{})
 	if manifestErr == nil && manifest != nil {
+		state.phase = manifest.Phase
 		for _, id := range manifest.SkippedChunks {
 			skipped[id] = struct{}{}
 		}
 	}
-	var translated, reviewed, needsRepair uint32
-	for _, chunkID := range state.ChunkIDs {
+	// 只在本次扫描内复用冻结约束，下一次刷新重新读取，避免跨阶段的过期缓存。
+	constraints, found, _ := ctx.artifacts.ReadConstraints()
+	state.ConstraintsFrozen = found && frozenInPhase(ctx, constraints, versions.PrepareConstraints)
+	state.Published = ctx.store != nil && ctx.store.Exists(translate.ResultPath) && stamped(ctx, "result", "result", versions.GlobalReview)
+	var exempt []string
+	if state.ConstraintsFrozen {
+		exempt = lockedKanaTerms(constraints)
+		state.progress += 8
+		state.constraintVersion = constraints.Version
+	}
+	if state.Published {
+		state.progress += 16
+	}
+	counts := agent.JobCounts{Chunks: uint32(len(chunkIDs)), Terms: uint32(len(constraints.Terms))}
+	if manifest != nil {
+		counts.Pages = manifest.Counts.Pages
+		if len(chunkIDs) == 0 {
+			counts.Chunks = manifest.Counts.Chunks
+		}
+	}
+	var scans, drafts map[string]bool
+	if len(chunkIDs) > 1 {
+		scans = artifactNames(ctx.artifacts.IO(), "preparation")
+		drafts = artifactNames(ctx.artifacts.IO(), "chunks")
+	}
+	for _, chunkID := range chunkIDs {
 		if _, isSkipped := skipped[chunkID]; isSkipped {
+			counts.Skipped++
 			continue
 		}
-		if !readScanForProgressWith(ctx, chunkID, &versions) {
+		if (scans != nil && !scans[translate.ScanPath(chunkID)]) || !readScanForProgressWith(ctx, chunkID, &versions) {
 			state.PendingScan = append(state.PendingScan, chunkID)
+		} else {
+			state.progress++
 		}
-		gate := chunkGate(ctx, chunkID, &versions)
+		var gate translate.ChunkGate
+		if drafts == nil || drafts[translate.DraftPath(chunkID)] {
+			gate = chunkGate(ctx, chunkID, &versions, exempt)
+		}
 		switch {
 		case !gate.DraftValid:
 			state.PendingTranslate = append(state.PendingTranslate, chunkID)
@@ -156,49 +208,18 @@ func scanPendingAndCounts(ctx *JobContext) (PendingState, agent.JobCounts) {
 			state.PendingReview = append(state.PendingReview, chunkID)
 		}
 		if gate.DraftValid {
-			translated++
+			counts.Translated++
+			state.progress += 4
+		}
+		if gate.ReviewCurrent {
+			state.progress += 2
 		}
 		if gate.ReviewPass {
-			reviewed++
+			counts.Reviewed++
 		}
 		if gate.NeedsRework {
-			needsRepair++
+			counts.NeedsRepair++
 		}
-	}
-	// 约束文件只解析一次，同时供「已冻结」判定与术语计数。
-	constraints, hasConstraints, constraintsErr := readConstraints(ctx)
-	_ = constraintsErr
-	state.ConstraintsFrozen = hasConstraints && constraints.Frozen
-	// 发布产物只做存在性检查：result.json 含全部页译文，全量反序列化只为了
-	// 存在性在计数热路径上过于昂贵；文件损坏的分辨留给完成判据的读路径。
-	state.Published = ctx.store != nil && ctx.store.Exists(translate.ResultPath)
-	terms := uint32(0)
-	if hasConstraints {
-		terms = uint32(len(constraints.Terms))
-	}
-	// 计划尚未落盘时保留启动时的估算块数，避免状态切换把计数清成 0。
-	plannedChunks := uint32(len(chunkIDs))
-	if plannedChunks == 0 && manifest != nil {
-		plannedChunks = manifest.Counts.Chunks
-	}
-	pages := uint32(0)
-	if manifest != nil {
-		pages = manifest.Counts.Pages
-	}
-	skippedCount := uint32(0)
-	for _, chunkID := range chunkIDs {
-		if _, isSkipped := skipped[chunkID]; isSkipped {
-			skippedCount++
-		}
-	}
-	counts := agent.JobCounts{
-		Pages:       pages,
-		Chunks:      plannedChunks,
-		Translated:  translated,
-		Reviewed:    reviewed,
-		NeedsRepair: needsRepair,
-		Terms:       terms,
-		Skipped:     skippedCount,
 	}
 	return state, counts
 }
@@ -222,7 +243,7 @@ func jobStatusTool(ctx *JobContext) agent.Tool {
 			if ctx.budget != nil {
 				budget = ctx.budget.Snapshot()
 			}
-			scope := ctx.scopeRef()
+			scope := ctx.scope
 			return toolResult(map[string]any{
 				"job_id":          scope.JobID,
 				"state":           manifest.State.String(),
@@ -236,13 +257,8 @@ func jobStatusTool(ctx *JobContext) agent.Tool {
 					"needs_repair": counts.NeedsRepair,
 					"terms":        counts.Terms,
 				},
-				"constraint_version": manifest.ConstraintVersion,
-				"budget": map[string]any{
-					"used":         budget.Used,
-					"limit":        budget.Limit,
-					"remaining":    budget.Remaining,
-					"manual_extra": budget.ManualExtra,
-				},
+				"constraint_version":    manifest.ConstraintVersion,
+				"budget":                budget,
 				"chunk_ids":             state.ChunkIDs,
 				"pending_scan":          state.PendingScan,
 				"pending_translate":     state.PendingTranslate,
@@ -257,14 +273,4 @@ func jobStatusTool(ctx *JobContext) agent.Tool {
 			})
 		},
 	}
-}
-
-// readDraftForVerify 读取单块草稿（完成判据用）。
-func readDraftForVerify(ctx *JobContext, chunkID string) (translate.Draft, bool, error) {
-	return readDraft(ctx, chunkID)
-}
-
-// readReviewForVerify 读取单块审查结论（完成判据用）。
-func readReviewForVerify(ctx *JobContext, chunkID string) (translate.Review, bool, error) {
-	return readReview(ctx, chunkID)
 }

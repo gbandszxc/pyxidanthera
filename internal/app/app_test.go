@@ -49,6 +49,43 @@ func TestLogOutputFormatAndAgentDebug(t *testing.T) {
 	}
 }
 
+// 同一文件跨进程重开后，轮转条件仍是“已有内容 + 本次 > 上限”，不能提前一字节。
+func TestLogRotationBoundaries(t *testing.T) {
+	for _, remaining := range []int64{0, 1, 3, 64, 257} {
+		for _, delta := range []int64{-1, 0, 1} {
+			n := remaining + delta
+			if n < 0 {
+				continue
+			}
+			dir := t.TempDir()
+			path := filepath.Join(dir, "app.log")
+			if err := os.WriteFile(path, nil, 0600); err != nil {
+				t.Fatal(err)
+			}
+			before := MaxLogFileSize - remaining
+			if err := os.Truncate(path, before); err != nil {
+				t.Fatal(err)
+			}
+			file, err := openRotatingFile(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			written, writeErr := file.Write(bytes.Repeat([]byte("x"), int(n)))
+			closeErr := file.Close()
+			if writeErr != nil || closeErr != nil || int64(written) != n {
+				t.Fatalf("写入 %d，%v %v", written, writeErr, closeErr)
+			}
+			want := before + n
+			if n > remaining {
+				want = n
+			}
+			if info, err := os.Stat(path); err != nil || info.Size() != want {
+				t.Fatalf("剩余 %d，追加 %d，期望大小 %d，%v", remaining, n, want, err)
+			}
+		}
+	}
+}
+
 func TestLogRotationReplacesCurrentFile(t *testing.T) {
 	dir := t.TempDir()
 	file, err := openRotatingFile(dir)

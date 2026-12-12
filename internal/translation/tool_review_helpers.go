@@ -2,12 +2,17 @@
 package translation
 
 import (
+	"fmt"
 	"log/slog"
+	"math"
 	"sort"
 	"strconv"
+	"strings"
+	"unicode/utf8"
 
 	"github.com/gbandszxc/pyxidanthera/internal/agent"
 	"github.com/gbandszxc/pyxidanthera/internal/llm"
+	"github.com/gbandszxc/pyxidanthera/internal/textutil"
 	"github.com/gbandszxc/pyxidanthera/internal/translate"
 )
 
@@ -21,36 +26,38 @@ import (
 //
 // 审查是结构化输出任务：长思考只会挤占网关常见的 8~10k 输出封顶，让
 // submit_review 因 finish_reason=Length 失败。
-func applyReviewThinking(params *map[string]any, format string, outputCap *uint64) {
-	if params == nil || *params == nil {
+func applyReviewThinking(params map[string]any, format string, outputCap *uint64) {
+	protocol, err := llm.ResolveFormat(format)
+	if err != nil {
 		return
 	}
-	object := *params
-	resolved, err := llm.ResolveFormat(format)
-	if err == nil {
-		switch resolved {
-		case llm.FormatResponses:
-			if reasoning, ok := object["reasoning"].(map[string]any); ok {
-				reasoning["effort"] = "low"
-			}
-			return
-		case llm.FormatAnthropic:
-			if thinking, ok := object["thinking"].(map[string]any); ok {
-				var cap uint64
-				if outputCap != nil {
-					cap = *outputCap
-				}
-				if cap > 1_024 {
-					budget := min(uint64(2_048), cap-1_024)
-					budget = max(budget, uint64(1_024))
-					thinking["budget_tokens"] = budget
-				}
-			}
+	key := "reasoning_effort"
+	switch protocol {
+	case llm.FormatAnthropic:
+		thinking, _ := params["thinking"].(map[string]any)
+		if thinking["type"] != "enabled" || outputCap == nil || *outputCap <= 1024 {
 			return
 		}
+		budget := max(uint64(1024), min(uint64(2048), *outputCap-1024))
+		switch old := thinking["budget_tokens"].(type) {
+		case uint64:
+			if old <= budget {
+				return
+			}
+		case float64:
+			if old <= float64(budget) {
+				return
+			}
+		}
+		thinking["budget_tokens"] = budget
+		return
+	case llm.FormatResponses:
+		params, _ = params["reasoning"].(map[string]any)
+		key = "effort"
 	}
-	// Chat Completions（默认）：顶层字段即可；协议无效时与 Rust 同归此分支。
-	object["reasoning_effort"] = "low"
+	if level, _ := params[key].(string); level == "medium" || level == "high" || level == "xhigh" {
+		params[key] = "low"
+	}
 }
 
 // splitChunk 细分一个超限块：拆成两个派生块（不超过 split_depth）。
@@ -85,7 +92,7 @@ func splitChunk(ctx *JobContext, chunkID string) ([]string, string) {
 	if int64(depth) >= maxDepth {
 		return nil, "too_large"
 	}
-	chunk, found, err := readChunk(ctx, chunkID)
+	chunk, found, err := ctx.artifacts.ReadChunk(chunkID)
 	if err != nil || !found {
 		return nil, "too_large"
 	}
@@ -94,8 +101,8 @@ func splitChunk(ctx *JobContext, chunkID string) ([]string, string) {
 		return nil, "too_large"
 	}
 	halves := [2][]translate.SourceSegment{
-		append([]translate.SourceSegment(nil), chunk.Segments[:take]...),
-		append([]translate.SourceSegment(nil), chunk.Segments[take:]...),
+		chunk.Segments[:take:take],
+		chunk.Segments[take:],
 	}
 	maxNumber := uint32(0)
 	for _, entry := range plan.Entries {
@@ -103,26 +110,25 @@ func splitChunk(ctx *JobContext, chunkID string) ([]string, string) {
 			maxNumber = number
 		}
 	}
-	contextChars := int(ctx.chunkConfig().ContextChars)
-	texts := [2]string{
-		joinSegmentTexts(halves[0]),
-		joinSegmentTexts(halves[1]),
+	if maxNumber > math.MaxUint32-2 {
+		return nil, "too_large"
 	}
+	contextChars := ctx.chunkConfig().ContextChars
 	derived := make([]string, 0, 2)
 	for position, half := range halves {
 		maxNumber++
 		id := formatChunkNumber(maxNumber)
 		prevContext := chunk.PrevContext
 		if position != 0 {
-			prevContext = tailChars(texts[0], contextChars)
+			prevContext = textutil.Tail(translate.SegmentsText(halves[0]), contextChars)
 		}
 		nextContext := chunk.NextContext
 		if position == 0 {
-			nextContext = headChars(texts[1], contextChars)
+			nextContext = textutil.Head(translate.SegmentsText(halves[1]), contextChars)
 		}
 		charCount := 0
 		for _, segment := range half {
-			charCount += len([]rune(segment.Text))
+			charCount += utf8.RuneCountInString(segment.Text)
 		}
 		derivedChunk := translate.Chunk{
 			ID:          id,
@@ -130,9 +136,9 @@ func splitChunk(ctx *JobContext, chunkID string) ([]string, string) {
 			Segments:    half,
 			PrevContext: prevContext,
 			NextContext: nextContext,
-			Chars:       uint32(min(charCount, maxUint32Value)),
+			Chars:       saturatingUint32(charCount),
 		}
-		if err := writeChunk(ctx, &derivedChunk); err != nil {
+		if err := ctx.artifacts.WriteChunk(&derivedChunk); err != nil {
 			return nil, "too_large"
 		}
 		derived = append(derived, id)
@@ -168,59 +174,20 @@ func splitChunk(ctx *JobContext, chunkID string) ([]string, string) {
 	return derived, ""
 }
 
-// maxUint32Value 是 u32 上限（字符数饱和用）。
-const maxUint32Value = int(^uint32(0))
-
-// chunkNumber 提取块 ID 的数值部分（`c0007` → 7）；非法 ID 返回 ok=false。
-func chunkNumber(chunkID string) (uint32, bool) {
-	if len(chunkID) < 2 || chunkID[0] != 'c' {
+// chunkNumber 提取块 ID 数值，拒绝空串、符号、非十进制与溢出。
+func chunkNumber(id string) (uint32, bool) {
+	digits, ok := strings.CutPrefix(id, "c")
+	if !ok {
 		return 0, false
 	}
-	var value uint64
-	for _, digit := range chunkID[1:] {
-		if digit < '0' || digit > '9' {
-			return 0, false
-		}
-		value = value*10 + uint64(digit-'0')
-		if value > uint64(^uint32(0)) {
-			return 0, false
-		}
-	}
-	return uint32(value), true
+	n, err := strconv.ParseUint(digits, 10, 32)
+	return uint32(n), err == nil
 }
 
-// formatChunkNumber 把数值格式化为块 ID（至少四位十进制，与切块命名一致）。
-func formatChunkNumber(number uint32) string {
-	digits := []byte{}
-	for value := number; value > 0; value /= 10 {
-		digits = append([]byte{byte('0' + value%10)}, digits...)
-	}
-	if len(digits) == 0 {
-		digits = []byte{'0'}
-	}
-	for len(digits) < 4 {
-		digits = append([]byte{'0'}, digits...)
-	}
-	return "c" + string(digits)
-}
+func formatChunkNumber(number uint32) string { return fmt.Sprintf("c%04d", number) }
 
 // formatUint32 把数值转为十进制文本（日志字段用）。
 func formatUint32(value uint32) string { return strconv.FormatUint(uint64(value), 10) }
-
-// joinSegmentTexts 把片段文本按行拼成窗口文本（邻接窗口来源）。
-func joinSegmentTexts(segments []translate.SourceSegment) string {
-	if len(segments) == 0 {
-		return ""
-	}
-	builder := make([]byte, 0, 64)
-	for index, segment := range segments {
-		if index > 0 {
-			builder = append(builder, '\n')
-		}
-		builder = append(builder, segment.Text...)
-	}
-	return string(builder)
-}
 
 // roleCoordinator 是协调者在诊断日志里的角色名（与 Rust `log_job` 的
 // "coordinator" 逐字一致；运行层 Role 枚举没有该取值）。
@@ -243,7 +210,7 @@ func logToolEvent(ctx *JobContext, level slog.Level, role agent.Role, phase agen
 	for _, key := range keys {
 		attrs = append(attrs, slog.String(key, fields[key]))
 	}
-	ctx.emitter.Log(level, ctx.scopeRef(), role, phase, chunk, event, attrs)
+	ctx.emitter.Log(level, ctx.scope, role, phase, chunk, event, attrs)
 }
 
 // logToolWarn 是 logToolEvent 的 warn 档快捷方式。

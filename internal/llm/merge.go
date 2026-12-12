@@ -1,6 +1,7 @@
 package llm
 
 import (
+	"math"
 	"strconv"
 	"strings"
 )
@@ -100,33 +101,37 @@ func intAt(object map[string]any, key string, fallback int) int {
 	return int(number)
 }
 
-// looseUint 宽松读取 token 计数：个别兼容服务把数字发成字符串。
-func looseUint(value any) (uint64, bool) {
-	switch typed := value.(type) {
+// asUint 只接受可表示的非负整数，避免小数截断和越界浮点转换。
+func asUint(value any) (uint64, bool) {
+	switch n := value.(type) {
 	case float64:
-		if typed < 0 {
-			return 0, false
+		if n >= 0 && n < 1<<64 && n == math.Trunc(n) {
+			return uint64(n), true
 		}
-		return uint64(typed), true
 	case int:
-		if typed < 0 {
-			return 0, false
+		if n >= 0 {
+			return uint64(n), true
 		}
-		return uint64(typed), true
 	case int64:
-		if typed < 0 {
-			return 0, false
+		if n >= 0 {
+			return uint64(n), true
 		}
-		return uint64(typed), true
+	case uint32:
+		return uint64(n), true
 	case uint64:
-		return typed, true
-	case string:
-		parsed, err := strconv.ParseUint(strings.TrimSpace(typed), 10, 64)
+		return n, true
+	}
+	return 0, false
+}
+
+// looseUint 读取用量时额外兼容把计数编码为字符串的网关。
+func looseUint(value any) (uint64, bool) {
+	if s, ok := value.(string); ok {
+		n, err := strconv.ParseUint(strings.TrimSpace(s), 10, 64)
 		if err != nil {
 			return 0, false
 		}
-		return parsed, true
-	default:
-		return 0, false
+		return n, true
 	}
+	return asUint(value)
 }

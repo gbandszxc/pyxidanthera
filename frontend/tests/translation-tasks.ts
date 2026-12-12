@@ -125,11 +125,27 @@ async function run() {
   assert(store.activeFor(1)?.preview.summary === "甲小说的摘要" && store.activeFor(2)?.preview.summary === "", "预览按 Job 隔离");
   const stale = store.activeFor(1)!.seq;
   emit(jobId(1), { state: "running", phase: "review", counts: { ...EMPTY_COUNTS, translated: 1 } });
-  // 手工注入一个更旧的 seq：应被丢弃。
-  store.ingest({ ...store.activeFor(1)!, seq: stale, phase: "translate", counts: { ...EMPTY_COUNTS, translated: 0 } } as TranslationJobEvent);
+  // 重复、乱序和迟到的事件均不得回退当前 Job，也不得改写其他小说。
+  const current = store.activeFor(1)!;
+  for (const seq of [stale, current.seq, 0, stale, current.seq]) {
+    store.ingest({ ...current, seq, phase: "translate", counts: { ...EMPTY_COUNTS, translated: 0 } } as TranslationJobEvent);
+    assert(store.activeFor(1)?.seq === current.seq && store.activeFor(1)?.phase === "review", "每个旧事件均被丢弃");
+    assert(store.activeFor(2)?.counts.translated === 0, "丢弃旧事件后其他小说的进度不变");
+  }
   await settle();
   assert(store.activeFor(1)?.counts.translated === 1, "seq 小于本地的事件被丢弃");
   assert(store.activeFor(1)?.phase === "review", "阶段不被旧事件回退");
+
+  // 相同块 ID 跨 Job 同时缓存。每次仅变更一种计数，只有相关 Job 的过期内容可以回源。
+  const reads = (id: number) => stub.calls.filter(c => c.method === "Translation.Preview" && c.args[0] === jobId(id)).length;
+  for (const field of ["terms", "translated", "reviewed", "needs_repair"] as const) {
+    for (const id of [1, 2]) await store.preview(jobId(id), "c0001");
+    const before = [reads(1), reads(2)];
+    const counts = store.activeFor(1)!.counts;
+    emit(jobId(1), { counts: { ...counts, [field]: counts[field] + 1 } });
+    for (const id of [1, 2]) await store.preview(jobId(id), "c0001");
+    assert(reads(1) === before[0] + Number(field !== "terms") && reads(2) === before[1], `预览按 Job 和内容计数失效 ${field}`);
+  }
 
   // ===== 重复启动同小说：后端合并，前端不重复计数 =====
   await store.start(novel(1, "星の帰り道"));
@@ -193,6 +209,13 @@ async function run() {
   assert(store.activeJobs.length === 0, "完成任务退出后台");
   assert(!statusButton(), "任务结束底栏入口退场");
   assert(store.jobFor(1)?.state === "completed", "终态快照保留供浮层回看");
+  for (const id of [1, 2]) {
+    const frozen = store.elapsedFor(store.jobFor(id)!);
+    for (const elapsed_ms of [12000, 90000, 130000]) {
+      emit(jobId(id), { elapsed_ms });
+      assert(store.elapsedFor(store.jobFor(id)!) === frozen, "完成或取消后的迟到计时不得继续累加");
+    }
+  }
 
   // ===== 窄窗短文案 =====
   await store.start(novel(3, "短"));

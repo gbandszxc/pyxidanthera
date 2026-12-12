@@ -26,146 +26,97 @@ type chunkResult struct {
 // goroutine，保证即使底层实体不响应 context 取消（测试注入的 Doer）也能
 // 按期返回。
 type IdleReader struct {
-	body   io.ReadCloser
-	idle   time.Duration
-	cancel context.CancelFunc
+	body      io.ReadCloser
+	idle      time.Duration
+	cancel    context.CancelFunc
+	chunks    chan chunkResult
+	stop      chan struct{}
+	closeOnce sync.Once
 
-	chunks  chan chunkResult
-	stop    chan struct{}
-	closeMu sync.Once
-
+	// 只有 Read 使用定时器和未消费的字节，Close 可并发唤醒它。
+	readMu  sync.Mutex
 	timer   *time.Timer
-	mu      sync.Mutex
 	pending []byte
 	err     error
 }
 
-// NewIdleReader 包装一个响应体；cancel 必须是该请求的取消函数。
 func NewIdleReader(body io.ReadCloser, idle time.Duration, cancel context.CancelFunc) *IdleReader {
+	if idle <= 0 {
+		idle = DefaultStreamIdleTimeout
+	}
 	reader := &IdleReader{
-		body:   body,
-		idle:   idle,
-		cancel: cancel,
-		chunks: make(chan chunkResult),
-		stop:   make(chan struct{}),
+		body: body, idle: idle, cancel: cancel,
+		chunks: make(chan chunkResult), stop: make(chan struct{}),
 	}
 	go reader.pump()
 	return reader
 }
 
 func (w *IdleReader) pump() {
-	buffer := make([]byte, 32*1024)
+	// 无缓冲交接。读方消费完 A 才会接收 B，发送 B 返回后才可覆盖 A。
+	// 一个缓冲区供读方消费，另一个供底层连接预取。
+	var buffers [2][32 * 1024]byte
+	i := 0
 	for {
-		count, err := w.body.Read(buffer)
-		if count > 0 {
-			data := make([]byte, count)
-			copy(data, buffer[:count])
-			select {
-			case w.chunks <- chunkResult{data: data}:
-			case <-w.stop:
-				return
-			}
+		select {
+		case <-w.stop:
+			return
+		default:
+		}
+		buf := buffers[i][:]
+		n, err := w.body.Read(buf)
+		if n == 0 && err == nil {
+			continue
+		}
+		select {
+		case w.chunks <- chunkResult{data: buf[:n], err: err}:
+			i ^= 1
+		case <-w.stop:
+			return
 		}
 		if err != nil {
-			select {
-			case w.chunks <- chunkResult{err: err}:
-			case <-w.stop:
-				return
-			}
 			return
 		}
 	}
 }
 
-// Read 实现 io.Reader；空闲超时后所有后续读取都返回同一错误。
+// Read 优先交付本次读取的全部字节，再返回同批错误。
 func (w *IdleReader) Read(into []byte) (int, error) {
-	w.mu.Lock()
-	if len(w.pending) > 0 {
-		count := copy(into, w.pending)
-		w.pending = w.pending[count:]
-		w.mu.Unlock()
-		return count, nil
+	w.readMu.Lock()
+	defer w.readMu.Unlock()
+	if len(into) == 0 {
+		return 0, nil
 	}
-	existing := w.err
-	w.mu.Unlock()
-	if existing != nil {
-		return 0, existing
-	}
-	if !w.armTimer() {
-		return 0, errStreamClosed
-	}
-	select {
-	case chunk := <-w.chunks:
-		w.stopTimer()
-		if chunk.err != nil {
-			w.mu.Lock()
-			w.err = chunk.err
-			w.mu.Unlock()
-			return 0, chunk.err
+	if len(w.pending) == 0 && w.err == nil {
+		if w.timer == nil {
+			w.timer = time.NewTimer(w.idle)
+		} else {
+			w.timer.Reset(w.idle)
 		}
-		if len(chunk.data) <= len(into) {
-			return copy(into, chunk.data), nil
-		}
-		count := copy(into, chunk.data)
-		w.mu.Lock()
-		w.pending = chunk.data[count:]
-		w.mu.Unlock()
-		return count, nil
-	case <-w.timer.C:
-		w.mu.Lock()
-		w.err = ErrStreamIdle
-		w.mu.Unlock()
-		w.cancel()
-		_ = w.body.Close()
-		return 0, ErrStreamIdle
-	case <-w.stop:
-		w.mu.Lock()
-		defer w.mu.Unlock()
-		if w.err != nil {
-			return 0, w.err
-		}
-		return 0, errStreamClosed
-	}
-}
-
-func (w *IdleReader) armTimer() bool {
-	select {
-	case <-w.stop:
-		return false
-	default:
-	}
-	if w.idle <= 0 {
-		w.idle = DefaultStreamIdleTimeout
-	}
-	if w.timer == nil {
-		w.timer = time.NewTimer(w.idle)
-		return true
-	}
-	if !w.timer.Stop() {
+		defer w.timer.Stop()
 		select {
+		case chunk := <-w.chunks:
+			w.pending, w.err = chunk.data, chunk.err
 		case <-w.timer.C:
-		default:
+			w.err = ErrStreamIdle
+			_ = w.Close()
+		case <-w.stop:
+			w.err = errStreamClosed
 		}
 	}
-	w.timer.Reset(w.idle)
-	return true
-}
-
-func (w *IdleReader) stopTimer() {
-	if w.timer != nil && !w.timer.Stop() {
-		select {
-		case <-w.timer.C:
-		default:
-		}
+	if len(w.pending) == 0 {
+		return 0, w.err
 	}
+	n := copy(into, w.pending)
+	w.pending = w.pending[n:]
+	return n, nil
 }
 
-// Close 关闭底层响应体并取消请求上下文；可重复调用。
+// Close 关闭底层响应体并取消请求上下文，超时和主动关闭共用一次释放。
 func (w *IdleReader) Close() error {
 	var err error
-	w.closeMu.Do(func() {
+	w.closeOnce.Do(func() {
 		close(w.stop)
-		w.stopTimer()
 		w.cancel()
 		err = w.body.Close()
 	})

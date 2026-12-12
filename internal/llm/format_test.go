@@ -31,6 +31,21 @@ func TestCompletionEndpointDerivation(t *testing.T) {
 	}
 }
 
+func TestSessionHeaderDependsOnlyOnHost(t *testing.T) {
+	for _, host := range []string{"opencode.ai", "API.OpenCode.example", "example.invalid", "localhost"} {
+		for _, tail := range []string{"/", ":443/v1/", "/opencode?q=opencode.ai", "/v1#opencode"} {
+			for _, seed := range []string{"", "任务", "42", "43"} {
+				id := SessionID(seed)
+				name, value, ok := SessionHeaderFor("https://"+host+tail, id)
+				want := host == "opencode.ai" || host == "API.OpenCode.example"
+				if ok != want || ok && (name != OpenCodeSessionHeader || value != SessionID(seed)) || !ok && (name != "" || value != "") {
+					t.Fatalf("会话头不符合主机匹配条件，host=%s", host)
+				}
+			}
+		}
+	}
+}
+
 func TestCompletionEndpointRejectsUnsafeURLs(t *testing.T) {
 	for _, base := range []string{
 		"http://example.com/v1",

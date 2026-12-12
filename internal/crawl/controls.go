@@ -1,9 +1,6 @@
 // controls.go 实现单个抓取任务的运行控制句柄：暂停闸门与取消标志。
 //
-// 语义对齐 Rust `core/task_manager.rs` 的 `TaskControls`：
-//   - 暂停闸门用「关闭即放行」的 channel 表达（watch<bool> 的等价物）；写入
-//     暂停状态时无条件生效，不会因爬虫尚未开始等待而丢失暂停请求；
-//   - 取消同时解除暂停，正在下载的当前项会下完再退出循环。
+// 暂停请求即使先于等待者到达也会生效。取消时解除暂停，正在下载的当前项会下完再退出。
 package crawl
 
 import (
@@ -15,56 +12,75 @@ import (
 
 // TaskControls 是爬虫循环与 TaskManager 共享的运行控制句柄。
 //
-// 零值不可用；用 NewTaskControls 构造。
+// 零值表示未暂停、未取消。
 type TaskControls struct {
 	mu        sync.Mutex
-	paused    bool
-	wake      chan struct{} // 恢复时关闭；每次重新暂停换新 channel
+	wake      chan struct{} // nil 表示放行，暂停期间等待该通道关闭。
 	cancelled atomic.Bool
+	finished  bool // 收尾开始后，迟到的控制命令不得覆盖终态。
 }
 
 // NewTaskControls 返回未暂停、未取消的控制句柄。
 func NewTaskControls() *TaskControls {
-	return &TaskControls{wake: make(chan struct{})}
+	return &TaskControls{}
 }
 
-// SetPaused 设置暂停状态：true 时后续 WaitIfPaused 阻塞，false 时唤醒全部等待者。
+// SetPaused 设置暂停状态。取消后不再接受迟到的暂停请求。
 func (c *TaskControls) SetPaused(paused bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if paused == c.paused {
-		return
+	c.setPausedLocked(paused)
+}
+
+func (c *TaskControls) setPausedLocked(paused bool) {
+	if paused && !c.finished && !c.cancelled.Load() {
+		if c.wake == nil {
+			c.wake = make(chan struct{})
+		}
+	} else {
+		c.resumeLocked()
 	}
-	if paused {
-		c.paused = true
-		c.wake = make(chan struct{})
-		return
+}
+
+func (c *TaskControls) resumeLocked() {
+	if c.wake != nil {
+		close(c.wake)
+		c.wake = nil
 	}
-	c.paused = false
-	close(c.wake)
+}
+
+func (c *TaskControls) pauseSignal() <-chan struct{} {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.wake
 }
 
 // IsPaused 报告当前是否暂停。
-func (c *TaskControls) IsPaused() bool {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.paused
-}
+func (c *TaskControls) IsPaused() bool { return c.pauseSignal() != nil }
 
 // Cancel 置取消标志并解除暂停（正在下载的当前项会下完再退出）。
 func (c *TaskControls) Cancel() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.cancelLocked()
+}
+
+func (c *TaskControls) cancelLocked() {
+	c.resumeLocked()
 	c.cancelled.Store(true)
-	c.SetPaused(false)
+}
+
+func (c *TaskControls) finish() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.finished = true
+	c.resumeLocked()
 }
 
 // IsCancelled 报告是否已请求取消。
 func (c *TaskControls) IsCancelled() bool {
 	return c.cancelled.Load()
 }
-
-// waitObserved 是测试接缝：每次进入等待前调用，供回归用例确认等待者已
-// 取得当前 wake 通道（生产为 nil）。
-var waitObserved func()
 
 // WaitIfPaused 阻塞到解除暂停（或 ctx 结束），返回本次挂起时长；
 // 未暂停时立即返回 0。挂起时长用于从超时判定中剔除暂停时间。
@@ -73,30 +89,18 @@ var waitObserved func()
 // 等待者会在新暂停已生效后放行，主循环多抓一项（Rust wait_if_paused 的
 // loop + changed() 语义即「醒来复检」）。
 func (c *TaskControls) WaitIfPaused(ctx context.Context) time.Duration {
-	c.mu.Lock()
-	if !c.paused {
-		c.mu.Unlock()
+	wake := c.pauseSignal()
+	if wake == nil {
 		return 0
 	}
-	c.mu.Unlock()
-
 	start := time.Now()
-	for {
-		c.mu.Lock()
-		if !c.paused {
-			c.mu.Unlock()
-			return time.Since(start)
-		}
-		wake := c.wake
-		c.mu.Unlock()
-
-		if waitObserved != nil {
-			waitObserved()
-		}
+	for wake != nil {
 		select {
 		case <-wake:
+			wake = c.pauseSignal()
 		case <-ctx.Done():
 			return time.Since(start)
 		}
 	}
+	return time.Since(start)
 }

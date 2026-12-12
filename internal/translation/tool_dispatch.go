@@ -11,14 +11,12 @@ package translation
 import (
 	"context"
 	"fmt"
-	"sort"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
-
-	"golang.org/x/sync/errgroup"
 
 	"github.com/gbandszxc/pyxidanthera/internal/agent"
 	"github.com/gbandszxc/pyxidanthera/internal/llm"
@@ -182,20 +180,24 @@ func dispatchImpl(_ context.Context, ctx *JobContext, kind DispatchKind, ids []s
 		return "", toolErrorWith("unknown_chunk", "分块不在当前计划中，未执行任何派发",
 			map[string]any{"unknown": unknown})
 	}
-	constraints, hasConstraints, err := readConstraints(ctx)
+	constraints, hasConstraints, err := ctx.artifacts.ReadConstraints()
 	if err != nil {
 		return "", toolError("storage", err.Error())
 	}
-	if kind == DispatchTranslate && (!hasConstraints || !constraints.Frozen) {
+	versions := phaseVersions(ctx)
+	if versions.PrepareConstraints == 0 {
+		return "", storageError(errPhaseVersions)
+	}
+	frozen := hasConstraints && frozenInPhase(ctx, constraints, versions.PrepareConstraints)
+	if kind == DispatchTranslate && !frozen {
 		return "", toolError("constraints_not_frozen", "必须先调用 freeze_constraints 冻结术语与风格")
 	}
-	if kind == DispatchScan && hasConstraints && constraints.Frozen {
+	if kind == DispatchScan && frozen {
 		// 约束已冻结后再派发扫描只会覆盖冻结依据：重扫必须走 reset_phase
 		// （prepare_constraints 版本递增使旧 stamp 失效），而不是直接覆盖。
 		return "", toolError("constraints_already_frozen",
 			"术语与风格已冻结；需要重扫时先调用 reset_phase(prepare_constraints)")
 	}
-	versions := phaseVersions(ctx)
 	planned, outcomes, reworkUsed, reworkCap, reworkExhausted, err := planDispatch(ctx, kind, ids, &versions)
 	if err != nil {
 		return "", err
@@ -203,33 +205,25 @@ func dispatchImpl(_ context.Context, ctx *JobContext, kind DispatchKind, ids []s
 	if len(planned) > 0 {
 		// 子任务并发由调度器统一约束（novel 闸 + 全局自适应闸，ADR 0050）：
 		// 这里直接并发派发全部规划块，模型请求粒度在模型许可上排队。
-		var (
-			group   errgroup.Group
-			mu      sync.Mutex
-			results = make([]ChunkOutcome, 0, len(planned))
-		)
-		for _, id := range planned {
-			group.Go(func() error {
-				var chunkOutcomes []ChunkOutcome
-				// 结果未知且不自动重放的块：直接返回，避免续跑时反复重发同一请求。
+		// 失败由每块结果表达，不能取消同批其他块。每个 goroutine 只写自己的槽，
+		// Wait 返回后再合并（一次细分可能返回多个结果），无需竞争同一把锁。
+		var group sync.WaitGroup
+		results := make([][]ChunkOutcome, len(planned))
+		for i, id := range planned {
+			group.Go(func() {
 				if ctx.isUnknownBlocked(id) {
-					chunkOutcomes = []ChunkOutcome{failedOutcome(id, "unknown_outcome",
-						"上次请求结果未知，未自动重放；手动恢复任务后可重试")}
-				} else {
-					chunkOutcomes = dispatchOne(ctx, kind, id)
+					results[i] = []ChunkOutcome{failedOutcome(id, "unknown_outcome", "上次请求结果未知，未自动重放；手动恢复任务后可重试")}
+					return
 				}
-				mu.Lock()
-				results = append(results, chunkOutcomes...)
-				mu.Unlock()
-				// 块级失败从不作为 errgroup 错误返回：整批结果由 outcomes 汇总，
-				// 只有全局性错误（permanent / budget_exhausted）才让整批 fatal。
-				return nil
+				results[i] = dispatchOne(ctx, kind, id)
 			})
 		}
-		_ = group.Wait()
-		outcomes = append(outcomes, results...)
+		group.Wait()
+		for _, batch := range results {
+			outcomes = append(outcomes, batch...)
+		}
 	}
-	sort.SliceStable(outcomes, func(i, j int) bool { return outcomes[i].ChunkID < outcomes[j].ChunkID })
+	slices.SortStableFunc(outcomes, func(a, b ChunkOutcome) int { return strings.Compare(a.ChunkID, b.ChunkID) })
 	// 只记录块 ID / 计数 / 预算，不含原文、译文。
 	affected := make([]string, 0, len(outcomes))
 	for _, outcome := range outcomes {
@@ -286,23 +280,11 @@ func planDispatch(ctx *JobContext, kind DispatchKind, ids []string, versions *Ph
 	ids = dedupStrings(ids)
 	// 用户跳过的块来自 manifest（同步读取）：派发规划在请求模型之前短路，
 	// manifest 读取失败按「无跳过清单」处理，让块走正常派发判定。
-	skipped := map[string]struct{}{}
-	if manifest, readErr := ctx.readManifest(); readErr == nil {
-		for _, id := range manifest.SkippedChunks {
-			skipped[id] = struct{}{}
-		}
-	}
+	skipped := skippedChunkSet(ctx)
 	reworkCap = reworkLimit(ctx)
-	exempt := kanaExemptTerms(ctx)
-	reworkSet := map[string]struct{}{}
+	var exempt []string
 	if kind == DispatchTranslate {
-		targets, targetsErr := reworkTargets(ctx, versions, ids)
-		if targetsErr != nil {
-			return nil, nil, nil, 0, nil, targetsErr
-		}
-		for _, id := range targets {
-			reworkSet[id] = struct{}{}
-		}
+		exempt = kanaExemptTerms(ctx)
 	}
 	for _, id := range ids {
 		// 派发短路（Translate / Review 两种派发都适用）：用户跳过 / 模型拒绝
@@ -316,7 +298,7 @@ func planDispatch(ctx *JobContext, kind DispatchKind, ids []string, versions *Ph
 				"该块此前被模型拒绝（content_refused），不再自动重派"))
 			continue
 		}
-		chunk, found, readErr := readChunk(ctx, id)
+		chunk, found, readErr := ctx.artifacts.ReadChunk(id)
 		if readErr != nil {
 			return nil, nil, nil, 0, nil, toolError("storage", readErr.Error())
 		}
@@ -324,33 +306,39 @@ func planDispatch(ctx *JobContext, kind DispatchKind, ids []string, versions *Ph
 			outcomes = append(outcomes, failedOutcome(id, "failed", "分块缺失"))
 			continue
 		}
-		draft, hasDraft, draftErr := readDraft(ctx, id)
+		if kind == DispatchScan {
+			// 复用 freeze 的同款口径：scan 产物存在且带当前
+			// prepare_constraints 版本戳才算有效（reset_phase 递增版本即
+			// 全量失效，re-scan 由此接管）。
+			_, scanFound, scanErr := ctx.artifacts.ReadScan(id)
+			if scanErr != nil {
+				return nil, nil, nil, 0, nil, toolError("storage", scanErr.Error())
+			}
+			if scanFound && stamped(ctx, "scan", id, versions.PrepareConstraints) {
+				outcomes = append(outcomes, okOutcome(id, agent.TokenUsage{}, 0, true))
+				continue
+			}
+			planned = append(planned, id)
+			continue
+		}
+		draft, hasDraft, draftErr := ctx.artifacts.ReadDraft(id)
 		if draftErr != nil {
 			return nil, nil, nil, 0, nil, toolError("storage", draftErr.Error())
 		}
-		review, hasReview, reviewErr := readReview(ctx, id)
+		review, hasReview, reviewErr := ctx.artifacts.ReadReview(id)
 		if reviewErr != nil {
 			return nil, nil, nil, 0, nil, toolError("storage", reviewErr.Error())
 		}
-		draftPtr := draftOrNil(draft, hasDraft)
-		draftValid := hasDraft && stamped(ctx, "draft", id, versions.Translate) &&
-			len(translate.ValidateDraftWithPolicy(&chunk, draftPtr, &ctx.targetLanguage, exempt)) == 0
-		reviewValid := hasReview && stamped(ctx, "review", id, versions.Review) &&
-			draftPtr != nil && review.DraftVersion == draft.Version
+		reviewValid := hasReview && hasDraft && review.DraftVersion == draft.Version && stamped(ctx, "review", id, versions.Review)
 		switch kind {
 		case DispatchTranslate:
-			needs := !draftValid ||
-				(draftPtr != nil && draft.NeedsRepair) ||
-				(reviewValid && review.Verdict == translate.ReviewVerdictNeedsFix)
-			if !needs {
-				var usage agent.TokenUsage
-				if draftPtr != nil {
-					usage = agentUsage(draft.Usage)
-				}
-				outcomes = append(outcomes, okOutcome(id, usage, 0, true))
+			gate := translate.GateFrom(&chunk, optionalArtifact(draft, hasDraft), hasDraft && stamped(ctx, "draft", id, versions.Translate),
+				optionalArtifact(review, hasReview), reviewValid, &ctx.targetLanguage, exempt)
+			if gate.DraftValid && !gate.NeedsRework {
+				outcomes = append(outcomes, okOutcome(id, agentUsage(draft.Usage), 0, true))
 				continue
 			}
-			_, isRework := reworkSet[id]
+			isRework := gate.NeedsRework
 			if isRework && !ctx.control.TryReserveRework(id, reworkCap) {
 				reworkExhausted = append(reworkExhausted, id)
 				outcomes = append(outcomes, failedOutcome(id, "rework_limit",
@@ -367,74 +355,32 @@ func planDispatch(ctx *JobContext, kind DispatchKind, ids []string, versions *Ph
 				continue
 			}
 			planned = append(planned, id)
-		case DispatchScan:
-			// 复用 freeze 的同款口径：scan 产物存在且带当前
-			// prepare_constraints 版本戳才算有效（reset_phase 递增版本即
-			// 全量失效，re-scan 由此接管）。
-			_, scanFound, scanErr := readScan(ctx, id)
-			if scanErr != nil {
-				return nil, nil, nil, 0, nil, toolError("storage", scanErr.Error())
-			}
-			if scanFound && stamped(ctx, "scan", id, versions.PrepareConstraints) {
-				outcomes = append(outcomes, okOutcome(id, agent.TokenUsage{}, 0, true))
-				continue
-			}
-			planned = append(planned, id)
 		}
 	}
 	return planned, outcomes, reworkUsed, reworkCap, reworkExhausted, nil
 }
 
-// draftOrNil 把「存在标记」转换为指针；不存在返回 nil（Rust `Option<&Draft>`）。
-func draftOrNil(draft translate.Draft, found bool) *translate.Draft {
+// optionalArtifact 把产物读取结果转换为可选值。
+func optionalArtifact[T any](value T, found bool) *T {
 	if !found {
 		return nil
 	}
-	return &draft
+	return &value
 }
 
-// reviewOrNil 把「存在标记」转换为指针；不存在返回 nil。
-func reviewOrNil(review translate.Review, found bool) *translate.Review {
-	if !found {
-		return nil
+// chunkGate 供状态扫描调用。无本阶段草稿的块无需读取原文或审查。
+func chunkGate(ctx *JobContext, id string, versions *PhaseVersions, exempt []string) translate.ChunkGate {
+	draft, found, err := ctx.artifacts.ReadDraft(id)
+	if err != nil || !found || !stamped(ctx, "draft", id, versions.Translate) {
+		return translate.ChunkGate{}
 	}
-	return &review
-}
-
-// ChunkGate 是单块完成度判定（与 `translate.GateFrom` 同型，供本包其它单元
-// 与测试直接引用）。
-type ChunkGate = translate.ChunkGate
-
-// chunkGate 读取磁盘产物并计算单块完成度判定。
-func chunkGate(ctx *JobContext, chunkID string, versions *PhaseVersions) ChunkGate {
-	chunk, hasChunk, _ := readChunk(ctx, chunkID)
-	draft, hasDraft, _ := readDraft(ctx, chunkID)
-	review, hasReview, _ := readReview(ctx, chunkID)
-	exempt := kanaExemptTerms(ctx)
-	var chunkPtr *translate.Chunk
-	if hasChunk {
-		chunkPtr = &chunk
+	chunk, found, err := ctx.artifacts.ReadChunk(id)
+	if err != nil || !found {
+		return translate.ChunkGate{}
 	}
-	return translate.GateFrom(
-		chunkPtr,
-		draftOrNil(draft, hasDraft),
-		hasDraft && stamped(ctx, "draft", chunkID, versions.Translate),
-		reviewOrNil(review, hasReview),
-		hasReview && stamped(ctx, "review", chunkID, versions.Review),
-		&ctx.targetLanguage,
-		exempt,
-	)
-}
-
-// reworkTargets 返回需要返工的块（与 `chunkGate.needs_rework` 同一口径）。
-func reworkTargets(ctx *JobContext, versions *PhaseVersions, ids []string) ([]string, error) {
-	targets := make([]string, 0, len(ids))
-	for _, id := range ids {
-		if chunkGate(ctx, id, versions).NeedsRework {
-			targets = append(targets, id)
-		}
-	}
-	return targets, nil
+	review, hasReview, _ := ctx.artifacts.ReadReview(id)
+	return translate.GateFrom(&chunk, &draft, true, optionalArtifact(review, hasReview),
+		hasReview && stamped(ctx, "review", id, versions.Review), &ctx.targetLanguage, exempt)
 }
 
 // reworkLimit 返回每块允许的返工轮次（设置值，钳制到 0~5）。
@@ -459,7 +405,7 @@ func dispatchOne(ctx *JobContext, kind DispatchKind, chunkID string) []ChunkOutc
 		}
 		started := time.Now()
 		chunkChars := uint32(0)
-		if chunk, found, err := readChunk(ctx, chunkID); err == nil && found {
+		if chunk, found, err := ctx.artifacts.ReadChunk(chunkID); err == nil && found {
 			chunkChars = chunk.Chars
 		}
 		var result agent.TokenUsage
@@ -487,7 +433,7 @@ func dispatchOne(ctx *JobContext, kind DispatchKind, chunkID string) []ChunkOutc
 			})
 			_ = ctx.touchCheckpoint(kind.phase())
 			issueCount := uint32(0)
-			if review, found, err := readReview(ctx, chunkID); err == nil && found {
+			if review, found, err := ctx.artifacts.ReadReview(chunkID); err == nil && found {
 				issueCount = uint32(len(review.Issues))
 			}
 			return []ChunkOutcome{okOutcome(chunkID, result, issueCount, false)}
@@ -788,48 +734,11 @@ func chunkCurrentWork(chunk *translate.Chunk, role agent.Role) agent.CurrentWork
 // accumulateUsage 把一次子运行的用量累加到任务预算与 manifest 快照。
 func accumulateUsage(ctx *JobContext, usage agent.TokenUsage) {
 	ctx.addUsage(usage)
-	snapshot := ctx.budget.Snapshot()
-	_ = ctx.updateManifest(func(manifest *agent.Manifest) {
-		manifest.Usage.Add(usage)
-		manifest.Attempts.ModelCalls = snapshot.Used
-		manifest.Attempts.ManualExtra = snapshot.ManualExtra
-	})
-}
-
-// childCancel 返回子运行使用的统一取消令牌（父任务取消即传播）。
-func childCancel(ctx *JobContext) agent.CancelToken {
-	return ctx.control.CancelToken().Child()
-}
-
-// plannedChunkCount 返回计划中的块数（包括细分后的派生块）。
-func plannedChunkCount(ctx *JobContext) int {
-	chunks, err := planChunks(ctx)
-	if err != nil {
-		return 0
-	}
-	return len(chunks)
-}
-
-// mergeReport 读取合并报告（测试 / 诊断用）。
-func mergeReport(ctx *JobContext) (translate.MergeReport, bool) {
-	report, found, err := ctx.artifacts().ReadMergeReport()
-	if err != nil {
-		return translate.MergeReport{}, false
-	}
-	return report, found
+	_ = ctx.updateManifest(func(m *agent.Manifest) { m.Usage.Add(usage) })
 }
 
 // computeCounts 重算任务计数：待办分类与计数共享同一轮逐块判定。
 func computeCounts(ctx *JobContext) agent.JobCounts {
 	_, counts := scanPendingAndCounts(ctx)
 	return counts
-}
-
-// allChunkIDs 返回已落盘的全部块 ID。
-func allChunkIDs(ctx *JobContext) []string {
-	ids, err := listChunks(ctx)
-	if err != nil {
-		return nil
-	}
-	return ids
 }

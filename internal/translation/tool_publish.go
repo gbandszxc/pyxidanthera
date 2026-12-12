@@ -26,18 +26,7 @@ func publishImpl(ctx *JobContext) (string, error) {
 	if err != nil {
 		return "", toolError("publish_failed", err.Error())
 	}
-	versions := phaseVersions(ctx)
-	complete := outcome.status == translate.PublishStatusComplete && MergeReportOK(outcome.report)
-	status := outcome.status
-	if complete {
-		status = translate.PublishStatusComplete
-	}
-	unresolved := outcome.unresolved
-	if complete {
-		unresolved = 0
-	} else if unresolved < 1 {
-		unresolved = 1
-	}
+	complete := outcome.status == translate.PublishStatusComplete
 	if complete {
 		markdown, err := renderMarkdownForPublish(ctx, outcome.pages)
 		if err != nil {
@@ -50,19 +39,9 @@ func publishImpl(ctx *JobContext) (string, error) {
 			return "", toolError("storage", err.Error())
 		}
 	}
-	scope := ctx.scopeRef()
-	result := translate.TranslationResult{
-		NovelID:        scope.NovelID,
-		JobID:          scope.JobID,
-		TargetLanguage: ctx.targetLanguage,
-		Pages:          outcome.pages,
-		Status:         status,
-		Unresolved:     unresolved,
-	}
-	if err := writeResult(ctx, &result); err != nil {
+	if err := outcome.writeResult(ctx); err != nil {
 		return "", storageError(err)
 	}
-	stamp(ctx, "result", "result", versions.GlobalReview)
 	if complete {
 		_ = ctx.touchCheckpoint(agent.PhasePublish)
 		_ = ctx.updateManifest(func(manifest *agent.Manifest) {
@@ -73,7 +52,7 @@ func publishImpl(ctx *JobContext) (string, error) {
 	_ = ctx.refreshCounts()
 	return toolResult(map[string]any{
 		"published":  complete,
-		"status":     publishStatusStr(status),
-		"unresolved": unresolved,
+		"status":     publishStatusStr(outcome.status),
+		"unresolved": outcome.unresolved,
 	})
 }

@@ -471,7 +471,7 @@ func TestMergePagesConcatenatesSameLineSegments(t *testing.T) {
 	}
 }
 
-func TestMergePagesOrdersChunksByOrderThenID(t *testing.T) {
+func TestMergePagesOrdersLinesAcrossUnorderedChunks(t *testing.T) {
 	// 后一块先出现在入参里；同一行由两块共享同一页不同行时仍应升序。
 	later := Chunk{ID: "c0002", Order: 2, Segments: []SourceSegment{
 		validationSegment("p001-l001-s0", "二", SegmentKindText),
@@ -486,6 +486,16 @@ func TestMergePagesOrdersChunksByOrderThenID(t *testing.T) {
 	want := map[uint32][]TranslatedLine{1: {{Line: 0, Text: "甲"}, {Line: 1, Text: "乙"}}}
 	if !reflect.DeepEqual(pages, want) {
 		t.Fatalf("块顺序 / 行序不对：%+v", pages)
+	}
+}
+
+func TestMergeCannotLoseUnprojectableSegments(t *testing.T) {
+	for _, id := range []string{"", "p001-l0", "p001-l000-sx", "p4294967296-l0-s0"} {
+		chunks := []Chunk{{ID: "c0001", Segments: []SourceSegment{validationSegment(id, "原文", SegmentKindText)}}}
+		drafts := []Draft{{ChunkID: "c0001", Segments: []TranslatedSegment{{ID: id, Text: "译文"}}}}
+		if report := ValidateMerge(chunks, drafts, MergePages(chunks, drafts)); report.CoverageOK {
+			t.Errorf("片段 %q 没有可投影的页行，不能算作完整覆盖", id)
+		}
 	}
 }
 

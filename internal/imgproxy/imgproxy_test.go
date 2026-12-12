@@ -3,6 +3,7 @@ package imgproxy
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -335,6 +336,47 @@ func TestCoalesceCancelledWaiterDoesNotCancelSharedFetch(t *testing.T) {
 		defer p.inflightMu.Unlock()
 		return cdn.hits.Load() == 1 && len(p.inflight) == 0
 	}, "共享下载完成")
+}
+
+func TestClientPublication(t *testing.T) {
+	for _, callers := range []int{1, 2, 16, 64} {
+		for _, mode := range []string{"success", "failure", "injected"} {
+			want := new(pixiv.Client)
+			p := New()
+			if mode == "injected" {
+				p = New(WithClient(want))
+			}
+			var builds atomic.Int32
+			failure := errors.New("fixture")
+			p.newClient = func() (*pixiv.Client, error) {
+				builds.Add(1)
+				if mode == "failure" {
+					return nil, failure
+				}
+				return want, nil
+			}
+			start := make(chan struct{})
+			var wg sync.WaitGroup
+			for range callers {
+				wg.Go(func() {
+					<-start
+					got, err := p.httpClient()
+					if mode == "failure" {
+						if got != nil || !errors.Is(err, failure) {
+							t.Error("构造错误未共享")
+						}
+					} else if got != want || err != nil {
+						t.Error("并发获得了不同客户端")
+					}
+				})
+			}
+			close(start)
+			wg.Wait()
+			if builds.Load() != 1 && mode != "injected" || builds.Load() != 0 && mode == "injected" {
+				t.Fatalf("%s/%d 次调用，构造 %d 次", mode, callers, builds.Load())
+			}
+		}
+	}
 }
 
 func TestLazyClientInitializedOnceUnderConcurrency(t *testing.T) {

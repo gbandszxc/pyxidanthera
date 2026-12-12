@@ -1,6 +1,7 @@
 package translation
 
 import (
+	"encoding/json/v2"
 	"strings"
 	"testing"
 
@@ -23,7 +24,7 @@ func toolErrorPayload(t *testing.T, err error) map[string]any {
 		t.Fatalf("期望结构化工具错误，实际 %T: %v", err, err)
 	}
 	var payload map[string]any
-	if err := unmarshalJSON(toolErr.Payload(), &payload); err != nil {
+	if err := json.Unmarshal([]byte(toolErr.Payload()), &payload); err != nil {
 		t.Fatalf("错误载荷应是 JSON: %v", err)
 	}
 	return payload
@@ -142,7 +143,7 @@ func TestRelevantTermsFiltersBySourceTextAndCaps(t *testing.T) {
 // 协调者靠它判断哪块还缺扫描 / 翻译 / 审查，字段缺失会让决策失真。
 func TestChunkSummaryReportsArtifactState(t *testing.T) {
 	ctx := newReadFixture(t)
-	artifacts := ctx.artifacts()
+	artifacts := ctx.artifacts
 
 	chunk := translate.Chunk{
 		ID:    "c0001",
@@ -225,7 +226,7 @@ func TestChunkSummaryReportsArtifactState(t *testing.T) {
 // 连全文都读不下与只有带上下文才读不下必须给出不同提示，前者交给派发层细分。
 func TestReadChunkPayloadSeparatesTooLargeCases(t *testing.T) {
 	ctx := newReadFixture(t)
-	artifacts := ctx.artifacts()
+	artifacts := ctx.artifacts
 
 	oversized := translate.Chunk{
 		ID:    "c0001",
@@ -316,7 +317,7 @@ func TestReadChunkPayloadSeparatesTooLargeCases(t *testing.T) {
 // 约束经工具结果进入会话，include_context=false 时不带邻接上下文。
 func TestReadChunkPayloadCarriesConstraintsAndHidesContext(t *testing.T) {
 	ctx := newReadFixture(t)
-	artifacts := ctx.artifacts()
+	artifacts := ctx.artifacts
 	chunk := translate.Chunk{
 		ID:          "c0001",
 		Order:       1,
@@ -335,7 +336,7 @@ func TestReadChunkPayloadCarriesConstraintsAndHidesContext(t *testing.T) {
 		t.Fatalf("读取成功: %v", err)
 	}
 	var payload map[string]any
-	if err := unmarshalJSON(text, &payload); err != nil {
+	if err := json.Unmarshal([]byte(text), &payload); err != nil {
 		t.Fatalf("载荷应是 JSON: %v", err)
 	}
 	if terms, ok := payload["terms"].([]any); !ok || len(terms) != 0 {
@@ -363,7 +364,7 @@ func TestReadChunkPayloadCarriesConstraintsAndHidesContext(t *testing.T) {
 		t.Fatalf("读取成功: %v", err)
 	}
 	payload = map[string]any{}
-	if err := unmarshalJSON(text, &payload); err != nil {
+	if err := json.Unmarshal([]byte(text), &payload); err != nil {
 		t.Fatalf("载荷应是 JSON: %v", err)
 	}
 	contextPayload, _ = payload["context"].(map[string]any)
@@ -389,7 +390,7 @@ func TestReadChunkPayloadCarriesConstraintsAndHidesContext(t *testing.T) {
 		t.Fatalf("读取成功: %v", err)
 	}
 	payload = map[string]any{}
-	if err := unmarshalJSON(text, &payload); err != nil {
+	if err := json.Unmarshal([]byte(text), &payload); err != nil {
 		t.Fatalf("载荷应是 JSON: %v", err)
 	}
 	terms, _ := payload["terms"].([]any)
@@ -416,7 +417,7 @@ func TestChunkResultEstimatorOnlyChargesReadChunk(t *testing.T) {
 		PrevContext: strings.Repeat("前", 100),
 		Chars:       500,
 	}
-	if err := ctx.artifacts().WriteChunk(&chunk); err != nil {
+	if err := ctx.artifacts.WriteChunk(&chunk); err != nil {
 		t.Fatalf("写分块: %v", err)
 	}
 	estimator := NewChunkResultEstimator(ctx)

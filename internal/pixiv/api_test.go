@@ -307,6 +307,69 @@ func TestAPIEndpointPaths(t *testing.T) {
 }
 
 // TestSeriesContentAllPagination 验证游标循环、30 条一批的终止条件与去重排序。
+// 从 API 的实际路径、游标和响应结构出发，拼接后的目录应与生成序列逐项相同。
+func TestSeriesPageBoundaries(t *testing.T) {
+	fastTiming(t)
+	for _, total := range []int{0, 1, 29, 30, 31, 59, 60, 61, 93} {
+		calls := 0
+		rt := roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			q := r.URL.Query()
+			switch r.URL.Path {
+			case "/ajax/novel/series/42":
+				return jsonResponse(200, fmt.Sprintf(`{"error":false,"body":{"total":%d}}`, total)), nil
+			case "/ajax/novel/series_content/42":
+				offset := calls * 30
+				calls++
+				if q.Get("last_order") != fmt.Sprint(offset) || q.Get("limit") != "30" || q.Get("order_by") != "asc" || q.Get("lang") != "zh" {
+					t.Errorf("总数 %d，第 %d 页参数不符", total, calls)
+				}
+				var items []string
+				for i := offset + 1; i <= min(offset+30, total); i++ {
+					id := fmt.Sprint(1000 + i)
+					if i%2 == 1 {
+						id = `"` + id + `"`
+					}
+					items = append(items, fmt.Sprintf(`{"id":%s,"series":{"contentOrder":%d}}`, id, i))
+				}
+				return jsonResponse(200, `{"error":false,"body":{"page":{"seriesContents":[`+strings.Join(items, ",")+`]}}}`), nil
+			}
+			return emptyResponse(404), nil
+		})
+		catalog, err := NewAPI(newTestClient(t, rt, nil)).GetSeriesContentAll(t.Context(), 42)
+		if err != nil || len(catalog.Items) != total || calls != max(1, (total+29)/30) {
+			t.Fatalf("总数 %d，实际 %d 项，%d 次请求，%v", total, len(catalog.Items), calls, err)
+		}
+		for i, item := range catalog.Items {
+			if item.NovelID != int64(1001+i) || item.ContentOrder != int64(i+1) {
+				t.Fatalf("总数 %d，第 %d 个条目 %+v", total, i, item)
+			}
+		}
+	}
+}
+
+func TestProfileAndNestedSeriesIDs(t *testing.T) {
+	fastTiming(t)
+	for _, id := range []string{"42", `"42"`} {
+		for _, top := range []string{"", `"seriesId":99,`, `"seriesId":null,`} {
+			raw := `{` + top + `"seriesNavData":{"seriesId":` + id + `}}`
+			got := parseNovelData(1, decodeFixture(t, raw))
+			if got.SeriesID == nil || *got.SeriesID != 42 {
+				t.Fatalf("系列应取嵌套字段，%s", raw)
+			}
+		}
+		rt := roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			if r.URL.Path != "/ajax/user/5/profile/all" || r.URL.Query().Get("sensitiveFilterMode") != "userSetting" || r.URL.Query().Get("lang") != "zh" {
+				return emptyResponse(404), nil
+			}
+			return jsonResponse(200, `{"error":false,"body":{"novels":{"11":null,"bad":null},"novelSeries":[{"id":`+id+`},{"id":"bad"}]}}`), nil
+		})
+		got, err := NewAPI(newTestClient(t, rt, nil)).GetUserProfileAll(t.Context(), 5)
+		if err != nil || len(got.Novels) != 1 || got.Novels[0] != 11 || len(got.NovelSeries) != 1 || got.NovelSeries[0].ID != 42 {
+			t.Fatalf("全集映射不符，%+v %v", got, err)
+		}
+	}
+}
+
 func TestSeriesContentAllPagination(t *testing.T) {
 	fastTiming(t)
 	var lastOrders []string

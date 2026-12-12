@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/gbandszxc/pyxidanthera/internal/agent"
 	"github.com/gbandszxc/pyxidanthera/internal/config"
@@ -42,7 +43,7 @@ type seedEntry struct {
 
 // seedForTests 写入块原文、草稿、审查结论、扫描戳与分块计划。
 func seedForTests(ctx *JobContext, entries []seedEntry) {
-	artifacts := ctx.artifacts()
+	artifacts := ctx.artifacts
 	plan := ChunkPlan{Version: phaseVersions(ctx).PrepareSource}
 	versions := phaseVersions(ctx)
 	for _, entry := range entries {
@@ -216,7 +217,7 @@ func TestResumePrepareClearsPerChunkQuotas(t *testing.T) {
 	handle.Ctx.control.BumpRevise("c0002")
 	handle.Ctx.blockUnknown("c0002")
 
-	if err := service.resumePrepare(handle); err != nil {
+	if err := service.resumePrepare(handle, "resumed"); err != nil {
 		t.Fatalf("可恢复的任务应通过校验: %v", err)
 	}
 	if len(handle.Ctx.control.ReworkMap()) != 0 {
@@ -238,14 +239,14 @@ func TestResumePrepareRejectsAwaitingConfirmationAndRunning(t *testing.T) {
 	service, handle, _ := jobFixture(t, "resume-guards", nil)
 
 	handle.MutateRuntime(func(runtime *JobRuntime) { runtime.State = agent.JobStateAwaitingConfirmation })
-	if err := service.resumePrepare(handle); err == nil || err.Error() != "任务正在等待确认，请先确认术语与风格" {
+	if err := service.resumePrepare(handle, "resumed"); err == nil || err.Error() != "任务正在等待确认，请先确认术语与风格" {
 		t.Fatalf("等待确认应拒绝恢复，得到 %v", err)
 	}
 
 	handle.MutateRuntime(func(runtime *JobRuntime) { runtime.State = agent.JobStatePaused })
 	handle.Running.Store(true)
 	defer handle.Running.Store(false)
-	if err := service.resumePrepare(handle); err == nil || err.Error() != "任务正在运行" {
+	if err := service.resumePrepare(handle, "resumed"); err == nil || err.Error() != "任务正在运行" {
 		t.Fatalf("running 应拒绝恢复，得到 %v", err)
 	}
 }
@@ -435,7 +436,7 @@ func TestAwaitingNotificationTextsFollowLanguage(t *testing.T) {
 	long := strings.Repeat("あ", 200)
 	_, body := awaitingNotificationTexts("zh-CN", &long, 1)
 	if !strings.Contains(body, strings.Repeat("あ", 80)) || strings.Contains(body, strings.Repeat("あ", 81)) {
-		t.Fatalf("标题应截断到 80 字符：%d", len([]rune(body)))
+		t.Fatalf("标题应截断到 80 字符：%d", utf8.RuneCountInString(body))
 	}
 }
 
@@ -445,11 +446,20 @@ func TestTurnLimitContinuationGateAndMessage(t *testing.T) {
 	if MaxTurnContinuations != 2 {
 		t.Fatalf("续跑上限应为 2，得到 %d", MaxTurnContinuations)
 	}
-	if !CanContinueAfterMaxTurns(0) || !CanContinueAfterMaxTurns(1) {
-		t.Fatal("前两次应允许续跑")
+	for _, used := range []uint32{0, 1, 2, 3, 127, 128, ^uint32(0)} {
+		if CanContinueAfterMaxTurns(used) != (used < 2) {
+			t.Errorf("已续跑 %d 次，判定错误", used)
+		}
 	}
-	if CanContinueAfterMaxTurns(2) {
-		t.Fatal("第 3 次不再续跑")
+	for _, requested := range []int64{0, 4, 47, 48, 49, 127, 128, 129, 1000} {
+		ctx := &JobContext{}
+		ctx.settings.TranslationAgentMaxTurns = requested
+		if got := ctx.coordinatorRunLimits().MaxTurns; got != uint32(min(128, max(48, requested))) {
+			t.Errorf("配置 %d 时主 Agent 轮次 %d", requested, got)
+		}
+		if got := ctx.runLimits().MaxTurns; got != uint32(min(128, max(4, requested))) {
+			t.Errorf("配置 %d 时子 Agent 轮次 %d", requested, got)
+		}
 	}
 	message := turnLimitExhaustedMessage(48, MaxTurnContinuations)
 	for _, want := range []string{"已自动续跑 2 次", "48 轮", "落盘"} {
@@ -471,7 +481,7 @@ func TestContinuationNudgePointsAtNextAction(t *testing.T) {
 	_, handle, _ := jobFixture(t, "nudge-rework", settings)
 	seedPlanForContext(t, handle.Ctx)
 
-	nudge := continuationNudge(handle.Ctx, "上一轮没有推进", false)
+	nudge := pendingState(handle.Ctx).continuationNudge(handle.Ctx, "上一轮没有推进", false)
 	for _, want := range []string{"revise_draft", "dispatch_review", "c0001", "本轮回复必须包含工具调用"} {
 		if !strings.Contains(nudge, want) {
 			t.Fatalf("提示缺少 %q：%s", want, nudge)
@@ -483,7 +493,7 @@ func TestContinuationNudgePointsAtNextAction(t *testing.T) {
 
 	handle.Ctx.control.BumpRework("c0001")
 	handle.Ctx.control.BumpRework("c0001")
-	nudge = continuationNudge(handle.Ctx, "上一轮没有推进", false)
+	nudge = pendingState(handle.Ctx).continuationNudge(handle.Ctx, "上一轮没有推进", false)
 	if !strings.Contains(nudge, "额度已用尽") || !strings.Contains(nudge, "不要重复调用") {
 		t.Fatalf("额度用尽后应给出引导：%s", nudge)
 	}
@@ -493,7 +503,7 @@ func TestContinuationNudgePointsAtNextAction(t *testing.T) {
 // dispatch_scan）。
 func seedUnscannedJob(t *testing.T, ctx *JobContext) {
 	t.Helper()
-	artifacts := ctx.artifacts()
+	artifacts := ctx.artifacts
 	plan := ChunkPlan{Version: phaseVersions(ctx).PrepareSource}
 	for index, chunkID := range []string{"c0001", "c0002"} {
 		chunk := testChunk(chunkID, uint32(index+1), "p001-l00"+string(rune('1'+index))+"-s0", "こんにちは")
@@ -511,7 +521,7 @@ func seedUnscannedJob(t *testing.T, ctx *JobContext) {
 func TestContinuationNudgeEmptyTurnRequiresToolCalls(t *testing.T) {
 	_, handle, _ := jobFixture(t, "nudge-empty", nil)
 	seedUnscannedJob(t, handle.Ctx)
-	nudge := continuationNudge(handle.Ctx, "上一轮没有产生任何新的磁盘产物", true)
+	nudge := pendingState(handle.Ctx).continuationNudge(handle.Ctx, "上一轮没有产生任何新的磁盘产物", true)
 	if !strings.Contains(nudge, "本次回复只允许是工具调用本身") {
 		t.Fatalf("空转轮应要求只输出工具调用：%s", nudge)
 	}
@@ -524,7 +534,8 @@ func TestContinuationNudgeEmptyTurnRequiresToolCalls(t *testing.T) {
 func TestMainPromptExposesSnapshotWithoutContent(t *testing.T) {
 	_, handle, _ := jobFixture(t, "main-prompt", nil)
 	seedPlanForContext(t, handle.Ctx)
-	prompt := mainPrompt(handle.Ctx)
+	pending, counts := scanPendingAndCounts(handle.Ctx)
+	prompt := mainPrompt(handle.Ctx, pending, counts)
 	for _, want := range []string{"任务：整篇小说翻译", "目标语言：zh-CN（简体中文）", "已冻结版本 1", "job_status"} {
 		if !strings.Contains(prompt, want) {
 			t.Fatalf("主提示缺少 %q：%s", want, prompt)
@@ -538,19 +549,32 @@ func TestMainPromptExposesSnapshotWithoutContent(t *testing.T) {
 // TestProgressSnapshotCountsArtifacts：进度快照按磁盘产物加权（扫描 +1、草稿 +4、
 // 审查 +2、冻结 +8、发布 +16），跳过块不计。
 func TestProgressSnapshotCountsArtifacts(t *testing.T) {
-	service, handle, _ := jobFixture(t, "progress", nil)
+	_, handle, _ := jobFixture(t, "progress", nil)
 	seedPlanForContext(t, handle.Ctx)
 
 	// 两块：扫描 2、草稿 8、审查 4、冻结 8 = 22。
-	if got := service.progressSnapshot(handle.Ctx); got != 22 {
+	if got := pendingState(handle.Ctx).progress; got != 22 {
 		t.Fatalf("进度快照应为 22，得到 %d", got)
 	}
 	_ = handle.Ctx.updateManifest(func(manifest *agent.Manifest) {
 		manifest.SkippedChunks = []string{"c0001"}
 	})
 	// 跳过 c0001：扫描 1、草稿 4、审查 2、冻结 8 = 15。
-	if got := service.progressSnapshot(handle.Ctx); got != 15 {
+	if got := pendingState(handle.Ctx).progress; got != 15 {
 		t.Fatalf("跳过块不应计入进度，得到 %d", got)
+	}
+	for _, tc := range []struct {
+		phase agent.Phase
+		score uint64
+	}{
+		{agent.PhaseReview, 13}, {agent.PhaseTranslate, 9}, {agent.PhasePrepareConstraints, 0},
+	} {
+		if _, err := resetPhaseVersions(handle.Ctx, tc.phase); err != nil {
+			t.Fatal(err)
+		}
+		if got := pendingState(handle.Ctx).progress; got != tc.score {
+			t.Errorf("阶段 %s 失效后进度 %d，预期 %d", tc.phase, got, tc.score)
+		}
 	}
 }
 
@@ -577,21 +601,33 @@ func TestRecordUsageAccumulatesRuntimeAndManifest(t *testing.T) {
 // 未翻译 / 未审查）。
 func TestIncompleteStageLocalizesStuckPhase(t *testing.T) {
 	_, handle, _ := jobFixture(t, "incomplete", nil)
-	seedTranslatePendingJob(handle.Ctx)
-
-	code, phase, _ := incompleteStage(handle.Ctx)
-	if code != "incomplete_translate" || phase != agent.PhaseTranslate {
-		t.Fatalf("未译块应定位到翻译阶段，得到 %s / %s", code, phase)
+	ctx := handle.Ctx
+	entries := []seedEntry{
+		{chunkID: "c0001", order: 1, source: "甲"},
+		{chunkID: "c0002", order: 2, source: "乙"},
+		{chunkID: "c0003", order: 3, source: "丙", translated: "丙译"},
 	}
-
-	// 全部块都在被拒清单 → content_refused（引导用户跳过）。
-	handle.Ctx.blockRefused("c0001", "policy_refusal")
-	code, phase, message := incompleteStage(handle.Ctx)
-	if code != "content_refused" || phase != agent.PhaseTranslate {
-		t.Fatalf("全部被拒应返回 content_refused，得到 %s / %s", code, phase)
-	}
-	if !strings.Contains(message, "c0001") || !strings.Contains(message, "跳过") {
-		t.Fatalf("应点名被拒块并引导跳过：%s", message)
+	seedForTests(ctx, entries)
+	for mask := range 8 {
+		refused := make(map[string]string)
+		for i, entry := range entries {
+			if mask&(1<<i) != 0 {
+				refused[entry.chunkID] = "policy_refusal"
+			}
+		}
+		ctx.restoreRefused(refused)
+		code, phase, message := incompleteStage(ctx)
+		want := "incomplete_translate"
+		// 两个待译块都被拒才需要人工介入。已译块的旧标记不能干扰判定。
+		if mask&3 == 3 {
+			want = "content_refused"
+			if !strings.Contains(message, "c0001") || !strings.Contains(message, "c0002") || !strings.Contains(message, "跳过") {
+				t.Fatalf("未列明待处理块和处理方式：%s", message)
+			}
+		}
+		if code != want || phase != agent.PhaseTranslate {
+			t.Errorf("拒绝集合 %03b，得到 %s / %s，期望 %s", mask, code, phase, want)
+		}
 	}
 }
 
@@ -659,7 +695,7 @@ func TestVerifyCompleteRequiresFullChain(t *testing.T) {
 	if service.verifyComplete(handle.Ctx) {
 		t.Fatal("缺整体复核与结果时不得判完成")
 	}
-	artifacts := handle.Ctx.artifacts()
+	artifacts := handle.Ctx.artifacts
 	if err := artifacts.WriteGlobalReview(&translate.GlobalReview{Passed: true}); err != nil {
 		t.Fatalf("写整体复核: %v", err)
 	}

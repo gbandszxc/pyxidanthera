@@ -3,18 +3,12 @@ package crawl
 
 import (
 	"encoding/json/v2"
-	"sort"
 	"strconv"
 	"strings"
-	"time"
 )
 
-// marshalIntArray 把 []int 序列化为 JSON 数组；nil 视为空数组（Rust `Vec`
-// 序列化恒为 `[]`，不能是 Go 的 `null`）。
-func marshalIntArray(values []int) string {
-	if values == nil {
-		return "[]"
-	}
+// marshalArray 用于任务页码、失败 ID 和保存路径。json/v2 将 nil 切片编码为 []。
+func marshalArray[T int | int64 | string](values []T) string {
 	raw, err := json.Marshal(values)
 	if err != nil {
 		return "[]"
@@ -34,16 +28,6 @@ func parseInt64Array(raw string) []int64 {
 	return values
 }
 
-// sortInts 升序排序（页码去重后归一）。
-func sortInts(values []int) {
-	sort.Ints(values)
-}
-
-// jsonUnmarshal 是 encoding/json/v2 的薄封装（集中导入口径）。
-func jsonUnmarshal(data []byte, v any) error {
-	return json.Unmarshal(data, v)
-}
-
 // joinInt64 把 int64 切片用逗号拼接（重试任务的 source_id）。
 func joinInt64(values []int64) string {
 	parts := make([]string, len(values))
@@ -52,14 +36,3 @@ func joinInt64(values []int64) string {
 	}
 	return strings.Join(parts, ",")
 }
-
-// timeNow / timeSince 是时间接缝（统一入口，便于将来替换时钟）。
-func timeNow() time.Time { return time.Now() }
-
-func timeSince(start time.Time) time.Duration { return time.Since(start) }
-
-// timeDuration 是 time.Duration 的别名，保持主循环变量声明可读。
-type timeDuration = time.Duration
-
-// timeNowUnixNano 返回当前 Unix 纳秒（UUID 兜底路径使用）。
-func timeNowUnixNano() int64 { return time.Now().UnixNano() }

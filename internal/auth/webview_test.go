@@ -4,6 +4,7 @@ import (
 	"context"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/gbandszxc/pyxidanthera/internal/pixiv"
@@ -18,6 +19,7 @@ type fakeWindow struct {
 	closedFn       func()
 	navFn          func(string) bool
 	pageCalls      int
+	cookieReads    int
 	mainAfter      int
 	mainURL        string
 	cookiesWhenOff bool
@@ -69,6 +71,7 @@ func (f *fakeWindow) OnWillNavigate(fn func(string) bool) {
 func (f *fakeWindow) SessionCookies() ([]sessionCookie, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.cookieReads++
 	f.cookiesWhenOff = f.destroyed
 	out := make([]sessionCookie, len(f.cookies))
 	copy(out, f.cookies)
@@ -107,6 +110,43 @@ func withShortLoginTiming(t *testing.T) {
 	t.Cleanup(func() {
 		loginTimeout, loginPollInterval = oldTimeout, oldPoll
 	})
+}
+
+// 登录页和验证码阶段不读取凭据。主站跳转后，须等会话验证成功才能结束。
+func TestWebviewWaitsForVerifiedMainSession(t *testing.T) {
+	// 使用真实配置和虚拟时钟。第 600 轮是 299.5 s，验证可能跨过 300 s 的总上限。
+	for _, mainAfter := range []int{1, 3, 501, 600, 700} {
+		for _, invalid := range []int{0, 2, 4} {
+			synctest.Test(t, func(t *testing.T) {
+				window := &fakeWindow{
+					url: LoginURL, mainAfter: mainAfter, mainURL: "https://www.pixiv.net/",
+					cookies: []sessionCookie{{Name: "PHPSESSID", Value: "test-only", Domain: ".pixiv.net"}},
+				}
+				probes := 0
+				start := time.Now()
+				result := openWebviewLogin(t.Context(), &fakeOpener{window: window}, func(context.Context, string) (*pixiv.SessionProbe, error) {
+					probes++
+					if probes <= invalid {
+						return nil, &pixiv.ProbeError{Kind: pixiv.ProbeInvalid}
+					}
+					return &pixiv.SessionProbe{CSRFToken: "verified", User: &pixiv.UserInfo{UserID: "42"}}, nil
+				})
+				if probes != max(0, window.pageCalls-mainAfter+1) || window.cookieReads != probes || window.destroyCount != 1 || window.cookiesWhenOff {
+					t.Fatalf("第 %d 轮跳转，%d 次无效，实际轮询 %d、读取 %d、验证 %d", mainAfter, invalid, window.pageCalls, window.cookieReads, probes)
+				}
+				elapsed := time.Since(start)
+				ready := time.Duration(mainAfter-1+invalid) * LoginPollInterval
+				const timeout = LoginTimeoutSeconds * time.Second
+				if ready < timeout {
+					if elapsed != ready || result.Status != "success" || result.Cookies["x-csrf-token"] != "verified" {
+						t.Fatalf("应在 %v 登录，实际 %v 为 %s", ready, elapsed, result.Status)
+					}
+				} else if elapsed < timeout || elapsed > timeout+LoginPollInterval || result.Status != "timeout" || len(result.Cookies) != 0 {
+					t.Fatalf("登录超时应不带凭据，实际 %v 为 %s", elapsed, result.Status)
+				}
+			})
+		}
+	}
 }
 
 func TestWebviewLoginReadsCookiesBeforeDestroy(t *testing.T) {

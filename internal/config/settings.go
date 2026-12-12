@@ -20,6 +20,7 @@ import (
 	"reflect"
 	"strings"
 
+	"github.com/gbandszxc/pyxidanthera/internal/atomicfile"
 	"github.com/gbandszxc/pyxidanthera/internal/paths"
 )
 
@@ -312,35 +313,7 @@ func (s *Settings) Save(configDir string) error {
 	}
 	data = append(data, '\n')
 
-	path := SettingsPath(configDir)
-	tmp, err := os.CreateTemp(configDir, SettingsFileName+".tmp-*")
-	if err != nil {
-		return err
-	}
-	tmpPath := tmp.Name()
-	cleanup := true
-	defer func() {
-		if cleanup {
-			_ = os.Remove(tmpPath)
-		}
-	}()
-	if _, err := tmp.Write(data); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	// Rust 的 fs::write 默认 0644；保持一致，避免跨平台迁移改变文件权限。
-	if err := os.Chmod(tmpPath, 0o644); err != nil {
-		// 权限调整失败不阻断保存（Windows 上可能无意义）。
-		slog.Debug("调整 settings.json 临时文件权限失败", "path", tmpPath, "err", err)
-	}
-	if err := os.Rename(tmpPath, path); err != nil {
-		return err
-	}
-	cleanup = false
-	return nil
+	return atomicfile.Write(SettingsPath(configDir), data, atomicfile.Options{Pattern: SettingsFileName + ".tmp-*", Mode: 0o644})
 }
 
 // unmarshalSettings 严格反序列化：Rust serde 会把类型不符、顶层非对象、已知字段为

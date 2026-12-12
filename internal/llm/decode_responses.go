@@ -1,14 +1,12 @@
 package llm
 
-import (
-	"encoding/json/jsontext"
-	"strings"
-)
+import "encoding/json/jsontext"
 
 // responsesDecoder 解析 OpenAI Responses 的 `response.*` 流事件。
 type responsesDecoder struct {
 	key        string
 	calls      callTracker
+	byID       map[string]*openCall // 稀疏 output_index 与终态数组下标可能不同，按 call_id 关联。
 	sawCall    bool
 	usage      Usage
 	hasUsage   bool
@@ -32,42 +30,16 @@ func (d *responsesDecoder) outputItems() []jsontext.Value {
 }
 
 func (d *responsesDecoder) decode(frame sseFrame) ([]Event, error) {
-	data := strings.TrimSpace(frame.data)
-	if data == "[DONE]" {
-		d.completed = true
-		return nil, nil
-	}
-	if data == "" {
-		return nil, nil
-	}
-	object := asObject(parseJSONValue([]byte(data)))
+	kind, object, err := frame.payload(d.key, &d.completed)
 	if object == nil {
-		return nil, nil
-	}
-	kind := frame.event
-	if kind == "" {
-		kind, _ = stringAt(object, "type")
+		return nil, err
 	}
 	var events []Event
 	switch kind {
 	case "response.created", "response.in_progress":
 		// 元信息。
-	case "response.output_item.added":
-		if item := objectAt(object, "item"); item != nil {
-			if kind, _ := stringAt(item, "type"); kind == "function_call" {
-				index := intAt(object, "output_index", 0)
-				callID, _ := stringAt(item, "call_id")
-				if callID == "" {
-					callID, _ = stringAt(item, "id")
-				}
-				name, _ := stringAt(item, "name")
-				d.calls.start(index, callID, name, &events)
-				d.sawCall = true
-				if arguments, ok := stringAt(item, "arguments"); ok && arguments != "" {
-					d.calls.appendArgs(index, arguments, &events)
-				}
-			}
-		}
+	case "response.output_item.added", "response.output_item.done":
+		d.outputItem(intAt(object, "output_index", 0), objectAt(object, "item"), kind == "response.output_item.done", &events)
 	case "response.output_text.delta", "response.refusal.delta":
 		if delta, ok := stringAt(object, "delta"); ok && delta != "" {
 			events = append(events, Event{Kind: EventTextDelta, Text: delta})
@@ -79,46 +51,21 @@ func (d *responsesDecoder) decode(frame sseFrame) ([]Event, error) {
 	case "response.function_call_arguments.delta", "response.custom_tool_call_input.delta":
 		index := intAt(object, "output_index", 0)
 		if delta, ok := stringAt(object, "delta"); ok && delta != "" {
-			d.calls.appendArgs(index, delta, &events)
+			d.calls.get(index).appendArgs(delta, &events)
 			d.sawCall = true
 		}
 	case "response.function_call_arguments.done":
 		index := intAt(object, "output_index", 0)
-		if call := d.calls.calls[index]; call != nil {
-			if call.args.Len() == 0 {
-				if arguments, ok := stringAt(object, "arguments"); ok && arguments != "" {
-					call.args.WriteString(arguments)
-				}
-			}
-		}
-	case "response.output_item.done":
-		if item := objectAt(object, "item"); item != nil {
-			d.recordItem(item)
-			if itemType, _ := stringAt(item, "type"); itemType == "function_call" {
-				index := intAt(object, "output_index", 0)
-				callID, _ := stringAt(item, "call_id")
-				if callID == "" {
-					callID, _ = stringAt(item, "id")
-				}
-				name, _ := stringAt(item, "name")
-				if call := d.calls.calls[index]; call == nil {
-					d.calls.start(index, callID, name, &events)
-				} else {
-					if call.id == "" {
-						call.id = callID
-					}
-					if call.name == "" {
-						call.name = name
-					}
-				}
-				d.sawCall = true
-				arguments, _ := stringAt(item, "arguments")
-				d.calls.finish(index, arguments, &events)
+		if args, ok := stringAt(object, "arguments"); ok && args != "" {
+			if call := d.calls.get(index); !call.closed {
+				call.final = args
 			}
 		}
 	case "response.completed":
 		d.readResponseUsage(object)
-		d.recordTerminalItems(object)
+		for i, raw := range arrayAt(objectAt(object, "response"), "output") {
+			d.outputItem(i, asObject(raw), true, &events)
+		}
 		d.stopReason = StopEnd
 		if d.sawCall {
 			d.stopReason = StopToolUse
@@ -126,7 +73,9 @@ func (d *responsesDecoder) decode(frame sseFrame) ([]Event, error) {
 		d.completed = true
 	case "response.incomplete":
 		d.readResponseUsage(object)
-		d.recordTerminalItems(object)
+		for _, raw := range arrayAt(objectAt(object, "response"), "output") {
+			d.recordItem(asObject(raw))
+		}
 		reason := incompleteReason(object)
 		if reason == "max_output_tokens" {
 			d.stopReason = StopLength
@@ -142,12 +91,6 @@ func (d *responsesDecoder) decode(frame sseFrame) ([]Event, error) {
 		return nil, streamError(node, d.key, "模型请求失败，请检查模型 ID 与高级 JSON 后重试")
 	case "response.cancelled":
 		return nil, streamError(object["response"], d.key, "模型请求被取消")
-	case "error":
-		node := object["error"]
-		if node == nil {
-			node = object
-		}
-		return nil, streamError(node, d.key, "模型请求失败，请检查模型 ID 与高级 JSON 后重试")
 	}
 	return events, nil
 }
@@ -227,14 +170,49 @@ func (d *responsesDecoder) recordItem(item map[string]any) {
 	d.items = append(d.items, raw)
 }
 
-// recordTerminalItems 把终态 response.output 合并进已记录项：同 id 原位更新
-// （典型场景是终态才下发 encrypted_content），新项按终态顺序追加。
-func (d *responsesDecoder) recordTerminalItems(object map[string]any) {
-	response := objectAt(object, "response")
-	if response == nil {
+// outputItem 接受增量项和完整终态。调用只结束一次，回放沿用已执行的参数。
+func (d *responsesDecoder) outputItem(index int, item map[string]any, done bool, events *[]Event) {
+	if item["type"] != "function_call" {
+		if done {
+			d.recordItem(item)
+		}
 		return
 	}
-	for _, raw := range arrayAt(response, "output") {
-		d.recordItem(asObject(raw))
+	id, _ := stringAt(item, "call_id")
+	if id == "" {
+		id, _ = stringAt(item, "id")
 	}
+	call := d.byID[id]
+	if call == nil {
+		call = d.calls.get(index)
+		if id != "" {
+			if call.id != "" && call.id != id {
+				// 终态才出现的独立调用不能复用其他增量的参数。
+				call = d.calls.add()
+			}
+			if d.byID == nil {
+				d.byID = make(map[string]*openCall)
+			}
+			d.byID[id] = call
+		}
+	}
+	name, _ := stringAt(item, "name")
+	call.start(id, name, events)
+	if call.closed {
+		return
+	}
+	d.sawCall = true
+	args, _ := stringAt(item, "arguments")
+	if !done {
+		if args != "" {
+			call.appendArgs(args, events)
+		}
+		return
+	}
+	if args != "" {
+		call.final = args
+	}
+	call.finish(events)
+	item["arguments"] = call.final
+	d.recordItem(item)
 }

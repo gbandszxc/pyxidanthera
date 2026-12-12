@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -254,37 +255,53 @@ func TestRunGatedAbortAndExhaustion(t *testing.T) {
 }
 
 func Test429PausesQueueThenRecovers(t *testing.T) {
-	fastTiming(t)
-	var hits atomic.Int32
-	c := newTestClient(t, roundTripFunc(func(*http.Request) (*http.Response, error) {
-		if hits.Add(1) == 1 {
-			return emptyResponse(429), nil
+	for _, n := range []int{1, Concurrency, 2*Concurrency + 1} {
+		for _, extend := range []bool{false, true} {
+			synctest.Test(t, func(t *testing.T) {
+				var hits atomic.Int32
+				c := newTestClient(t, roundTripFunc(func(*http.Request) (*http.Response, error) {
+					if hits.Add(1) == 1 {
+						return emptyResponse(429), nil
+					}
+					return jsonResponse(200, `{"error":false,"body":{}}`), nil
+				}), nil)
+				deadline := time.Now().Add(PauseOn429)
+				if _, err := c.GetJSON(t.Context(), "/x"); !errors.Is(err, ErrRateLimit) || hits.Load() != 1 || !c.pause.paused() {
+					t.Fatalf("429 应暂停且不重试，错误 %v，请求 %d 次", err, hits.Load())
+				}
+				results := make(chan error, n)
+				for range n {
+					go func() {
+						_, err := c.GetJSON(t.Context(), "/next")
+						results <- err
+					}()
+				}
+				synctest.Wait()
+				if extend {
+					time.Sleep(PauseOn429 / 2)
+					c.triggerGlobalPause()
+					deadline = time.Now().Add(PauseOn429)
+				}
+				time.Sleep(time.Until(deadline) - time.Nanosecond)
+				synctest.Wait()
+				if hits.Load() != 1 || !c.pause.paused() {
+					t.Fatalf("截止前错误放行，等待 %d，延长 %v，请求 %d 次", n, extend, hits.Load())
+				}
+				time.Sleep(time.Nanosecond)
+				synctest.Wait()
+				if c.pause.paused() || int(hits.Load()) != 1+min(n, Concurrency) {
+					t.Fatalf("截止时未按并发上限放行，等待 %d，请求 %d 次", n, hits.Load())
+				}
+				for range n {
+					if err := <-results; err != nil {
+						t.Fatal(err)
+					}
+				}
+				if int(hits.Load()) != n+1 {
+					t.Fatalf("期望 %d 次请求，实际 %d 次", n+1, hits.Load())
+				}
+			})
 		}
-		return jsonResponse(200, `{"error":false,"body":{}}`), nil
-	}), nil)
-
-	_, err := c.GetJSON(context.Background(), "/x")
-	if !errors.Is(err, ErrRateLimit) {
-		t.Fatalf("首次应返回 RateLimit: %v", err)
-	}
-	if hits.Load() != 1 {
-		t.Fatalf("429 不应重试，尝试次数 = %d", hits.Load())
-	}
-	if !c.pause.paused() {
-		t.Fatal("429 后闸门应为暂停态")
-	}
-
-	start := time.Now()
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	if _, err := c.GetJSON(ctx, "/x"); err != nil {
-		t.Fatalf("暂停恢复后的请求失败: %v", err)
-	}
-	if elapsed := time.Since(start); elapsed < 40*time.Millisecond {
-		t.Fatalf("第二次请求未等待暂停闸门，耗时 %v", elapsed)
-	}
-	if c.pause.paused() {
-		t.Fatal("恢复后闸门不应仍为暂停态")
 	}
 }
 
@@ -359,12 +376,12 @@ func TestDownloadWhitelist(t *testing.T) {
 		"",
 	}
 	for _, u := range allowed {
-		if !isAllowedPximgURL(u) {
+		if !IsAllowedPximgURL(u) {
 			t.Errorf("应放行: %s", u)
 		}
 	}
 	for _, u := range blocked {
-		if isAllowedPximgURL(u) {
+		if IsAllowedPximgURL(u) {
 			t.Errorf("应拒绝: %s", u)
 		}
 	}

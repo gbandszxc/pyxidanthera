@@ -12,6 +12,7 @@ import (
 	"encoding/json/v2"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/gbandszxc/pyxidanthera/internal/agent"
 	"github.com/gbandszxc/pyxidanthera/internal/translate"
@@ -81,62 +82,23 @@ func prepareSourceImpl(ctx *JobContext) (string, error) {
 		return "", toolError("invalid_source", err.Error())
 	}
 	chunks, warnings := translate.ChunkSourceWithWarnings(&source, ctx.chunkConfig())
-	artifacts := ctx.artifacts()
-	for index := range chunks {
-		if err := artifacts.WriteChunk(&chunks[index]); err != nil {
-			return "", toolError("storage", err.Error())
-		}
+	ids, err := preparePlan(ctx, chunks)
+	if err != nil {
+		return "", toolError("storage", err.Error())
 	}
-	versions := phaseVersions(ctx)
-	// 计划决策段持锁（与拆分派生块同一把）：「读旧计划 → 判断是否重建 →
-	// 写新计划」与并发缩块的写路径互斥，避免相互覆盖。同步临界区。
-	lock := &ctx.planLock
-	lock.Lock()
-	existing, hasExisting := readPlan(ctx)
-	// 计划是否仍然有效：阶段版本一致，且**顶层块**与最新切块一一对应。
-	// 顶层块一致时保留已细分的派生块（重复调用 prepare_source 不应丢弃有效的
-	// 缩块结果，否则已完成的分块会被要求重做）。
-	planIsCurrent := hasExisting &&
-		existing.Version == versions.PrepareSource &&
-		sameTopLevelChunks(existing, chunks)
-	if !planIsCurrent {
-		plan := ChunkPlan{Version: versions.PrepareSource, Entries: make([]PlanEntry, 0, len(chunks))}
-		for _, chunk := range chunks {
-			plan.Entries = append(plan.Entries, PlanEntry{
-				ID:     chunk.ID,
-				Order:  chunk.Order,
-				Parent: nil,
-				Depth:  0,
-			})
-		}
-		if err := writePlan(ctx, plan); err != nil {
-			lock.Unlock()
-			return "", toolError("storage", err.Error())
-		}
-	}
-	lock.Unlock()
-
 	budget := ctx.budget.Snapshot()
-	segments := 0
-	for _, chunk := range chunks {
-		segments += len(chunk.Segments)
-	}
 	_ = ctx.updateManifest(func(manifest *agent.Manifest) {
 		manifest.Counts.Pages = source.PageCount()
-		manifest.Counts.Chunks = uint32(len(chunks))
+		manifest.Counts.Chunks = uint32(len(ids))
 		manifest.InputHash = source.InputHash
 	})
 	_ = ctx.touchCheckpoint(agent.PhasePrepareSource)
 	_ = ctx.refreshCounts()
 	config := ctx.budgetConfig.Normalized()
-	chunkIDs := make([]string, 0, len(chunks))
-	for _, chunk := range chunks {
-		chunkIDs = append(chunkIDs, chunk.ID)
-	}
 	return toolResult(map[string]any{
 		"pages":    source.PageCount(),
-		"chunks":   len(chunks),
-		"segments": segments,
+		"chunks":   len(ids),
+		"segments": source.SegmentCount(),
 		"warnings": len(warnings),
 		"budget": map[string]any{
 			"call_limit":     budget.Limit,
@@ -145,32 +107,72 @@ func prepareSourceImpl(ctx *JobContext) (string, error) {
 			"context_window": config.ContextWindow,
 			"output_limit":   config.OutputLimit,
 		},
-		"chunk_ids": chunkIDs,
+		"chunk_ids": ids,
 	})
 }
 
-// sameTopLevelChunks 判断计划的顶层块 ID 序列是否与最新切块完全一致。
-func sameTopLevelChunks(plan ChunkPlan, chunks []translate.Chunk) bool {
-	top := make([]string, 0, len(plan.Entries))
-	for _, entry := range plan.Entries {
-		if entry.Parent == nil {
-			top = append(top, entry.ID)
+// preparePlan 与缩块共用临界区。相同版本的叶块能完整还原切块时直接沿用，
+// 工具返回实际可派发的 ID，不把已拆分的父块重新交给模型。
+func preparePlan(ctx *JobContext, chunks []translate.Chunk) ([]string, error) {
+	ctx.planLock.Lock()
+	defer ctx.planLock.Unlock()
+	version := phaseVersions(ctx).PrepareSource
+	if version == 0 {
+		return nil, errPhaseVersions
+	}
+	if plan, ok := readPlan(ctx); ok && plan.Version == version {
+		same, err := matchesSource(ctx, plan, chunks)
+		if err != nil {
+			return nil, err
+		}
+		if same {
+			ctx.cachedIDs = planEntryIDs(plan)
+			return slices.Clone(ctx.cachedIDs), nil
 		}
 	}
-	if len(top) != len(chunks) {
-		return false
+	plan := ChunkPlan{Version: version, Entries: make([]PlanEntry, len(chunks))}
+	for i := range chunks {
+		chunk := &chunks[i]
+		if err := ctx.artifacts.WriteChunk(chunk); err != nil {
+			return nil, err
+		}
+		plan.Entries[i] = PlanEntry{ID: chunk.ID, Order: chunk.Order}
 	}
-	for index, chunk := range chunks {
-		if top[index] != chunk.ID {
-			return false
+	if err := writePlan(ctx, plan); err != nil {
+		return nil, err
+	}
+	return slices.Clone(ctx.cachedIDs), nil
+}
+
+// 每次细分保留父块 Order，两个非空子序列依次取代父块。按 Order 分组后，
+// 叶块的片段必须恰好依次耗尽每一个原始块，不能仅比较父块 ID 或块数。
+func matchesSource(ctx *JobContext, plan ChunkPlan, chunks []translate.Chunk) (bool, error) {
+	entries := plan.Entries
+	for _, root := range chunks {
+		remaining := root.Segments
+		for len(remaining) > 0 {
+			if len(entries) == 0 || entries[0].Order != root.Order {
+				return false, nil
+			}
+			entry := entries[0]
+			entries = entries[1:]
+			leaf, found, err := ctx.artifacts.ReadChunk(entry.ID)
+			if err != nil {
+				return false, err
+			}
+			n := len(leaf.Segments)
+			if !found || leaf.ID != entry.ID || leaf.Order != root.Order || n == 0 || n > len(remaining) || !slices.Equal(leaf.Segments, remaining[:n]) {
+				return false, nil
+			}
+			remaining = remaining[n:]
 		}
 	}
-	return true
+	return len(entries) == 0, nil
 }
 
 // chunkSummary 构造单块摘要（不含全文）。
 func chunkSummary(ctx *JobContext, chunk *translate.Chunk) map[string]any {
-	artifacts := ctx.artifacts()
+	artifacts := ctx.artifacts
 	scan, hasScan, _ := artifacts.ReadScan(chunk.ID)
 	draft, hasDraft, _ := artifacts.ReadDraft(chunk.ID)
 	review, hasReview, _ := artifacts.ReadReview(chunk.ID)
@@ -261,7 +263,7 @@ func readChunkSummaryTool(ctx *JobContext) agent.Tool {
 			}
 			summaries := make([]map[string]any, 0, len(ids))
 			for _, id := range ids {
-				chunk, found, err := ctx.artifacts().ReadChunk(id)
+				chunk, found, err := ctx.artifacts.ReadChunk(id)
 				if err != nil {
 					return "", toolError("invalid_chunk", err.Error())
 				}
@@ -311,18 +313,14 @@ func readChunkTool(ctx *JobContext) agent.Tool {
 // 化错误 `chunk_too_large`：仅带上下文读不下时提示去掉上下文；连全文都读
 // 不下时由派发层的 `split_chunk` 自动细分兜底（预检见 ensureChunkReadable）。
 func readChunkPayload(ctx *JobContext, id string, includeContext bool) (string, error) {
-	chunk, found, err := ctx.artifacts().ReadChunk(id)
+	chunk, found, err := ctx.artifacts.ReadChunk(id)
 	if err != nil {
 		return "", toolError("invalid_chunk", err.Error())
 	}
 	if !found {
 		return "", toolErrorWith("unknown_chunk", "分块不存在", map[string]any{"chunk_id": id})
 	}
-	constraints, hasConstraints, _ := ctx.artifacts().ReadConstraints()
-	var constraintsPtr *translate.Constraints
-	if hasConstraints {
-		constraintsPtr = &constraints
-	}
+	constraintsPtr := activeConstraints(ctx)
 	tokenEstimate := estimateChunkReadTokens(&chunk, includeContext, constraintsPtr)
 	if tokenEstimate > toolResultTokenLimit {
 		message := "单块全文已超过单次工具结果上限，无法完整读取；请等待派发层细分本块后重试"
@@ -409,11 +407,7 @@ func relevantTerms(chunk *translate.Chunk, constraints *translate.Constraints) [
 // 失败之间烧轮次。直接按输入超限返回 `RunErrorKindInputTooLarge`——派发层据此
 // 走 `split_chunk` 自动细分，不浪费任何模型调用。
 func ensureChunkReadable(ctx *JobContext, chunk *translate.Chunk) error {
-	constraints, hasConstraints, _ := ctx.artifacts().ReadConstraints()
-	var constraintsPtr *translate.Constraints
-	if hasConstraints {
-		constraintsPtr = &constraints
-	}
+	constraintsPtr := activeConstraints(ctx)
 	if estimateChunkReadTokens(chunk, false, constraintsPtr) > toolResultTokenLimit {
 		return &agent.RunError{Kind: agent.RunErrorKindInputTooLarge}
 	}
@@ -424,7 +418,7 @@ func ensureChunkReadable(ctx *JobContext, chunk *translate.Chunk) error {
 //
 // 阶段版本由调用方传入：逐块循环扫描时避免每块重复读一遍阶段版本文件。
 func readScanForProgressWith(ctx *JobContext, chunkID string, versions *PhaseVersions) bool {
-	if _, found, err := ctx.artifacts().ReadScan(chunkID); err != nil || !found {
+	if _, found, err := ctx.artifacts.ReadScan(chunkID); err != nil || !found {
 		return false
 	}
 	return stamped(ctx, "scan", chunkID, versions.PrepareConstraints)
@@ -438,7 +432,7 @@ func readScanForProgressWith(ctx *JobContext, chunkID string, versions *PhaseVer
 func estimateChunkReadTokens(chunk *translate.Chunk, includeContext bool, constraints *translate.Constraints) uint32 {
 	contextChars := 0
 	if includeContext {
-		contextChars = len([]rune(chunk.PrevContext)) + len([]rune(chunk.NextContext))
+		contextChars = utf8.RuneCountInString(chunk.PrevContext) + utf8.RuneCountInString(chunk.NextContext)
 	}
 	constraintChars := 0
 	if constraints != nil {
@@ -448,7 +442,7 @@ func estimateChunkReadTokens(chunk *translate.Chunk, includeContext bool, constr
 		if err == nil {
 			serialized = string(encoded)
 		}
-		constraintChars = len([]rune(serialized)) + len([]rune(agent.SafeText(constraints.Style, 600)))
+		constraintChars = utf8.RuneCountInString(serialized) + utf8.RuneCountInString(agent.SafeText(constraints.Style, 600))
 	}
 	total := int(chunk.Chars) + contextChars + constraintChars
 	return uint32(total*11/10) + 128
@@ -479,15 +473,10 @@ func (e *ChunkResultEstimator) Estimate(tool, args string) uint32 {
 		return 0
 	}
 	includeContext, _ := parsed["include_context"].(bool)
-	chunk, found, err := e.ctx.artifacts().ReadChunk(chunkID)
+	chunk, found, err := e.ctx.artifacts.ReadChunk(chunkID)
 	if err != nil || !found {
 		// 无效参数走工具本身的错误返回（小结果），不参与预算。
 		return 0
 	}
-	constraints, hasConstraints, _ := e.ctx.artifacts().ReadConstraints()
-	var constraintsPtr *translate.Constraints
-	if hasConstraints {
-		constraintsPtr = &constraints
-	}
-	return estimateChunkReadTokens(&chunk, includeContext, constraintsPtr)
+	return estimateChunkReadTokens(&chunk, includeContext, activeConstraints(e.ctx))
 }

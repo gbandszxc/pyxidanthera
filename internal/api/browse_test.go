@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -35,6 +36,7 @@ type stubBrowseAPI struct {
 
 	followConfig    pixiv.RecaptchaPageConfig
 	followConfigErr error
+	configCalls     int
 	followResponses []followResponse
 	followCalls     []followCall
 }
@@ -64,6 +66,7 @@ func (s *stubBrowseAPI) UserSearch(context.Context, string, *string, bool, int64
 }
 
 func (s *stubBrowseAPI) FollowRecaptchaConfig(context.Context) (pixiv.RecaptchaPageConfig, error) {
+	s.configCalls++
 	return s.followConfig, s.followConfigErr
 }
 
@@ -270,144 +273,80 @@ func TestBrowseValidationPrecedesLogin(t *testing.T) {
 // TestBrowseUserFollowOrchestration 保护 ADR 0055 的关注编排状态机：
 // 配置要求 / 400 回退重试 / 铸 token 失败与重试仍 400 的引导文案。
 func TestBrowseUserFollowOrchestration(t *testing.T) {
-	ctx := context.Background()
-	guidance := browse.UserFollowRecaptchaGuidanceError().Error()
-	requiresToken := true
-	notRequired := false
-
-	cases := []struct {
-		name        string
-		followed    bool
-		config      pixiv.RecaptchaPageConfig
-		configErr   error
-		responses   []followResponse
-		mintToken   string
-		mintErr     error
-		wantErr     string
-		wantCalls   int
-		wantTokened []bool
-		wantMinted  int
+	ok := followOK()
+	bad := followResponse{err: badRequestErr()}
+	serverErr := followResponse{err: &pixiv.PixivError{Kind: pixiv.KindServer}}
+	routes := [][]followResponse{{ok}, {serverErr}, {bad, ok}, {bad, serverErr}, {bad, bad}}
+	required, optional := true, false
+	for _, cfg := range []struct {
+		name      string
+		flag      *bool
+		err       error
+		force     string
+		preflight bool
 	}{
-		{
-			name:      "配置要求先铸 token 直发成功",
-			followed:  true,
-			config:    pixiv.RecaptchaPageConfig{SiteKey: "site-key", FollowRequiresToken: &requiresToken},
-			responses: []followResponse{followOK()},
-			mintToken: "tok-1",
-			wantCalls: 1, wantTokened: []bool{true}, wantMinted: 1,
-		},
-		{
-			name:      "配置获取失败不阻塞直发",
-			followed:  true,
-			configErr: errors.New("配置获取失败"),
-			responses: []followResponse{followOK()},
-			wantCalls: 1, wantTokened: []bool{false},
-		},
-		{
-			name:      "400 后铸 token 重试成功",
-			followed:  true,
-			config:    pixiv.RecaptchaPageConfig{SiteKey: "site-key", FollowRequiresToken: &notRequired},
-			responses: []followResponse{{err: badRequestErr()}, followOK()},
-			mintToken: "tok-2",
-			wantCalls: 2, wantTokened: []bool{false, true}, wantMinted: 1,
-		},
-		{
-			name:      "重试仍 400 回退引导文案",
-			followed:  true,
-			config:    pixiv.RecaptchaPageConfig{FollowRequiresToken: &notRequired},
-			responses: []followResponse{{err: badRequestErr()}, {err: badRequestErr()}},
-			mintToken: "tok-3",
-			wantErr:   guidance,
-			wantCalls: 2, wantTokened: []bool{false, true}, wantMinted: 1,
-		},
-		{
-			name:      "首次 400 铸 token 失败回退引导文案",
-			followed:  true,
-			config:    pixiv.RecaptchaPageConfig{FollowRequiresToken: &notRequired},
-			responses: []followResponse{{err: badRequestErr()}},
-			mintErr:   errors.New("人机验证窗口已关闭"),
-			wantErr:   guidance,
-			wantCalls: 1, wantTokened: []bool{false}, wantMinted: 1,
-		},
-		{
-			name:      "配置要求但铸 token 失败回退引导文案",
-			followed:  true,
-			config:    pixiv.RecaptchaPageConfig{SiteKey: "site-key", FollowRequiresToken: &requiresToken},
-			mintErr:   errors.New("无法从 pixiv 页面解析 recaptcha site key"),
-			wantErr:   guidance,
-			wantCalls: 0, wantMinted: 1,
-		},
-		{
-			name:      "非 400 错误原样透传",
-			followed:  true,
-			config:    pixiv.RecaptchaPageConfig{FollowRequiresToken: &notRequired},
-			responses: []followResponse{{err: &pixiv.PixivError{Kind: pixiv.KindServer}}},
-			wantErr:   (&pixiv.PixivError{Kind: pixiv.KindServer}).Error(),
-			wantCalls: 1, wantTokened: []bool{false},
-		},
-		{
-			name:      "取消关注不铸 token 不取配置",
-			followed:  false,
-			responses: []followResponse{{value: json.RawMessage(`{"type":"bookuser"}`)}},
-			wantCalls: 1, wantTokened: []bool{false},
-		},
+		{"要求验证", &required, nil, "", true},
+		{"无需验证", &optional, nil, "", false},
+		{"缺少标记", nil, nil, "", false},
+		{"配置失败", &required, errors.New("配置不可用"), "", false},
+		{"测试开关", &optional, nil, "1", true},
+	} {
+		for i, route := range routes {
+			for flags := range 4 {
+				followed, failMint := flags&1 != 0, flags&2 != 0
+				name := fmt.Sprintf("%s/响应%d/关注%t/验证失败%t", cfg.name, i, followed, failMint)
+				t.Run(name, func(t *testing.T) {
+					t.Setenv("PIXIV_TOOL_FORCE_RECAPTCHA_MINT", cfg.force)
+					stub := &stubBrowseAPI{
+						followConfig:    pixiv.RecaptchaPageConfig{SiteKey: "test-site", FollowRequiresToken: cfg.flag},
+						followConfigErr: cfg.err,
+						followResponses: route,
+					}
+					checkFollowSequence(t, stub, followed, followed && cfg.preflight, failMint)
+				})
+			}
+		}
 	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			stub := &stubBrowseAPI{
-				followConfig:    tc.config,
-				followConfigErr: tc.configErr,
-				followResponses: append([]followResponse(nil), tc.responses...),
-			}
-			minter := &stubBrowseMinter{token: tc.mintToken, err: tc.mintErr}
-			service := NewBrowse(
-				WithBrowseCookies(loggedInCookies()),
-				WithBrowseAPI(stub),
-				WithBrowseTokenMinter(minter),
-			)
-			value, err := service.UserFollow(ctx, 42, tc.followed)
-			if tc.wantErr != "" {
-				if err == nil || err.Error() != tc.wantErr {
-					t.Fatalf("错误 = %v，期望 %q", err, tc.wantErr)
-				}
-			} else {
-				if err != nil {
-					t.Fatalf("UserFollow 失败: %v", err)
-				}
-				if len(value) == 0 {
-					t.Fatal("成功应返回 JSON")
-				}
-			}
-			if len(stub.followCalls) != tc.wantCalls {
-				t.Fatalf("SetUserFollow 调用 %d 次，期望 %d 次: %+v", len(stub.followCalls), tc.wantCalls, stub.followCalls)
-			}
-			for i, call := range stub.followCalls {
-				if call.id != 42 || call.followed != tc.followed || call.restrict != 0 {
-					t.Fatalf("第 %d 次调用参数 = %+v", i+1, call)
-				}
-				if (call.token != nil) != tc.wantTokened[i] {
-					t.Fatalf("第 %d 次调用带 token = %v，期望 %v", i+1, call.token != nil, tc.wantTokened[i])
-				}
-			}
-			if len(minter.siteKeys) != tc.wantMinted {
-				t.Fatalf("铸造 %d 次，期望 %d 次", len(minter.siteKeys), tc.wantMinted)
-			}
-		})
-	}
+}
 
-	// 测试钩子：强制铸造跳过首次直发。
-	t.Setenv("PIXIV_TOOL_FORCE_RECAPTCHA_MINT", "1")
-	stub := &stubBrowseAPI{
-		followConfig:    pixiv.RecaptchaPageConfig{FollowRequiresToken: &notRequired},
-		followResponses: []followResponse{followOK()},
+func checkFollowSequence(t *testing.T, stub *stubBrowseAPI, followed, preflight, failMint bool) {
+	t.Helper()
+	route := stub.followResponses
+	minter := &stubBrowseMinter{token: "test-only"}
+	if failMint {
+		minter.err = errors.New("验证窗口已关闭")
 	}
-	minter := &stubBrowseMinter{token: "tok-forced"}
 	service := NewBrowse(WithBrowseCookies(loggedInCookies()), WithBrowseAPI(stub), WithBrowseTokenMinter(minter))
-	if _, err := service.UserFollow(ctx, 7, true); err != nil {
-		t.Fatalf("强制铸造关注失败: %v", err)
+	value, err := service.UserFollow(t.Context(), 42, followed)
+
+	// 取消关注始终直发。仅未验证的关注收到 400 时才允许再发一次。
+	retry := followed && !preflight && len(route) == 2
+	mint := preflight || retry
+	calls := 1
+	if retry {
+		calls++
 	}
-	if len(stub.followCalls) != 1 || stub.followCalls[0].token == nil || *stub.followCalls[0].token != "tok-forced" {
-		t.Fatalf("强制铸造应首跳直发并带 token: %+v", stub.followCalls)
+	if mint && failMint {
+		calls--
+	}
+	if stub.configCalls > 1 || (stub.configCalls == 1) != followed ||
+		len(minter.siteKeys) > 1 || (len(minter.siteKeys) == 1) != mint || len(stub.followCalls) != calls {
+		t.Fatalf("配置、验证和请求次数分别为 %d、%d、%d", stub.configCalls, len(minter.siteKeys), len(stub.followCalls))
+	}
+	for i, call := range stub.followCalls {
+		if call.id != 42 || call.followed != followed || call.restrict != 0 ||
+			(call.token != nil) != (preflight || i == 1) || (call.token != nil && *call.token != minter.token) {
+			t.Fatalf("第 %d 次请求参数错误", i+1)
+		}
+	}
+	if mint && (failMint || pixiv.IsBadRequest(route[calls-1].err)) {
+		if err == nil || err.Error() != browse.UserFollowRecaptchaGuidanceError().Error() {
+			t.Fatal("验证失败或重试仍为 400 时应给出指引")
+		}
+		return
+	}
+	if err != route[calls-1].err || string(value) != string(route[calls-1].value) {
+		t.Fatal("其他结果应原样透传")
 	}
 }
 

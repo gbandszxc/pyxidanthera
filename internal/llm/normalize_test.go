@@ -1,6 +1,7 @@
 package llm
 
 import (
+	"math"
 	"reflect"
 	"testing"
 )
@@ -20,6 +21,70 @@ func TestNormalizeExtraChatKeepsUserFieldsAndAddsDefaults(t *testing.T) {
 	}
 	if _, present := params["max_tokens"]; present {
 		t.Fatalf("旧上限字段未移除：%v", params)
+	}
+}
+
+func TestUnsignedValuesStayIntegral(t *testing.T) {
+	for _, v := range []any{math.NaN(), math.Inf(1), -1.0, 0.5, 1.5, float64(1 << 64)} {
+		if _, ok := asUint(v); ok {
+			t.Errorf("无效上限 %v 被转换为整数", v)
+		}
+		if _, ok := looseUint(v); ok {
+			t.Errorf("无效用量 %v 被转换为整数", v)
+		}
+	}
+	for _, v := range []any{0.0, float64(1 << 50), uint64(math.MaxUint64), int(3), int64(2)} {
+		n, ok := asUint(v)
+		if m, valid := looseUint(v); !ok || !valid || n != m {
+			t.Fatal("有效非负整数被改变")
+		}
+	}
+	if got, ok := looseUint(" 42 "); !ok || got != 42 {
+		t.Fatal("无法读取兼容网关发送的用量字符串")
+	}
+}
+
+// 三协议 × 三个上限字段的所有子集 × 三个输入分档。
+// 目标协议字段优先，其余别名之间沿用历史优先级。配置与线上请求只应出现一个上限。
+func TestOutputCapPowerSet(t *testing.T) {
+	const chat, responses, anthropic = "max_completion_tokens", "max_output_tokens", "max_tokens"
+	for _, tc := range []struct {
+		format      Format
+		model, wire string
+		keys        [3]string
+	}{
+		{FormatChatCompletions, "gpt-5", chat, [3]string{chat, anthropic, responses}},
+		{FormatChatCompletions, "vendor/gpt-5", anthropic, [3]string{chat, anthropic, responses}},
+		{FormatResponses, "m", responses, [3]string{responses, chat, anthropic}},
+		{FormatAnthropic, "m", anthropic, [3]string{anthropic, chat, responses}},
+	} {
+		for mask := range 8 {
+			for _, size := range []int{6000, 6001, 24001} {
+				in := map[string]any{"custom": true}
+				want := float64(DynamicOutputCap(size))
+				for i := 2; i >= 0; i-- {
+					if mask&(1<<i) != 0 {
+						want = float64(5000 + i)
+						in[tc.keys[i]] = want
+					}
+				}
+				before := cloneJSON(in)
+				got := NormalizeExtra(in, tc.format, size)
+				if !reflect.DeepEqual(in, before) || !reflect.DeepEqual(got, NormalizeExtra(got, tc.format, size)) {
+					t.Fatalf("%v/%03b 归一化修改输入或重复执行不稳定 %v", tc.format, mask, got)
+				}
+				req := Request{Model: tc.model, Messages: []Message{{Role: RoleUser, Text: "hello"}}, MaxTokens: new(uint64(9999)), AdditionalParams: got}
+				body := encodedBody(t, tc.format, "", req)
+				for i, key := range tc.keys {
+					if v, ok := got[key]; ok != (i == 0) || ok && v != want {
+						t.Fatalf("%v/%03b 归一化上限预期 %s=%v，得到 %v", tc.format, mask, tc.keys[0], want, got)
+					}
+					if v, ok := body[key]; ok != (key == tc.wire) || ok && v != float64(9999) {
+						t.Fatalf("%v/%03b 运行上限预期 %s=9999，得到 %v", tc.format, mask, tc.wire, body)
+					}
+				}
+			}
+		}
 	}
 }
 

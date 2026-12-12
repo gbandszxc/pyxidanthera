@@ -173,7 +173,7 @@ func withModelServer(t *testing.T, ctx *JobContext, model *scriptedModel) {
 func frozenConstraints(t *testing.T, ctx *JobContext) {
 	t.Helper()
 	constraints := translate.Constraints{Version: 1, Terms: []translate.AgentTerm{}, Frozen: true}
-	if err := writeConstraints(ctx, &constraints); err != nil {
+	if err := ctx.artifacts.WriteConstraints(&constraints); err != nil {
 		t.Fatalf("写入约束: %v", err)
 	}
 }
@@ -189,7 +189,7 @@ func TestRunTranslatorSubmitsDraftAndAccumulatesUsage(t *testing.T) {
 	ctx := newDispatchFixture(t)
 	writePlanFor(t, ctx, "c0001")
 	chunk := testChunk("c0001", 1, "p001-l001-s0", "こんにちは")
-	if err := ctx.artifacts().WriteChunk(&chunk); err != nil {
+	if err := ctx.artifacts.WriteChunk(&chunk); err != nil {
 		t.Fatalf("写入分块: %v", err)
 	}
 	frozenConstraints(t, ctx)
@@ -211,7 +211,7 @@ func TestRunTranslatorSubmitsDraftAndAccumulatesUsage(t *testing.T) {
 	if model.requestCount() != 3 {
 		t.Fatalf("应只请求模型 3 次，实际 %d", model.requestCount())
 	}
-	draft, found, err := readDraft(ctx, "c0001")
+	draft, found, err := ctx.artifacts.ReadDraft("c0001")
 	if err != nil || !found {
 		t.Fatalf("草稿应落盘: found=%v err=%v", found, err)
 	}
@@ -237,7 +237,7 @@ func TestRunTranslatorRefusalIsClassifiedAndBlocksChunk(t *testing.T) {
 	ctx := newDispatchFixture(t)
 	writePlanFor(t, ctx, "c0001")
 	chunk := testChunk("c0001", 1, "p001-l001-s0", "こんにちは")
-	if err := ctx.artifacts().WriteChunk(&chunk); err != nil {
+	if err := ctx.artifacts.WriteChunk(&chunk); err != nil {
 		t.Fatalf("写入分块: %v", err)
 	}
 	frozenConstraints(t, ctx)
@@ -309,7 +309,7 @@ func TestDispatchImplContentRefusalFailsFastAndKeepsOtherChunks(t *testing.T) {
 	for index, id := range chunkIDs {
 		segmentID := fmt.Sprintf("p%03d-l001-s0", index+1)
 		chunk := testChunk(id, uint32(index+1), segmentID, "こんにちは")
-		if err := ctx.artifacts().WriteChunk(&chunk); err != nil {
+		if err := ctx.artifacts.WriteChunk(&chunk); err != nil {
 			t.Fatalf("写入 %s: %v", id, err)
 		}
 	}
@@ -407,7 +407,7 @@ func TestDispatchImplCancellationStopsInFlightSubagents(t *testing.T) {
 	ctx := newDispatchFixture(t)
 	writePlanFor(t, ctx, "c0001")
 	chunk := testChunk("c0001", 1, "p001-l001-s0", "こんにちは")
-	if err := ctx.artifacts().WriteChunk(&chunk); err != nil {
+	if err := ctx.artifacts.WriteChunk(&chunk); err != nil {
 		t.Fatalf("写入分块: %v", err)
 	}
 	frozenConstraints(t, ctx)

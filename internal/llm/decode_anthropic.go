@@ -28,12 +28,11 @@ type anthropicBlock struct {
 	kind      string
 	id        string
 	name      string
-	started   bool
 	text      strings.Builder
 	thinking  strings.Builder
 	signature strings.Builder
 	data      strings.Builder
-	input     strings.Builder
+	input     string
 }
 
 func (d *anthropicDecoder) terminal() bool { return d.completed }
@@ -48,21 +47,9 @@ func (d *anthropicDecoder) outputItems() []jsontext.Value {
 }
 
 func (d *anthropicDecoder) decode(frame sseFrame) ([]Event, error) {
-	data := strings.TrimSpace(frame.data)
-	if data == "[DONE]" {
-		d.completed = true
-		return nil, nil
-	}
-	if data == "" {
-		return nil, nil
-	}
-	object := asObject(parseJSONValue([]byte(data)))
+	kind, object, err := frame.payload(d.key, &d.completed)
 	if object == nil {
-		return nil, nil
-	}
-	kind := frame.event
-	if kind == "" {
-		kind, _ = stringAt(object, "type")
+		return nil, err
 	}
 	var events []Event
 	switch kind {
@@ -84,11 +71,10 @@ func (d *anthropicDecoder) decode(frame sseFrame) ([]Event, error) {
 		case "tool_use":
 			state.id, _ = stringAt(block, "id")
 			state.name, _ = stringAt(block, "name")
-			d.calls.start(index, state.id, state.name, &events)
-			if input := objectAt(block, "input"); input != nil && len(input) > 0 {
-				if raw := rawJSON(input); raw != nil {
-					state.input.Write(raw)
-				}
+			call := d.calls.get(index)
+			call.start(state.id, state.name, &events)
+			if input := objectAt(block, "input"); len(input) > 0 && !call.closed {
+				call.args.Write(rawJSON(input))
 			}
 		case "text":
 			if text, ok := stringAt(block, "text"); ok && text != "" {
@@ -138,10 +124,7 @@ func (d *anthropicDecoder) decode(frame sseFrame) ([]Event, error) {
 			}
 		case "input_json_delta":
 			if partial, ok := stringAt(delta, "partial_json"); ok && partial != "" {
-				if state != nil {
-					state.input.WriteString(partial)
-				}
-				d.calls.appendArgs(index, partial, &events)
+				d.calls.get(index).appendArgs(partial, &events)
 			}
 		}
 	case "content_block_stop":
@@ -160,12 +143,6 @@ func (d *anthropicDecoder) decode(frame sseFrame) ([]Event, error) {
 		d.completed = true
 	case "ping", "":
 		// 保活。
-	case "error":
-		node := object["error"]
-		if node == nil {
-			node = object
-		}
-		return nil, streamError(node, d.key, "模型请求失败，请检查模型 ID 与高级 JSON 后重试")
 	default:
 		// 未知事件忽略（网关可能插入自定义事件）。
 	}
@@ -188,7 +165,12 @@ func (d *anthropicDecoder) beginBlock(index int) *anthropicBlock {
 // redacted 有 data、tool_use 的 input 是对象）决定是否输出 provider 项。
 func (d *anthropicDecoder) stopBlock(index int, events *[]Event) {
 	state := d.open[index]
-	d.calls.finish(index, "", events)
+	if call := d.calls.calls[index]; call != nil {
+		call.finish(events)
+		if state != nil {
+			state.input = call.final
+		}
+	}
 	if state == nil {
 		return
 	}
@@ -232,7 +214,7 @@ func (b *anthropicBlock) item() (map[string]any, bool) {
 		return map[string]any{"type": "redacted_thinking", "data": data}, true
 	case "tool_use":
 		input := map[string]any{}
-		if raw := strings.TrimSpace(b.input.String()); raw != "" {
+		if raw := strings.TrimSpace(b.input); raw != "" {
 			parsed := asObject(parseJSONValue([]byte(raw)))
 			if parsed == nil {
 				// input 不是 JSON 对象：Rig 让该调用不保留 provider 项。

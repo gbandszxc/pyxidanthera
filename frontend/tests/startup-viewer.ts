@@ -133,6 +133,20 @@ async function run() {
   filmstrip.querySelector("button")!.dispatchEvent(new KeyboardEvent("keydown", { key: "PageUp", bubbles: true, cancelable: true }));
   await nextTick();
   assert(label() === "第 1-2 / 5 页", "鼠标回到图片后翻作品页，不受胶卷残留焦点影响");
+  // 交替阅读方向后，翻页组布局、按键语义、奇数尾页和边界应始终一致。
+  for (const rtl of [true, false, true]) {
+    const pager = host.querySelector<HTMLElement>(".fs-pager")!;
+    assert(getComputedStyle(pager).flexDirection === (rtl ? "row-reverse" : "row"), "翻页控件随阅读方向镜像");
+    let group = 0;
+    for (const delta of [-1, 1, 1, 1, -1, 1, -1, -1]) {
+      await key((delta === 1) === rtl ? "ArrowLeft" : "ArrowRight");
+      group = Math.max(0, Math.min(2, group + delta));
+      const range = ["1-2", "3-4", "5"][group];
+      assert(label() === `第 ${range} / 5 页`, "双页按阅读方向翻页，首末组不越界");
+    }
+    host.querySelector<HTMLElement>('md-icon-button[title^="阅读方向"]')!.click();
+    await nextTick();
+  }
   window.dispatchEvent(new Event("blur"));
   await key("Escape");
   assert(!host.querySelector(".fs-overlay") && document.activeElement === host.querySelector(".stage-scroll"), "退出恢复舞台焦点");

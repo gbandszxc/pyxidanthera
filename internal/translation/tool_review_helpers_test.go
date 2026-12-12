@@ -2,11 +2,78 @@
 package translation
 
 import (
+	"encoding/json/v2"
+	"slices"
+	"strings"
 	"sync"
 	"testing"
 
 	"github.com/gbandszxc/pyxidanthera/internal/translate"
 )
+
+// 对左、右两棵子树分别再次细分，模拟续跑后重复调用 prepare_source。
+func TestPreparePreservesSplitPlan(t *testing.T) {
+	for _, side := range []int{0, 1} {
+		ctx := newToolFixture(t)
+		ctx.settings.TranslationAgentSplitDepth = 3
+		ctx.settings.TranslationAgentChunkTargetChars = 10000
+		ctx.settings.TranslationAgentContextChars = 4000
+		line := strings.Repeat("甲", 1500) + strings.Repeat("乙", 1500) + strings.Repeat("丙", 1500) + strings.Repeat("丁", 1500)
+		if err := ctx.store.WriteAtomic("source/input.json", []byte(`{"title":"test","content":`+quoteJSON(line)+`}`)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := prepareSourceImpl(ctx); err != nil {
+			t.Fatal(err)
+		}
+		children, status := splitChunk(ctx, "c0001")
+		if status != "" {
+			t.Fatal(status)
+		}
+		child, _, err := ctx.artifacts.ReadChunk(children[0])
+		if err != nil || child.NextContext != strings.Repeat("丙", 1500)+strings.Repeat("丁", 1500) {
+			t.Error("同一行细分后上下文不得插入换行")
+		}
+		if _, status := splitChunk(ctx, children[side]); status != "" {
+			t.Fatal(status)
+		}
+		before, err := ctx.planIDs()
+		if err != nil || len(before) != 3 {
+			t.Fatalf("派生计划 %v，%v", before, err)
+		}
+		response, err := prepareSourceImpl(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var result struct {
+			IDs    []string `json:"chunk_ids"`
+			Chunks int      `json:"chunks"`
+		}
+		if err := json.Unmarshal([]byte(response), &result); err != nil {
+			t.Fatal(err)
+		}
+		after, err := ctx.planIDs()
+		disk, ok := readPlan(ctx)
+		if !ok || err != nil || result.Chunks != len(before) || !slices.Equal(result.IDs, before) || !slices.Equal(planEntryIDs(disk), before) || !slices.Equal(after, before) {
+			t.Fatalf("细分后重复准备丢失叶块，原计划 %v，磁盘 %v，缓存 %v，工具 %v", before, planEntryIDs(disk), after, result.IDs)
+		}
+	}
+}
+
+func TestReviewNeverEnablesDisabledThinking(t *testing.T) {
+	for _, format := range []string{"chat_completions", "responses", "anthropic"} {
+		for _, params := range []map[string]any{
+			{}, {"reasoning_effort": "none"}, {"reasoning": map[string]any{"effort": "none"}}, {"thinking": map[string]any{"type": "disabled"}},
+		} {
+			before, _ := json.Marshal(params, json.Deterministic(true))
+			cap := uint64(8192)
+			applyReviewThinking(params, format, &cap)
+			after, _ := json.Marshal(params, json.Deterministic(true))
+			if string(before) != string(after) {
+				t.Errorf("%s 重新开启思考，%s → %s", format, before, after)
+			}
+		}
+	}
+}
 
 // splittableChunk 返回四片段块：可被 splitChunk 对半细分。
 func splittableChunk(chunkID string, order, page uint32) (string, uint32, []translate.SourceSegment) {
@@ -41,7 +108,7 @@ func TestSplitChunkUpdatesPlanAndCacheInStep(t *testing.T) {
 	seedChunk(t, ctx, secondID, secondOrder, secondSegments...)
 
 	// 预热缓存：此时与磁盘一致。
-	before, err := planIDs(ctx)
+	before, err := ctx.planIDs()
 	if err != nil || len(before) != 2 {
 		t.Fatalf("计划预热失败：%v %v", before, err)
 	}
@@ -67,7 +134,7 @@ func TestSplitChunkUpdatesPlanAndCacheInStep(t *testing.T) {
 			t.Fatalf("派生块应按计划顺序顶替原块：%v", onDisk)
 		}
 	}
-	cached, err := planIDs(ctx)
+	cached, err := ctx.planIDs()
 	if err != nil {
 		t.Fatalf("读取缓存计划失败：%v", err)
 	}
@@ -85,7 +152,7 @@ func TestSplitChunkUpdatesPlanAndCacheInStep(t *testing.T) {
 	}
 	// 派生块是对半细分：各 2 片段，父块仍保留在磁盘（只被移出计划）。
 	for _, id := range derived {
-		chunk, found, err := readChunk(ctx, id)
+		chunk, found, err := ctx.artifacts.ReadChunk(id)
 		if err != nil || !found {
 			t.Fatalf("派生块 %s 缺失：%v", id, err)
 		}
@@ -93,7 +160,7 @@ func TestSplitChunkUpdatesPlanAndCacheInStep(t *testing.T) {
 			t.Fatalf("派生块 %s 应各含 2 片段：%d", id, len(chunk.Segments))
 		}
 	}
-	original, found, _ := readChunk(ctx, firstID)
+	original, found, _ := ctx.artifacts.ReadChunk(firstID)
 	if !found || len(original.Segments) != 4 {
 		t.Fatal("父块产物应保留（只从计划移除）")
 	}
@@ -153,7 +220,7 @@ func TestConcurrentSplitKeepsAllDerivedChunks(t *testing.T) {
 		t.Fatalf("两块的 split 条目都应在计划中：%d", len(plan.Entries))
 	}
 	for id := range seen {
-		chunk, found, err := readChunk(ctx, id)
+		chunk, found, err := ctx.artifacts.ReadChunk(id)
 		if err != nil || !found {
 			t.Fatalf("派生块 %s 缺失：%v", id, err)
 		}

@@ -11,8 +11,8 @@ package agent
 import (
 	"context"
 	"encoding/json/v2"
+	"errors"
 	"log/slog"
-	"strings"
 	"sync"
 
 	"github.com/gbandszxc/pyxidanthera/internal/contract"
@@ -360,17 +360,12 @@ type CompactionResult struct {
 // 其余错误一律按压缩失败停止。
 var (
 	// ErrCompactionCancelled 表示摘要请求被取消。
-	ErrCompactionCancelled = errorString("压缩已取消")
+	ErrCompactionCancelled = errors.New("压缩已取消")
 	// ErrCompactionBudgetExhausted 表示任务预算已耗尽，无法发起摘要请求。
-	ErrCompactionBudgetExhausted = errorString("任务预算耗尽，无法发起摘要请求")
+	ErrCompactionBudgetExhausted = errors.New("任务预算耗尽，无法发起摘要请求")
 	// ErrNothingToCompact 表示没有可切分的旧历史。
-	ErrNothingToCompact = errorString("没有可压缩的历史")
+	ErrNothingToCompact = errors.New("没有可压缩的历史")
 )
-
-// errorString 是零依赖的静态错误（避免为此引入额外包级类型）。
-type errorString string
-
-func (e errorString) Error() string { return string(e) }
 
 // ContextCompactor 是上下文压缩能力（compaction.go 实现）。
 //
@@ -475,19 +470,4 @@ func (e *ToolError) Payload() string {
 // 单轮预算。运行层据此限制单轮工具结果的累计输入（ADR 0036）。
 type ToolResultEstimator interface {
 	Estimate(tool, args string) uint32
-}
-
-// truncateSafeText 压平控制字符并限长；不得传入原文、译文、提示词或凭据。
-func truncateSafeText(value string, limit int) string {
-	flattened := strings.Map(func(c rune) rune {
-		if c < 0x20 || c == 0x7f {
-			return ' '
-		}
-		return c
-	}, value)
-	runes := []rune(flattened)
-	if len(runes) <= limit {
-		return flattened
-	}
-	return string(runes[:limit]) + "…"
 }

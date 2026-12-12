@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/gbandszxc/pyxidanthera/internal/agent"
+	"github.com/gbandszxc/pyxidanthera/internal/textutil"
 	"github.com/gbandszxc/pyxidanthera/internal/translate"
 )
 
@@ -25,7 +26,6 @@ type reviewIssueArg struct {
 // `chunk_id` 锁定为本次派发的块；分级校验（pass 不得带阻塞级问题、needs_fix
 // 必须至少一条阻塞级问题）在写入之前完成。
 func submitReviewTool(ctx *JobContext, chunkID string) agent.Tool {
-	bound := chunkID
 	return agent.Tool{
 		Name: "submit_review",
 		Description: "提交本块审查结论；verdict=pass 时 issues 可为空或仅含 minor，" +
@@ -41,26 +41,18 @@ func submitReviewTool(ctx *JobContext, chunkID string) agent.Tool {
 			"required": []string{"chunk_id", "verdict", "issues", "notes"},
 		},
 		Run: func(_ context.Context, raw string) (string, error) {
-			args, err := decodeArgs(raw)
+			args, err := boundArgs(raw, chunkID)
 			if err != nil {
 				return "", err
 			}
-			requested, err := argStr(args, "chunk_id")
-			if err != nil {
-				return "", err
-			}
-			if requested != bound {
-				return "", toolErrorWith("out_of_scope", "只能提交本次派发的分块",
-					map[string]any{"expected": bound, "actual": requested})
-			}
-			chunk, found, err := readChunk(ctx, requested)
+			chunk, found, err := ctx.artifacts.ReadChunk(chunkID)
 			if err != nil {
 				return "", toolError("invalid_chunk", err.Error())
 			}
 			if !found {
-				return "", chunkIDError(requested)
+				return "", chunkIDError(chunkID)
 			}
-			draft, hasDraft, err := readDraft(ctx, requested)
+			draft, hasDraft, err := ctx.artifacts.ReadDraft(chunkID)
 			if err != nil {
 				return "", storageError(err)
 			}
@@ -113,9 +105,9 @@ func submitReviewTool(ctx *JobContext, chunkID string) agent.Tool {
 				}
 				issues = append(issues, translate.Issue{
 					SegmentID: *issue.SegmentID,
-					Kind:      truncateRunes(*issue.Kind, 64),
+					Kind:      textutil.Head(*issue.Kind, 64),
 					Severity:  severity,
-					Detail:    truncateRunes(*issue.Detail, 1_000),
+					Detail:    textutil.Head(*issue.Detail, 1_000),
 				})
 			}
 			if err := checkReviewGrading(verdict, issues); err != nil {
@@ -123,27 +115,25 @@ func submitReviewTool(ctx *JobContext, chunkID string) agent.Tool {
 			}
 			notes, _ := args["notes"].(string)
 			review := translate.Review{
-				ChunkID:      requested,
+				ChunkID:      chunkID,
 				DraftVersion: draft.Version,
 				Verdict:      verdict,
 				Issues:       issues,
-				Notes:        truncateRunes(notes, 2_000),
+				Notes:        textutil.Head(notes, 2_000),
 			}
-			if err := writeReview(ctx, &review); err != nil {
+			if err := writeStamped(ctx, "review", chunkID, phaseVersions(ctx).Review, ctx.artifacts.WriteReview, &review); err != nil {
 				return "", storageError(err)
 			}
-			versions := phaseVersions(ctx)
-			stamp(ctx, "review", requested, versions.Review)
 			// 草稿的 reviewed / needs_repair 标记随审查结论同步（同版本覆盖写）。
-			if current, found, err := readDraft(ctx, requested); err == nil && found && current.Version == review.DraftVersion {
+			if current, found, err := ctx.artifacts.ReadDraft(chunkID); err == nil && found && current.Version == review.DraftVersion {
 				current.Reviewed = review.Verdict == translate.ReviewVerdictPass
 				current.NeedsRepair = review.Verdict == translate.ReviewVerdictNeedsFix
-				_ = writeDraft(ctx, &current)
+				_ = ctx.artifacts.WriteDraft(&current)
 			}
 			_ = ctx.touchCheckpoint(agent.PhaseReview)
 			_ = ctx.refreshCounts()
 			return toolResult(map[string]any{
-				"chunk_id": requested,
+				"chunk_id": chunkID,
 				"verdict":  verdictStr(review.Verdict),
 				"issues":   len(review.Issues),
 			})
@@ -213,7 +203,7 @@ func readReviewSummaryTool(ctx *JobContext) agent.Tool {
 			unresolved := make([]string, 0)
 			perChunk := make([]map[string]any, 0, len(ids))
 			for _, id := range ids {
-				review, found, err := readReview(ctx, id)
+				review, found, err := ctx.artifacts.ReadReview(id)
 				if err != nil {
 					return "", storageError(err)
 				}
@@ -290,7 +280,7 @@ func reviewSummaryIDs(ctx *JobContext, args map[string]any) ([]string, error) {
 		}
 		return dedupStrings(values), nil
 	}
-	ids, err := planIDs(ctx)
+	ids, err := ctx.planIDs()
 	if err != nil {
 		return nil, toolError("not_prepared", err.Error())
 	}

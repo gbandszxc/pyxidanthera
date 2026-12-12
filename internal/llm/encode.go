@@ -34,9 +34,6 @@ func encodeRequestBody(format Format, defaultModel string, req Request, stream b
 		if req.ToolChoice != nil && len(req.Tools) > 0 {
 			body["tool_choice"] = chatToolChoice(req.ToolChoice)
 		}
-		if req.MaxTokens != nil {
-			body[chatCapField(model)] = *req.MaxTokens
-		}
 		if req.Reasoning != nil {
 			body["reasoning_effort"] = effortOr(req.Reasoning.Effort)
 		}
@@ -46,9 +43,6 @@ func encodeRequestBody(format Format, defaultModel string, req Request, stream b
 		}
 		if req.ToolChoice != nil && len(req.Tools) > 0 {
 			body["tool_choice"] = responsesToolChoice(req.ToolChoice)
-		}
-		if req.MaxTokens != nil {
-			body["max_output_tokens"] = *req.MaxTokens
 		}
 		if req.Reasoning != nil {
 			effort := effortOr(req.Reasoning.Effort)
@@ -67,9 +61,6 @@ func encodeRequestBody(format Format, defaultModel string, req Request, stream b
 		}
 		if req.ToolChoice != nil && len(req.Tools) > 0 {
 			body["tool_choice"] = anthropicToolChoice(req.ToolChoice)
-		}
-		if req.MaxTokens != nil {
-			body["max_tokens"] = *req.MaxTokens
 		}
 	default:
 		return nil, protocolError("翻译接口协议无效，请在设置中选择")
@@ -150,6 +141,9 @@ func encodeRequestBody(format Format, defaultModel string, req Request, stream b
 	// 留在扩展字段里，这里以 typed 值重新覆盖，语义与 Rust 运行层的
 	// max_tokens 覆盖一致。
 	if req.MaxTokens != nil {
+		for _, key := range outputCapKeys {
+			delete(body, key)
+		}
 		switch format {
 		case FormatChatCompletions:
 			body[chatCapField(model)] = *req.MaxTokens
@@ -198,7 +192,7 @@ func anthropicThinking(maxTokens uint64, reasoning *Reasoning) (map[string]any, 
 	if maxTokens <= 1024 {
 		return nil, false
 	}
-	budget := uint64(reasoning.BudgetTokens)
+	budget := uint64(max(0, reasoning.BudgetTokens))
 	if budget == 0 {
 		switch level {
 		case "low":
@@ -209,13 +203,8 @@ func anthropicThinking(maxTokens uint64, reasoning *Reasoning) (map[string]any, 
 			budget = 8192
 		}
 	}
-	if limit := maxTokens - 1024; budget > limit {
-		budget = limit
-	}
-	if budget < 1024 {
-		budget = 1024
-	}
-	return map[string]any{"type": "enabled", "budget_tokens": budget}, true
+	budget = max(uint64(1024), min(budget, maxTokens-1024))
+	return map[string]any{"type": "enabled", "budget_tokens": float64(budget)}, true
 }
 
 func effortOr(effort string) string {
@@ -303,7 +292,11 @@ func chatMessages(model string, req Request) []any {
 				wire["tool_calls"] = calls
 			}
 			if message.Text == "" && len(message.ToolCalls) == 0 {
-				continue
+				if reasoningField == "" || message.Reasoning == "" {
+					continue
+				}
+				// 仅有推理的回合也参与续跑。兼容网关要求无工具的助手消息带 content。
+				wire["content"] = ""
 			}
 			messages = append(messages, wire)
 		case RoleTool:

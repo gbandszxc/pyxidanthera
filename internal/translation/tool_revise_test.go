@@ -7,11 +7,70 @@ package translation
 
 import (
 	"errors"
+	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/gbandszxc/pyxidanthera/internal/agent"
 	"github.com/gbandszxc/pyxidanthera/internal/translate"
 )
+
+// 穷举三个片段的所有非空补丁子集，逆序提交仍只改指定位置，后继失败不能改变输入。
+func TestPatchIsolation(t *testing.T) {
+	for mask := 1; mask < 8; mask++ {
+		d := patchedDraft()
+		want := patchedDraft()
+		var patches []translate.TranslatedSegment
+		for i, seg := range d.Segments {
+			if mask&(1<<i) != 0 {
+				seg.Text += "修订"
+				want.Segments[i] = seg
+				patches = append(patches, seg)
+			}
+		}
+		slices.Reverse(patches)
+		got, err := applyDraftPatches(d, patches)
+		want.Version++
+		want.Reviewed = false
+		want.NeedsRepair = false
+		if err != nil || !reflect.DeepEqual(got, want) {
+			t.Fatalf("补丁集 %03b 未精确应用", mask)
+		}
+		if _, err := applyDraftPatches(d, append(patches, patches[0])); toolErrorCode(t, err) != "duplicate_segment" {
+			t.Fatal("重复补丁未拒绝")
+		}
+		if !reflect.DeepEqual(d, patchedDraft()) {
+			t.Fatal("旧草稿被改写")
+		}
+	}
+}
+
+func TestSegmentArgumentShapes(t *testing.T) {
+	for _, tc := range []struct{ field, key string }{{"segments", "id"}, {"patches", "segment_id"}} {
+		for _, id := range []any{nil, true, 2.0, "", "a"} {
+			for _, text := range []any{nil, false, 1.0, "", "合法"} {
+				row := map[string]any{}
+				if id != nil {
+					row[tc.key] = id
+				}
+				if text != nil {
+					row["text"] = text
+				}
+				args := map[string]any{tc.field: []any{row}}
+				segments, err := readSegments(args, tc.field, tc.key)
+				wantID, idOK := id.(string)
+				wantText, textOK := text.(string)
+				if !idOK || !textOK {
+					if toolErrorCode(t, err) != "invalid_args" {
+						t.Fatal("非字符串参数未拒绝")
+					}
+				} else if err != nil || len(segments) != 1 || segments[0].ID != wantID || segments[0].Text != wantText {
+					t.Fatal("读取必填字段不一致")
+				}
+			}
+		}
+	}
+}
 
 // reviewIssue 构造一条测试用审查问题。
 func reviewIssue(segmentID string, severity translate.Severity) translate.Issue {
@@ -95,8 +154,8 @@ func TestNeedsFixRequiresAtLeastOneBlockingIssue(t *testing.T) {
 
 func TestRevisePatchesReplaceOnlyNamedSegmentsAndBumpVersion(t *testing.T) {
 	existing := patchedDraft()
-	draft, err := applyDraftPatches(existing, []draftPatchArg{
-		{SegmentID: "p001-l001-s0", Text: "第二段（修订）"},
+	draft, err := applyDraftPatches(existing, []translate.TranslatedSegment{
+		{ID: "p001-l001-s0", Text: "第二段（修订）"},
 	})
 	if err != nil {
 		t.Fatalf("合法补丁应通过：%v", err)
@@ -135,17 +194,17 @@ func TestRevisePatchesRejectInvalidInput(t *testing.T) {
 	existing := patchedDraft()
 	cases := []struct {
 		name    string
-		patches []draftPatchArg
+		patches []translate.TranslatedSegment
 		code    string
 	}{
 		{"空补丁", nil, "invalid_args"},
-		{"重复片段", []draftPatchArg{
-			{SegmentID: "p001-l000-s0", Text: "一"},
-			{SegmentID: "p001-l000-s0", Text: "二"},
+		{"重复片段", []translate.TranslatedSegment{
+			{ID: "p001-l000-s0", Text: "一"},
+			{ID: "p001-l000-s0", Text: "二"},
 		}, "duplicate_segment"},
-		{"越界片段", []draftPatchArg{{SegmentID: "p999-l000-s0", Text: "越界"}}, "unknown_segment"},
-		{"空白译文", []draftPatchArg{{SegmentID: "p001-l000-s0", Text: "   "}}, "empty_translation"},
-		{"空片段 ID", []draftPatchArg{{SegmentID: "  ", Text: "x"}}, "invalid_args"},
+		{"越界片段", []translate.TranslatedSegment{{ID: "p999-l000-s0", Text: "越界"}}, "unknown_segment"},
+		{"空白译文", []translate.TranslatedSegment{{ID: "p001-l000-s0", Text: "   "}}, "empty_translation"},
+		{"空片段 ID", []translate.TranslatedSegment{{ID: "  ", Text: "x"}}, "invalid_args"},
 	}
 	for _, testCase := range cases {
 		t.Run(testCase.name, func(t *testing.T) {
@@ -160,7 +219,7 @@ func TestRevisePatchesRejectInvalidInput(t *testing.T) {
 func TestReviewThinkingDowngradeMatchesProtocolShapes(t *testing.T) {
 	// Chat：顶层字段。
 	params := map[string]any{"reasoning_effort": "medium"}
-	applyReviewThinking(&params, "chat_completions", nil)
+	applyReviewThinking(params, "chat_completions", nil)
 	if params["reasoning_effort"] != "low" {
 		t.Fatalf("chat reasoning_effort 应降为 low：%v", params)
 	}
@@ -170,7 +229,7 @@ func TestReviewThinkingDowngradeMatchesProtocolShapes(t *testing.T) {
 
 	// Responses：嵌套 reasoning.effort；顶层无效字段不得出现。
 	params = map[string]any{"reasoning": map[string]any{"effort": "medium", "summary": "auto"}}
-	applyReviewThinking(&params, "responses", nil)
+	applyReviewThinking(params, "responses", nil)
 	reasoning, _ := params["reasoning"].(map[string]any)
 	if reasoning["effort"] != "low" || reasoning["summary"] != "auto" {
 		t.Fatalf("responses 只改 effort：%v", reasoning)
@@ -182,7 +241,7 @@ func TestReviewThinkingDowngradeMatchesProtocolShapes(t *testing.T) {
 	// Anthropic：thinking.budget_tokens 重算为 low 档（2048）。
 	params = map[string]any{"thinking": map[string]any{"type": "enabled", "budget_tokens": uint64(4_096)}}
 	cap := uint64(262_144)
-	applyReviewThinking(&params, "anthropic", &cap)
+	applyReviewThinking(params, "anthropic", &cap)
 	thinking, _ := params["thinking"].(map[string]any)
 	if thinking["budget_tokens"] != uint64(2_048) {
 		t.Fatalf("anthropic 预算应为 2048：%v", thinking)
@@ -194,7 +253,7 @@ func TestReviewThinkingDowngradeMatchesProtocolShapes(t *testing.T) {
 	// 输出上限过小时预算收到 max-1024，且不低于 1024。
 	params = map[string]any{"thinking": map[string]any{"type": "enabled", "budget_tokens": uint64(4_096)}}
 	smallCap := uint64(2_048)
-	applyReviewThinking(&params, "anthropic", &smallCap)
+	applyReviewThinking(params, "anthropic", &smallCap)
 	thinking, _ = params["thinking"].(map[string]any)
 	if thinking["budget_tokens"] != uint64(1_024) {
 		t.Fatalf("小上限下预算应为 1024：%v", thinking)
@@ -202,31 +261,12 @@ func TestReviewThinkingDowngradeMatchesProtocolShapes(t *testing.T) {
 
 	// 用户显式关闭思考（无对应字段）时不强行开启。
 	params = map[string]any{"temperature": 1}
-	applyReviewThinking(&params, "anthropic", &cap)
+	applyReviewThinking(params, "anthropic", &cap)
 	if _, exists := params["thinking"]; exists {
 		t.Fatalf("不得凭空开启 thinking：%v", params)
 	}
 	if _, exists := params["reasoning_effort"]; exists {
 		t.Fatalf("不得凭空开启 reasoning_effort：%v", params)
-	}
-}
-
-func TestHeadAndTailCharsKeepUnicodeBoundaries(t *testing.T) {
-	text := "一二三四五"
-	if got := headChars(text, 2); got != "一二" {
-		t.Fatalf("headChars 结果不符：%q", got)
-	}
-	if got := tailChars(text, 2); got != "四五" {
-		t.Fatalf("tailChars 结果不符：%q", got)
-	}
-	if got := headChars(text, 10); got != text {
-		t.Fatalf("超长 headChars 应原样返回：%q", got)
-	}
-	if got := tailChars(text, 10); got != text {
-		t.Fatalf("超长 tailChars 应原样返回：%q", got)
-	}
-	if got := headChars(text, 0); got != "" {
-		t.Fatalf("零长度 headChars 应为空：%q", got)
 	}
 }
 

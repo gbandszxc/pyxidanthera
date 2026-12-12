@@ -4,6 +4,7 @@ import (
 	"context"
 	jsonv2 "encoding/json/v2"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -245,11 +246,14 @@ func TestCommentsClosedEnvelopeAndBadRequestGate(t *testing.T) {
 	}
 
 	// 400 判定只认 classifyStatus 的 "HTTP 400" 文案；API error 与其他状态码不触发。
-	if !pixiv.IsBadRequest(&pixiv.PixivError{Kind: pixiv.KindClient, Detail: "HTTP 400"}) {
-		t.Fatalf("HTTP 400 应识别为 bad request")
-	}
-	if pixiv.IsBadRequest(&pixiv.PixivError{Kind: pixiv.KindClient, Detail: "HTTP 418"}) {
-		t.Fatalf("HTTP 418 不应识别")
+	for kind := pixiv.KindAuth; kind <= pixiv.KindNetwork; kind++ {
+		for status := 400; status < 600; status++ {
+			err := &pixiv.PixivError{Kind: kind, Detail: fmt.Sprintf("HTTP %d", status)}
+			want := kind == pixiv.KindClient && status == 400
+			if pixiv.IsBadRequest(err) != want || pixiv.IsBadRequest(fmt.Errorf("读取评论: %w", err)) != want {
+				t.Errorf("错误类型 %d，状态 %d，关闭判定应为 %v", kind, status, want)
+			}
+		}
 	}
 	if pixiv.IsBadRequest(&pixiv.PixivError{Kind: pixiv.KindClient, Detail: "API error: 不正确的请求。"}) {
 		t.Fatalf("API error 信封不应识别为 HTTP 400")

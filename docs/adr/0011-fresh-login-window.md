@@ -59,3 +59,5 @@ profile**：`<config>/login-browser-profile` / `<config>/login-webview-profile`�
 - 浏览器启动序列多一次 CDP 往返（毫秒级）；启动页短暂显示 about:blank
   后跳转登录页。
 - webview 回退路径每次登录重建 profile，首次加载略慢（回退路径低频，可接受）。
+
+持久化登录态的 UTF-8 分片只作用于系统凭据写入和旧条目迁移（[ADR 0060](0060-mygo-secrets-and-legacy-migration.md)）。登录窗口仍从未登录状态启动，隔离目录生命周期保持不变。

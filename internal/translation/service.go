@@ -157,10 +157,7 @@ func (m ModelConfig) RequestParams(inputChars int) (*uint64, map[string]any, err
 		return nil, nil, err
 	}
 	defaults := llm.RequestDefaults(m.extraObject(), format, inputChars)
-	params := make(map[string]any, len(defaults.AdditionalParams))
-	for key, value := range defaults.AdditionalParams {
-		params[key] = value
-	}
+	params := defaults.AdditionalParams
 	var cap *uint64
 	if format == llm.FormatChatCompletions {
 		if raw, present := params["max_completion_tokens"]; present {
@@ -246,8 +243,9 @@ type ServiceInner struct {
 	// Credentials 是翻译 API Key 来源。
 	Credentials CredentialProvider
 
-	// JobsMu 保护 Jobs 索引。
-	JobsMu sync.Mutex
+	// JobsMu 仅保护索引及各控制锁的引用计数，不在锁内等凭据或磁盘。
+	commands map[string]*jobCommand
+	JobsMu   sync.Mutex
 	// Jobs 是活跃 Job 索引（进程内句柄）。
 	Jobs map[agent.JobID]*JobHandle
 
@@ -255,6 +253,35 @@ type ServiceInner struct {
 	NovelLocksMu sync.Mutex
 	// NovelLocks 是同一小说的串行锁：一次只允许一个 Job 运行。
 	NovelLocks map[int64]*keyedMutex
+}
+
+// jobCommand 串行化同一 Job 的恢复、额度与清单操作。用户数包含等锁者，归零即回收。
+type jobCommand struct {
+	mu    sync.Mutex
+	users int
+}
+
+func (s *TranslationService) lockJob(id string) func() {
+	in := s.inner
+	in.JobsMu.Lock()
+	cmd := in.commands[id]
+	if cmd == nil {
+		cmd = &jobCommand{}
+		in.commands[id] = cmd
+	}
+	cmd.users++
+	in.JobsMu.Unlock()
+
+	cmd.mu.Lock()
+	return func() {
+		cmd.mu.Unlock()
+		in.JobsMu.Lock()
+		cmd.users--
+		if cmd.users == 0 {
+			delete(in.commands, id)
+		}
+		in.JobsMu.Unlock()
+	}
 }
 
 // TranslationService 是翻译 Job 服务。零值不可用；由生命周期单元构造。
@@ -371,6 +398,7 @@ func newServiceInner(
 		Sink:        sink,
 		Credentials: credentials,
 		Jobs:        make(map[agent.JobID]*JobHandle),
+		commands:    make(map[string]*jobCommand),
 		NovelLocks:  make(map[int64]*keyedMutex),
 	}
 }

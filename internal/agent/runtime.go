@@ -19,9 +19,11 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/gbandszxc/pyxidanthera/internal/contract"
 	"github.com/gbandszxc/pyxidanthera/internal/llm"
+	"github.com/gbandszxc/pyxidanthera/internal/textutil"
 )
 
 // 预览事件的最小间隔（事件层还有 150ms 的合并窗口）。
@@ -306,13 +308,10 @@ type runState struct {
 	corrections        uint32
 	turnResultTokens   uint32
 
-	preview         Preview
+	text, reasoning strings.Builder
 	lastPreviewEmit time.Time
 	current         *CurrentWork
 	compactionCache *compactionCache
-	lastHistory     []llm.Message
-	lastPrompt      []llm.Message
-	hasLastContext  bool
 }
 
 type compactionCache struct {
@@ -344,51 +343,20 @@ func (s *runState) logEvent(level slog.Level, event string, fields ...slog.Attr)
 	s.sink.Log(level, s.scope, s.role, s.phase, "", event, fields)
 }
 
-func logStringAttr(key, value string) slog.Attr { return slog.String(key, value) }
-
-func logIntAttr(key string, value int) slog.Attr { return slog.Int(key, value) }
-
-func logUintAttr(key string, value uint32) slog.Attr {
-	return slog.String(key, fmt.Sprintf("%d", value))
+// 正文和思考已为续跑完整收集。仅在派发事件时截取尾窗，避免逐增量重复复制。
+func (s *runState) preview() Preview {
+	return Preview{
+		Summary:   textutil.Tail(s.text.String(), previewTailChars),
+		Reasoning: textutil.Tail(s.reasoning.String(), previewTailChars),
+	}
 }
 
-func (s *runState) maybeEmitPreview(force bool) {
-	now := time.Now()
-	if !s.lastPreviewEmit.IsZero() && !force && now.Sub(s.lastPreviewEmit) < previewEmitInterval {
-		return
-	}
-	s.lastPreviewEmit = now
-	s.emit(JobStateRunning, s.preview, "preview", "")
-}
-
-func (s *runState) appendPreview(text string, reasoning bool) {
-	if reasoning {
-		s.preview.Reasoning = previewTail(s.preview.Reasoning, text)
-	} else {
-		s.preview.Summary = previewTail(s.preview.Summary, text)
-	}
-	s.preview.Owner = s.current
-}
-
-// previewTail 追加文本并只保留最近 previewTailChars 个字符。
-func previewTail(target, text string) string {
-	combined := target + text
-	runes := []rune(combined)
-	if len(runes) <= previewTailChars {
-		return combined
-	}
-	return string(runes[len(runes)-previewTailChars:])
-}
-
-// resetPreview 清空预览并（可选）立刻发一条空占位事件。
-//
-// 空的预览事件是「该角色这一轮生成结束」的标记：事件合并器据此把界面让给
-// 其他仍在流式输出的角色，而不是让最后一句文本一直占着槽位。
-func (s *runState) resetPreview(notify bool) {
-	s.preview = Preview{}
-	if notify {
-		s.maybeEmitPreview(true)
-	}
+// 每轮开始和派发工具前都发空占位，释放该角色的预览槽。
+func (s *runState) resetPreview() {
+	s.text.Reset()
+	s.reasoning.Reset()
+	s.lastPreviewEmit = time.Now()
+	s.emit(JobStateRunning, Preview{}, "preview", "")
 }
 
 // projection 返回当前上下文投影（压缩缓存 + 压缩后新增的消息）。
@@ -473,8 +441,8 @@ func Run(ctx context.Context, req RunRequest) (RunOutcome, error) {
 	defer cancelRun()
 
 	state.logEvent(slog.LevelInfo, "run_start",
-		logIntAttr("max_turns", int(maxTurns)),
-		logIntAttr("tools", len(req.Tools)))
+		slog.Int("max_turns", int(maxTurns)),
+		slog.Int("tools", len(req.Tools)))
 	state.emit(JobStateRunning, Preview{}, "run_start", "")
 
 	history := make([]llm.Message, len(req.History))
@@ -492,13 +460,9 @@ func Run(ctx context.Context, req RunRequest) (RunOutcome, error) {
 			return finishRunError(state, &RunError{Kind: RunErrorKindMaxTurns, Limit: maxTurns})
 		}
 
-		// 新一轮模型调用：预览只反映本轮生成；清空上一轮工具结果预算；
-		// 记录上下文快照（成功后据此组装带回历史）。
-		state.resetPreview(true)
+		// 新一轮模型调用：预览只反映本轮生成；清空上一轮工具结果预算。
+		state.resetPreview()
 		state.turnResultTokens = 0
-		state.lastHistory = history
-		state.lastPrompt = prompt
-		state.hasLastContext = true
 
 		// 无进展检测：上一次模型调用之后没有任何新的工具派发。
 		state.modelCalls++
@@ -517,7 +481,7 @@ func Run(ctx context.Context, req RunRequest) (RunOutcome, error) {
 
 		if state.budget != nil && !state.budget.TryConsumeCall() {
 			state.logEvent(slog.LevelWarn, "budget_exhausted",
-				logUintAttr("turn", turn))
+				slog.Uint64("turn", uint64(turn)))
 			return finishRunError(state, newRunError(RunErrorKindBudgetExceeded))
 		}
 
@@ -534,8 +498,8 @@ func Run(ctx context.Context, req RunRequest) (RunOutcome, error) {
 				projection = state.projection(history)
 				inputEst = addSaturatingU32(projectedInputTokens(projection, prompt), state.overheadTokens)
 				state.logEvent(slog.LevelInfo, "completion_compacted",
-					logUintAttr("turn", turn),
-					logUintAttr("after_est", inputEst))
+					slog.Uint64("turn", uint64(turn)),
+					slog.Uint64("after_est", uint64(inputEst)))
 			case errors.Is(err, ErrCompactionCancelled),
 				runCtx.Err() != nil || state.cancel.IsCancelled():
 				return finishRunError(state, newRunError(RunErrorKindCancelled))
@@ -544,11 +508,11 @@ func Run(ctx context.Context, req RunRequest) (RunOutcome, error) {
 			case errors.Is(err, ErrNothingToCompact):
 				// 没有可切分的旧历史：交给后面的窗口预算检查决定是否停止。
 				state.logEvent(slog.LevelWarn, "compact_skipped",
-					logStringAttr("reason", "nothing_to_compact"))
+					slog.String("reason", "nothing_to_compact"))
 			default:
 				state.logEvent(slog.LevelWarn, "compaction_failed",
-					logUintAttr("turn", turn),
-					logStringAttr("reason", "model_error"))
+					slog.Uint64("turn", uint64(turn)),
+					slog.String("reason", "model_error"))
 				return finishRunError(state, &RunError{Kind: RunErrorKindCompactionFailed, Message: "摘要请求失败"})
 			}
 		}
@@ -564,23 +528,23 @@ func Run(ctx context.Context, req RunRequest) (RunOutcome, error) {
 					projection = state.projection(history)
 					inputEst = addSaturatingU32(projectedInputTokens(projection, prompt), state.overheadTokens)
 					state.logEvent(slog.LevelWarn, "emergency_truncate",
-						logUintAttr("turn", turn),
-						logIntAttr("results", count),
-						logUintAttr("after_est", inputEst))
+						slog.Uint64("turn", uint64(turn)),
+						slog.Int("results", count),
+						slog.Uint64("after_est", uint64(inputEst)))
 				}
 			}
 			if !RequestFits(inputEst, config.OutputLimit, config.ContextWindow) {
 				state.logEvent(slog.LevelWarn, "input_too_large",
-					logUintAttr("turn", turn),
-					logUintAttr("input_est", inputEst),
-					logUintAttr("window", config.ContextWindow))
+					slog.Uint64("turn", uint64(turn)),
+					slog.Uint64("input_est", uint64(inputEst)),
+					slog.Uint64("window", uint64(config.ContextWindow)))
 				return finishRunError(state, newRunError(RunErrorKindInputTooLarge))
 			}
 		}
 
 		state.logEvent(slog.LevelDebug, "completion_call",
-			logUintAttr("turn", turn),
-			logUintAttr("input_est", inputEst))
+			slog.Uint64("turn", uint64(turn)),
+			slog.Uint64("input_est", uint64(inputEst)))
 
 		// 每次模型请求都要经过调度器；工具执行与等待子任务期间不持有许可。
 		var permit Permit
@@ -590,7 +554,7 @@ func Run(ctx context.Context, req RunRequest) (RunOutcome, error) {
 				if runCtx.Err() != nil || state.cancel.IsCancelled() {
 					return finishRunError(state, newRunError(RunErrorKindCancelled))
 				}
-				return finishRunError(state, &RunError{Kind: RunErrorKindInternal, Message: truncateSafeText(err.Error(), 160)})
+				return finishRunError(state, &RunError{Kind: RunErrorKindInternal, Message: SafeText(err.Error(), 160)})
 			}
 			permit = acquired
 		}
@@ -630,15 +594,15 @@ func Run(ctx context.Context, req RunRequest) (RunOutcome, error) {
 		}
 
 		// 模型已结束本轮发言、转入工具执行：清空本轮预览。
-		state.resetPreview(true)
+		state.resetPreview()
 
 		invalid := state.firstInvalidToolCall(streamed.calls)
 		if invalid >= 0 {
 			state.corrections++
 			state.logEvent(slog.LevelWarn, "invalid_tool_call",
-				logStringAttr("tool", streamed.calls[invalid].Name),
-				logUintAttr("attempt", state.corrections),
-				logUintAttr("limit", state.limits.MaxToolCorrections))
+				slog.String("tool", streamed.calls[invalid].Name),
+				slog.Uint64("attempt", uint64(state.corrections)),
+				slog.Uint64("limit", uint64(state.limits.MaxToolCorrections)))
 			if state.corrections > state.limits.MaxToolCorrections {
 				return finishRunError(state, newRunError(RunErrorKindInvalidToolArgs))
 			}
@@ -658,13 +622,9 @@ func Run(ctx context.Context, req RunRequest) (RunOutcome, error) {
 	}
 
 	// 组装带回历史：末次模型调用的压缩投影 + 末轮 prompt + 最终回答。
-	var carried []llm.Message
-	if state.hasLastContext {
-		carried = append(carried, state.projection(state.lastHistory)...)
-		carried = append(carried, state.lastPrompt...)
-		if finalAssistant.Text != "" || len(finalAssistant.ProviderItems) > 0 {
-			carried = append(carried, finalAssistant)
-		}
+	carried := appendPrompt(state.projection(history), prompt)
+	if finalAssistant.Text != "" || finalAssistant.Reasoning != "" || finalAssistant.Signature != "" || len(finalAssistant.ProviderItems) > 0 {
+		carried = append(carried, finalAssistant)
 	}
 
 	outcome := RunOutcome{
@@ -675,13 +635,12 @@ func Run(ctx context.Context, req RunRequest) (RunOutcome, error) {
 		History:   carried,
 	}
 	state.logEvent(slog.LevelInfo, "run_done",
-		logUintAttr("tool_calls", outcome.ToolCalls),
-		logStringAttr("input", fmt.Sprintf("%d", outcome.Usage.Input)),
-		logStringAttr("output", fmt.Sprintf("%d", outcome.Usage.Output)),
-		logIntAttr("final_chars", len([]rune(outcome.Text))),
-		logStringAttr("final", truncateSafeText(outcome.Text, 300)),
-		logStringAttr("elapsed_ms", fmt.Sprintf("%d", time.Since(state.started).Milliseconds())))
-	completedPreview := Preview{Summary: tailText(outcome.Text, previewTailChars)}
+		slog.Uint64("tool_calls", uint64(outcome.ToolCalls)),
+		slog.Uint64("input", outcome.Usage.Input),
+		slog.Uint64("output", outcome.Usage.Output),
+		slog.Int("final_chars", utf8.RuneCountInString(outcome.Text)),
+		slog.String("elapsed_ms", fmt.Sprintf("%d", time.Since(state.started).Milliseconds())))
+	completedPreview := Preview{Summary: textutil.Tail(outcome.Text, previewTailChars)}
 	state.emit(JobStateCompleted, completedPreview, "completed", "")
 	return outcome, nil
 }
@@ -695,16 +654,16 @@ func finishRunError(state *runState, runErr *RunError) (RunOutcome, error) {
 	}
 	code := runErr.Code()
 	fields := []slog.Attr{
-		logStringAttr("reason", code),
-		logStringAttr("elapsed_ms", fmt.Sprintf("%d", time.Since(state.started).Milliseconds())),
+		slog.String("reason", code),
+		slog.String("elapsed_ms", fmt.Sprintf("%d", time.Since(state.started).Milliseconds())),
 	}
 	if runErr.Kind == RunErrorKindCancelled {
 		state.logEvent(slog.LevelInfo, event, fields...)
 	} else {
-		fields = append(fields, logStringAttr("error", truncateSafeText(runErr.Error(), 160)))
+		fields = append(fields, slog.String("error", SafeText(runErr.Error(), 160)))
 		state.logEvent(slog.LevelWarn, event, fields...)
 	}
-	state.emit(jobState, state.preview, event, code)
+	state.emit(jobState, state.preview(), event, code)
 	return RunOutcome{}, runErr
 }
 
@@ -736,14 +695,6 @@ func toolDefinitions(tools []Tool) []llm.Tool {
 		definitions = append(definitions, tool.Definition())
 	}
 	return definitions
-}
-
-func tailText(text string, limit int) string {
-	runes := []rune(text)
-	if len(runes) <= limit {
-		return text
-	}
-	return string(runes[len(runes)-limit:])
 }
 
 func estimateToolDefinitionTokens(tool Tool) uint32 {
@@ -810,22 +761,9 @@ func (s *runState) consumeStream(ctx context.Context, request llm.Request, permi
 
 	var (
 		outcome       streamOutcome
-		text          strings.Builder
-		reasoning     strings.Builder
 		signatureText string
-		calls         = make(map[int]*partialToolCall)
-		indexes       []int
 		done          bool
 	)
-	ensure := func(index int) *partialToolCall {
-		call, ok := calls[index]
-		if !ok {
-			call = &partialToolCall{}
-			calls[index] = call
-			indexes = append(indexes, index)
-		}
-		return call
-	}
 
 	for {
 		event, nextErr := stream.Next()
@@ -836,43 +774,30 @@ func (s *runState) consumeStream(ctx context.Context, request llm.Request, permi
 			return nil, s.mapStreamError(ctx, nextErr)
 		}
 		switch event.Kind {
-		case llm.EventTextDelta:
-			text.WriteString(event.Text)
-			s.appendPreview(event.Text, false)
+		case llm.EventTextDelta, llm.EventReasoningDelta:
+			if event.Kind == llm.EventTextDelta {
+				s.text.WriteString(event.Text)
+			} else {
+				s.reasoning.WriteString(event.Text)
+			}
 			if ctx.Err() != nil || s.cancel.IsCancelled() {
 				return nil, newRunError(RunErrorKindCancelled)
 			}
-			s.maybeEmitPreview(false)
-		case llm.EventReasoningDelta:
-			reasoning.WriteString(event.Text)
-			s.appendPreview(event.Text, true)
-			if ctx.Err() != nil || s.cancel.IsCancelled() {
-				return nil, newRunError(RunErrorKindCancelled)
+			if now := time.Now(); now.Sub(s.lastPreviewEmit) >= previewEmitInterval {
+				s.lastPreviewEmit = now
+				s.emit(JobStateRunning, s.preview(), "preview", "")
 			}
-			s.maybeEmitPreview(false)
 		case llm.EventReasoningSignature:
 			// 签名可能分片到达（signature_delta）。llm 侧按协议发「截至当前的
 			// 完整签名」，其它实现可能发增量；两种形态都接受，直接赋值会丢掉
 			// 前面的片段，回放时 Anthropic 会拒绝不完整的 thinking 块。
 			signatureText = accumulateSignature(signatureText, event.Text)
-		case llm.EventToolCallStart:
-			call := ensure(event.Index)
-			call.id = event.ToolID
-			call.name = event.ToolName
-		case llm.EventToolCallDelta:
-			ensure(event.Index).args.WriteString(event.ArgsDelta)
 		case llm.EventToolCallStop:
-			call := ensure(event.Index)
-			if event.ToolID != "" {
-				call.id = event.ToolID
+			// 解码器已按首次出现分配连续序号。结束帧可乱序到达，参数无需二次累积。
+			for len(outcome.calls) <= event.Index {
+				outcome.calls = append(outcome.calls, llm.ToolCall{})
 			}
-			if event.ToolName != "" {
-				call.name = event.ToolName
-			}
-			if event.Args != "" {
-				call.args.Reset()
-				call.args.WriteString(event.Args)
-			}
+			outcome.calls[event.Index] = llm.ToolCall{ID: event.ToolID, Name: event.ToolName, Arguments: event.Args}
 		case llm.EventUsage:
 			s.usage.Add(TokenUsageFromLLM(event.Usage))
 		case llm.EventDone:
@@ -885,20 +810,11 @@ func (s *runState) consumeStream(ctx context.Context, request llm.Request, permi
 	}
 	outcome.outputItems = stream.OutputItems()
 
-	slices.Sort(indexes)
-	parsed := make([]llm.ToolCall, 0, len(indexes))
-	for _, index := range indexes {
-		call := calls[index]
-		if call.name == "" {
-			continue
-		}
-		s.toolCalls++
-		parsed = append(parsed, llm.ToolCall{ID: call.id, Name: call.name, Arguments: call.args.String()})
-	}
-	outcome.text = text.String()
-	outcome.reasoning = reasoning.String()
+	outcome.calls = slices.DeleteFunc(outcome.calls, func(c llm.ToolCall) bool { return c.Name == "" })
+	s.toolCalls += uint32(len(outcome.calls))
+	outcome.text = s.text.String()
+	outcome.reasoning = s.reasoning.String()
 	outcome.signature = signatureText
-	outcome.calls = parsed
 
 	// 结束原因按 Rig 的判定（turn_failure / is_failure）：
 	// - 内容过滤永远判失败（即使已产出正文）；
@@ -975,13 +891,7 @@ func turnFailureMessage(outcome *streamOutcome) string {
 // HTTP 无关分类（状态码为 0）。
 func providerFromMessage(message string) *RunError {
 	class := llm.ClassifyHTTP(0, "", message)
-	return newProviderRunError(class, "", truncateSafeText(message, 240))
-}
-
-type partialToolCall struct {
-	id   string
-	name string
-	args strings.Builder
+	return newProviderRunError(class, "", SafeText(message, 240))
 }
 
 // mapStreamError 把传输 / 流错误映射为运行错误；取消优先于分类。
@@ -995,16 +905,16 @@ func (s *runState) mapStreamError(ctx context.Context, err error) *RunError {
 		if class == "" {
 			class = llm.ClassifyHTTP(apiErr.Status, apiErr.Code, apiErr.Message)
 		}
-		message := truncateSafeText(apiErr.Message, 240)
+		message := SafeText(apiErr.Message, 240)
 		if message == "" {
-			message = truncateSafeText(apiErr.Error(), 240)
+			message = SafeText(apiErr.Error(), 240)
 		}
 		s.reportSchedulerFailure(class)
 		return newProviderRunError(class, apiErr.Code, message)
 	}
 	class := llm.ClassifyHTTP(0, "", err.Error())
 	s.reportSchedulerFailure(class)
-	return newProviderRunError(class, "", truncateSafeText(err.Error(), 240))
+	return newProviderRunError(class, "", SafeText(err.Error(), 240))
 }
 
 // firstInvalidToolCall 返回第一个无效工具调用的下标；-1 表示全部有效。
@@ -1125,11 +1035,11 @@ func (s *runState) executeTools(ctx context.Context, calls []llm.ToolCall) ([]ll
 				projected := addSaturatingU32(s.turnResultTokens, estimate)
 				if projected > turnBudget {
 					s.logEvent(slog.LevelWarn, "tool_budget_skip",
-						logUintAttr("turn", s.modelCalls),
-						logStringAttr("tool", call.Name),
-						logUintAttr("estimate", estimate),
-						logUintAttr("turn_total", projected),
-						logUintAttr("budget", turnBudget))
+						slog.Uint64("turn", uint64(s.modelCalls)),
+						slog.String("tool", call.Name),
+						slog.Uint64("estimate", uint64(estimate)),
+						slog.Uint64("turn_total", uint64(projected)),
+						slog.Uint64("budget", uint64(turnBudget)))
 					results = append(results, llm.Message{
 						Role:       llm.RoleTool,
 						Text:       toolBudgetSkipMessage(projected, turnBudget),
@@ -1143,18 +1053,18 @@ func (s *runState) executeTools(ctx context.Context, calls []llm.ToolCall) ([]ll
 		}
 		s.toolDispatches++
 		s.logEvent(slog.LevelDebug, "tool_start",
-			logUintAttr("turn", s.modelCalls),
-			logStringAttr("tool", call.Name))
+			slog.Uint64("turn", uint64(s.modelCalls)),
+			slog.String("tool", call.Name))
 
 		tool := s.toolsByName[call.Name]
 		output, toolErr := tool.Run(ctx, arguments)
 		if toolErr != nil {
 			code := toolErrorCode(toolFailureText(toolErr))
 			s.logEvent(slog.LevelDebug, "tool_end",
-				logUintAttr("turn", s.modelCalls),
-				logStringAttr("tool", call.Name),
-				logStringAttr("status", "error"),
-				logStringAttr("code", code))
+				slog.Uint64("turn", uint64(s.modelCalls)),
+				slog.String("tool", call.Name),
+				slog.String("status", "error"),
+				slog.String("code", code))
 			results = append(results, llm.Message{
 				Role:       llm.RoleTool,
 				Text:       toolFailureText(toolErr),
@@ -1165,9 +1075,9 @@ func (s *runState) executeTools(ctx context.Context, calls []llm.ToolCall) ([]ll
 			continue
 		}
 		s.logEvent(slog.LevelDebug, "tool_end",
-			logUintAttr("turn", s.modelCalls),
-			logStringAttr("tool", call.Name),
-			logStringAttr("status", "ok"))
+			slog.Uint64("turn", uint64(s.modelCalls)),
+			slog.String("tool", call.Name),
+			slog.String("status", "ok"))
 		results = append(results, llm.Message{
 			Role:       llm.RoleTool,
 			Text:       output,

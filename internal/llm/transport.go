@@ -204,33 +204,20 @@ func readErrorBody(body io.Reader) []byte {
 	return data
 }
 
-// readError 把响应体读取错误转成脱敏的结构化错误；空闲看门狗与 ctx 取消
-// 都保留可识别性（errors.Is）。
+// readError 只在收到响应后调用。即使连接被重置，读取失败也不能证明请求未发送。
 func readError(ctx context.Context, err error, key string) error {
 	if err == nil {
 		return nil
 	}
-	if isStreamIdle(err) {
-		return &Error{
-			Kind:    ErrorTransport,
-			Message: Redact(err.Error(), key),
-			Class:   FailureUnknownOutcome,
-			cause:   err,
-		}
+	message := err.Error()
+	if ctxErr := ctx.Err(); ctxErr != nil && !errors.Is(err, ErrStreamIdle) {
+		err = ctxErr
+		message = "模型请求中断：" + ctxErr.Error()
 	}
-	if contextError := ctx.Err(); contextError != nil {
-		message := "模型请求中断：" + contextError.Error()
-		return &Error{
-			Kind:    ErrorTransport,
-			Message: Redact(message, key),
-			Class:   FailureUnknownOutcome,
-			cause:   contextError,
-		}
+	return &Error{
+		Kind:    ErrorTransport,
+		Message: Redact(message, key),
+		Class:   FailureUnknownOutcome,
+		cause:   err,
 	}
-	return transportError(err, key)
-}
-
-// isStreamIdle 判定看门狗错误（ErrStreamIdle 可能被包装）。
-func isStreamIdle(err error) bool {
-	return errors.Is(err, ErrStreamIdle)
 }

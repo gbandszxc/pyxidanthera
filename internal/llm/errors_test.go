@@ -41,6 +41,33 @@ func TestClassifyHTTPTable(t *testing.T) {
 	}
 }
 
+func TestResponseErrorsNeverBecomeUnsent(t *testing.T) {
+	for _, detail := range []string{"connection reset", "connection refused", "DNS", "no route", "proxy", "TLS", "EOF", "request not sent"} {
+		for _, prefix := range []string{"", "read: ", "upstream timeout: "} {
+			cause := errors.New(prefix + detail)
+			var e *Error
+			if err := readError(t.Context(), cause, ""); !errors.As(err, &e) || !errors.Is(err, cause) || e.Class != FailureUnknownOutcome || e.Class.Retryable() {
+				t.Errorf("响应体中断被错误分类 %q，%v", cause, err)
+			}
+			remote := streamError(map[string]any{"message": prefix + detail}, "", "")
+			if remote.Class == FailureNotSent {
+				t.Errorf("已收到服务端错误，仍判为未发送 %q", cause)
+			}
+		}
+	}
+}
+
+func TestHTTPRetryStatusRange(t *testing.T) {
+	for status := 400; status < 600; status++ {
+		want := status >= 500 || status == 408 || status == 409 || status == 425 || status == 429
+		for _, message := range []string{"", "proxy", "connection reset", "EOF"} {
+			if got := ClassifyHTTP(status, "", message); got.Retryable() != want || got == FailureNotSent {
+				t.Fatalf("HTTP %d 被归为 %s", status, got)
+			}
+		}
+	}
+}
+
 func TestFailureClassRetryability(t *testing.T) {
 	for _, class := range []FailureClass{FailureNotSent, FailureRetryable, FailureContentFiltered} {
 		if !class.Retryable() {

@@ -26,6 +26,7 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
 
 // LongLineLimit 是单行超过该字符数时拆成多个片段的阈值。
@@ -170,52 +171,42 @@ func ParseSource(content, targetLanguage string) (SourceDoc, error) {
 	normalized := strings.ReplaceAll(content, "\r\n", "\n")
 	normalized = strings.ReplaceAll(normalized, "\r", "\n")
 
-	rawPages := [][]string{{}}
-	for _, line := range rustLines(normalized) {
-		if strings.TrimSpace(line) == "[newpage]" {
-			rawPages = append(rawPages, []string{})
-			continue
-		}
-		last := len(rawPages) - 1
-		rawPages[last] = append(rawPages[last], line)
-	}
-
-	pages := make([]SourcePage, 0, len(rawPages))
-	for pageIndex, rawLines := range rawPages {
-		pageNumber := uint32(pageIndex + 1)
-		// 与阅读器一致：整页先 trim 两端，再按 \n 枚举页内行号。
-		text := strings.TrimSpace(strings.Join(rawLines, "\n"))
-		lines := make([]SourceLine, 0, len(rawLines))
+	pages := make([]SourcePage, 0, 1+strings.Count(normalized, "\n[newpage]"))
+	appendPage := func(raw string) {
+		text := strings.TrimSpace(raw)
+		page := uint32(len(pages) + 1)
+		lines := make([]SourceLine, 0)
 		if text != "" {
-			for lineIndex, raw := range strings.Split(text, "\n") {
-				if line, ok := buildSourceLine(pageNumber, uint32(lineIndex), raw); ok {
+			lines = make([]SourceLine, 0, min(65536, strings.Count(text, "\n")+1))
+			var index uint32
+			for rawLine := range strings.SplitSeq(text, "\n") {
+				if line, ok := buildSourceLine(page, index, rawLine); ok {
 					lines = append(lines, line)
 				}
+				index++
 			}
 		}
-		pages = append(pages, SourcePage{Page: pageNumber, Text: text, Lines: lines})
+		pages = append(pages, SourcePage{Page: page, Text: text, Lines: lines})
 	}
+
+	// 直接在归一化正文上切页，不为每行建立临时数组再拼回整页。
+	start, offset := 0, 0
+	if strings.Contains(normalized, "[newpage]") {
+		for line := range strings.SplitAfterSeq(normalized, "\n") {
+			if strings.TrimSpace(line) == "[newpage]" {
+				appendPage(normalized[start:offset])
+				start = offset + len(line)
+			}
+			offset += len(line)
+		}
+	}
+	appendPage(normalized[start:])
 
 	return SourceDoc{
 		Pages:          pages,
 		InputHash:      sourceHash(pages),
 		TargetLanguage: targetLanguage,
 	}, nil
-}
-
-// rustLines 复刻 Rust `str::lines()`：按 `\n` 切分，末尾单个换行不产生额外空行。
-//
-// Rust 的 lines() 在空串上返回空迭代器，因此这里也返回 nil；中间的空行保留，
-// 页内行号才能与阅读器保持一致。
-func rustLines(text string) []string {
-	if text == "" {
-		return nil
-	}
-	parts := strings.Split(text, "\n")
-	if parts[len(parts)-1] == "" {
-		parts = parts[:len(parts)-1]
-	}
-	return parts
 }
 
 // buildSourceLine 解析页内一行；空白行返回 ok=false。
@@ -225,50 +216,26 @@ func buildSourceLine(page, line uint32, raw string) (SourceLine, bool) {
 		return SourceLine{}, false
 	}
 
-	if isSourceChapterLine(text) {
-		return SourceLine{
-			Line: line,
-			Text: text,
-			Segments: []SourceSegment{{
-				ID:   SegmentID(page, line, 0),
-				Text: text,
-				Kind: SegmentKindChapter,
-			}},
-		}, true
-	}
-
-	// 纯标记行：去掉图片 / 跳转标记后没有可见文本。
-	if strings.TrimSpace(sourceMarkupRE.ReplaceAllString(text, "")) == "" {
-		return SourceLine{
-			Line: line,
-			Text: text,
-			Segments: []SourceSegment{{
-				ID:   SegmentID(page, line, 0),
-				Text: text,
-				Kind: SegmentKindMarkup,
-			}},
-		}, true
-	}
-
-	kind := SegmentKindText
-	if sourceRubyRE.MatchString(text) {
-		kind = SegmentKindRuby
-	}
-	parts := splitLongLine(text)
-	segments := make([]SourceSegment, 0, len(parts))
-	for seq, part := range parts {
-		partKind := kind
-		if kind == SegmentKindRuby && !sourceRubyRE.MatchString(part) {
-			partKind = SegmentKindText
+	result := SourceLine{Line: line, Text: text}
+	switch {
+	case isSourceChapterLine(text):
+		result.Segments = []SourceSegment{{ID: SegmentID(page, line, 0), Text: text, Kind: SegmentKindChapter}}
+	case text[0] == '[' && strings.TrimSpace(sourceMarkupRE.ReplaceAllString(text, "")) == "":
+		result.Segments = []SourceSegment{{ID: SegmentID(page, line, 0), Text: text, Kind: SegmentKindMarkup}}
+	default:
+		for text != "" {
+			cut := nextSegmentEnd(text)
+			part := text[:cut]
+			kind := SegmentKindText
+			if strings.Contains(part, "[rb:") && sourceRubyRE.MatchString(part) {
+				kind = SegmentKindRuby
+			}
+			id := SegmentID(page, line, uint32(len(result.Segments)))
+			result.Segments = append(result.Segments, SourceSegment{ID: id, Text: part, Kind: kind})
+			text = text[cut:]
 		}
-		segments = append(segments, SourceSegment{
-			ID:   SegmentID(page, line, uint32(seq)),
-			Text: part,
-			Kind: partKind,
-		})
 	}
-
-	return SourceLine{Line: line, Text: text, Segments: segments}, true
+	return result, true
 }
 
 func isSourceChapterLine(text string) bool {
@@ -291,82 +258,45 @@ func isSplitChar(ch rune) bool {
 	return unicode.IsSpace(ch)
 }
 
-// splitLongLine 把超长单行按句末标点 / 空白切成不超过 LongLineLimit 的片段。
-//
-// 切点只落在 `[...]` 深度为 0 的位置，因此不会切断 `[rb:A>B]` 或其他标记；
-// 不丢弃任何字符，片段按顺序直接连接即可还原原文。
-func splitLongLine(text string) []string {
-	chars := []rune(text)
-	count := len(chars)
-	if count <= LongLineLimit {
-		return []string{text}
+// nextSegmentEnd 返回第一个片段的字节终点。优先取阈值内最后一个句末或空白，
+// 再找阈值两倍内的第一个。都没有时取阈值起首个括号外边界；
+// 未闭合的标记连同其余正文一起保留，不能切断或丢字。
+func nextSegmentEnd(text string) int {
+	if len(text) <= LongLineLimit {
+		return len(text)
 	}
-
-	// depth[k] 是处理完前 k 个字符后的方括号深度。
-	depth := make([]int, count+1)
-	current := 0
-	for index, ch := range chars {
-		switch ch {
+	depth, preferred, fallback := 0, 0, 0
+	for pos, count := 0, 1; pos < len(text); count++ {
+		r, size := utf8.DecodeRuneInString(text[pos:])
+		pos += size
+		switch r {
 		case '[':
-			current++
+			depth++
 		case ']':
-			if current > 0 {
-				current--
-			}
+			depth = max(0, depth-1)
 		}
-		depth[index+1] = current
-	}
-
-	isSafeCut := func(k int) bool {
-		return k > 0 && k <= count && depth[k] == 0 && isSplitChar(chars[k-1])
-	}
-
-	parts := make([]string, 0, 4)
-	start := 0
-	for count-start > LongLineLimit {
-		hard := start + LongLineLimit
-
-		// 优先在硬上限之前、最近的句末标点 / 空白处切。
-		cut := -1
-		for k := hard; k >= start+1; k-- {
-			if isSafeCut(k) {
-				cut = k
-				break
+		if depth == 0 {
+			if count >= LongLineLimit && fallback == 0 {
+				fallback = pos
 			}
-		}
-		if cut < 0 {
-			// 否则向后找最近的合法边界（一个超长句子）。
-			limit := start + 2*LongLineLimit
-			if limit > count {
-				limit = count
-			}
-			for k := hard + 1; k <= limit; k++ {
-				if isSafeCut(k) {
-					cut = k
-					break
+			if isSplitChar(r) {
+				if count > LongLineLimit {
+					return pos
 				}
+				preferred = pos
 			}
 		}
-		if cut < 0 {
-			// 最后兜底：硬切，但向前挪到方括号之外。
-			cut = hard
-			for cut < count && depth[cut] != 0 {
-				cut++
-			}
+		if count == LongLineLimit && pos < len(text) && preferred > 0 {
+			return preferred
 		}
-		if cut < start+1 {
-			cut = start + 1
+		if count >= 2*LongLineLimit && fallback > 0 {
+			return fallback
 		}
-		if cut > count {
-			cut = count
-		}
-		parts = append(parts, string(chars[start:cut]))
-		start = cut
 	}
-	if start < count {
-		parts = append(parts, string(chars[start:]))
+	if fallback > 0 {
+		return fallback
 	}
-	return parts
+	return len(text)
 }
 
 // sourceHash 对 pages 的 page/text 做稳定序列化后取 SHA-256（不含 target_language）。

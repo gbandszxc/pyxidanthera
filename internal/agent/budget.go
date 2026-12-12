@@ -10,8 +10,11 @@ import (
 	"sync"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/gbandszxc/pyxidanthera/internal/config"
+	"github.com/gbandszxc/pyxidanthera/internal/contract"
+	"github.com/gbandszxc/pyxidanthera/internal/textutil"
 )
 
 // 除输出预算外额外预留的安全余量（系统提示、工具定义与协议开销）。
@@ -107,24 +110,19 @@ func clampInt64(value, min, max int64) uint32 {
 // EstimateTokens 是保守 token 估算：CJK 1 token/字符，ASCII 1/4，非 ASCII
 // 其他字符按 1；最后加 10% 余量并向上取整。空串为 0，非空至少为 1。
 func EstimateTokens(text string) uint32 {
-	if text == "" {
-		return 0
+	var quarters uint64
+	for _, r := range text {
+		quarters += tokenQuarters(r)
 	}
-	var ascii, wide int
-	for _, ch := range text {
-		if ch < 0x80 {
-			ascii++
-		} else {
-			wide++
-		}
-	}
-	raw := float64(ascii)/4.0 + float64(wide)
-	withMargin := raw * 1.1
-	estimate := uint32(math.Ceil(withMargin))
-	if estimate < 1 {
+	// ceil(quarters / 4 × 1.1)，整数运算避免 50 × 1.1 被向上取整成 56。
+	return uint32(min((quarters*11+39)/40, math.MaxUint32))
+}
+
+func tokenQuarters(r rune) uint64 {
+	if r < utf8.RuneSelf {
 		return 1
 	}
-	return estimate
+	return 4
 }
 
 // RequestFits 判断请求是否装得下：输入估算 + 输出上限 + 安全余量 ≤ 窗口。
@@ -134,14 +132,7 @@ func RequestFits(inputEst, outputCap, window uint32) bool {
 
 // AvailableInput 返回可用输入预算：窗口扣掉输出上限与安全余量，不能下溢。
 func AvailableInput(window, outputCap uint32) uint32 {
-	if outputCap > window {
-		return 0
-	}
-	available := window - outputCap
-	if SafetyMarginTokens > available {
-		return 0
-	}
-	return available - SafetyMarginTokens
+	return subtractSaturating(subtractSaturating(window, outputCap), SafetyMarginTokens)
 }
 
 // AutoCallBudget 返回自动调用预算：`64 + 32 × 初始分块数`。
@@ -149,29 +140,46 @@ func AvailableInput(window, outputCap uint32) uint32 {
 // 每个块至少要经历扫描、翻译、审查，再加上主 Agent 调度、压缩摘要与失败重派，
 // 单块的真实调用量远高于 16；留足余量避免正常任务被预算截断。
 func AutoCallBudget(chunks uint32) uint32 {
-	if chunks > math.MaxUint32/32 {
-		return math.MaxUint32
-	}
-	return 64 + 32*chunks
+	return uint32(min(64+32*uint64(chunks), math.MaxUint32))
 }
 
-// TruncateToTokens 按 token 估算截断文本（用于摘要长度上限），返回不超过
-// `limit` 的文本；保守按字符递减，不切断多字节字符。
+// TruncateToTokens 返回预算能容纳的最长完整前缀。摘要可能长期保留，
+// 截短时复制结果，避免引用整段历史。
 func TruncateToTokens(text string, limit uint32) string {
-	if EstimateTokens(text) <= limit {
-		return text
+	prefix := tokenPrefix(text, limit)
+	if len(prefix) < len(text) {
+		return strings.Clone(prefix)
 	}
-	runes := []rune(text)
-	low, high := 0, len(runes)
-	for low < high {
-		mid := (low + high + 1) / 2
-		if EstimateTokens(string(runes[:mid])) <= limit {
-			low = mid
-		} else {
-			high = mid - 1
+	return text
+}
+
+// ceil(11q/40) ≤ limit 等价于 q ≤ floor(40 × limit / 11)。
+// 每个字符的成本为正，因此首个超限字符就是切点。
+func tokenPrefix(text string, limit uint32) string {
+	budget := uint64(limit) * 40 / 11
+	for i, r := range text {
+		cost := tokenQuarters(r)
+		if cost > budget {
+			return text[:i]
 		}
+		budget -= cost
 	}
-	return string(runes[:low])
+	return text
+}
+
+func tokenSuffix(text string, limit uint32) string {
+	budget := uint64(limit) * 40 / 11
+	i := len(text)
+	for i > 0 {
+		r, size := utf8.DecodeLastRuneInString(text[:i])
+		cost := tokenQuarters(r)
+		if cost > budget {
+			break
+		}
+		budget -= cost
+		i -= size
+	}
+	return text[i:]
 }
 
 // ManualGrant 是一次手动追加预算的记录（只保留数字与原因码，不保留自由文本正文）。
@@ -181,39 +189,29 @@ type ManualGrant struct {
 	AtMS   uint64 `json:"at_ms"`
 }
 
-// BudgetSnapshot 是预算快照。
-type BudgetSnapshot struct {
-	// Used 是已消耗调用数。
-	Used uint32 `json:"used"`
-	// Limit 是生效上限（基础上限 + 手动追加）。
-	Limit uint32 `json:"limit"`
-	// ManualExtra 是累计手动追加。
-	ManualExtra uint32 `json:"manual_extra"`
-	// Remaining 是剩余调用数。
-	Remaining uint32 `json:"remaining"`
-}
-
-type budgetState struct {
-	used        uint32
-	baseLimit   uint32
-	manualExtra uint32
-	grants      []ManualGrant
-}
+// BudgetSnapshot 的 Limit 含手动追加，AttemptBudget.Limit 只保存基础值。
+type BudgetSnapshot = contract.BudgetSnapshot
 
 // BudgetTracker 是任务级调用预算；跨重试、返工与恢复不清零。
 type BudgetTracker struct {
 	mu      sync.Mutex
-	state   budgetState
+	state   AttemptBudget
+	grants  []ManualGrant
 	started time.Time
 }
 
 // NewBudgetTracker 使用显式上限；`0` 表示不限制（仅探测 / 测试），生产应使用
 // AutoBudgetTracker。
 func NewBudgetTracker(limit uint32) *BudgetTracker {
-	return &BudgetTracker{
-		state:   budgetState{baseLimit: limit},
-		started: time.Now(),
-	}
+	return &BudgetTracker{state: AttemptBudget{Limit: limit}, started: time.Now()}
+}
+
+// RestoreBudgetTracker 直接恢复实际消耗。逐次扣减会把超出基础额度的调用丢掉。
+func RestoreBudgetTracker(attempts AttemptBudget) *BudgetTracker {
+	b := NewBudgetTracker(attempts.Limit)
+	b.state.ModelCalls = attempts.ModelCalls
+	b.AddManual(attempts.ManualExtra, "restart_resume")
+	return b
 }
 
 // AutoBudgetTracker 按初始分块数使用自动公式。
@@ -225,11 +223,11 @@ func AutoBudgetTracker(chunks uint32) *BudgetTracker {
 func (b *BudgetTracker) TryConsumeCall() bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	limit := addSaturatingU32(b.state.baseLimit, b.state.manualExtra)
-	if b.state.baseLimit != 0 && b.state.used >= limit {
+	limit := addSaturatingU32(b.state.Limit, b.state.ManualExtra)
+	if b.state.Limit != 0 && b.state.ModelCalls >= limit {
 		return false
 	}
-	b.state.used = addSaturatingU32(b.state.used, 1)
+	b.state.ModelCalls = addSaturatingU32(b.state.ModelCalls, 1)
 	return true
 }
 
@@ -238,29 +236,29 @@ func (b *BudgetTracker) AddManual(amount uint32, reason string) BudgetSnapshot {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if amount > 0 {
-		b.state.manualExtra = addSaturatingU32(b.state.manualExtra, amount)
-		b.state.grants = append(b.state.grants, ManualGrant{
+		b.state.ManualExtra = addSaturatingU32(b.state.ManualExtra, amount)
+		b.grants = append(b.grants, ManualGrant{
 			Amount: amount,
 			Reason: sanitizeGrantReason(reason),
 			AtMS:   uint64(time.Since(b.started).Milliseconds()),
 		})
 	}
-	return snapshotOfBudget(&b.state)
+	return b.state.Snapshot()
 }
 
 // Snapshot 返回当前预算快照。
 func (b *BudgetTracker) Snapshot() BudgetSnapshot {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return snapshotOfBudget(&b.state)
+	return b.state.Snapshot()
 }
 
 // ManualGrants 返回手动追加记录副本。
 func (b *BudgetTracker) ManualGrants() []ManualGrant {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	grants := make([]ManualGrant, len(b.state.grants))
-	copy(grants, b.state.grants)
+	grants := make([]ManualGrant, len(b.grants))
+	copy(grants, b.grants)
 	return grants
 }
 
@@ -270,18 +268,19 @@ func (b *BudgetTracker) Remaining() uint32 { return b.Snapshot().Remaining }
 // Elapsed 返回预算追踪器创建至今的时长（仅用于诊断展示）。
 func (b *BudgetTracker) Elapsed() time.Duration { return time.Since(b.started) }
 
-func snapshotOfBudget(state *budgetState) BudgetSnapshot {
-	limit := addSaturatingU32(state.baseLimit, state.manualExtra)
+// Snapshot 让磁盘上的 Job 与运行中使用相同的饱和计算。
+func (state AttemptBudget) Snapshot() BudgetSnapshot {
+	limit := addSaturatingU32(state.Limit, state.ManualExtra)
 	var remaining uint32
-	if state.baseLimit == 0 {
+	if state.Limit == 0 {
 		remaining = math.MaxUint32
-	} else if limit > state.used {
-		remaining = limit - state.used
+	} else if limit > state.ModelCalls {
+		remaining = limit - state.ModelCalls
 	}
 	return BudgetSnapshot{
-		Used:        state.used,
+		Used:        state.ModelCalls,
 		Limit:       limit,
-		ManualExtra: state.manualExtra,
+		ManualExtra: state.ManualExtra,
 		Remaining:   remaining,
 	}
 }
@@ -303,9 +302,5 @@ func sanitizeGrantReason(reason string) string {
 		}
 		return ch
 	}, reason)
-	runes := []rune(cleaned)
-	if len(runes) <= 120 {
-		return cleaned
-	}
-	return string(runes[:120])
+	return textutil.Head(cleaned, 120)
 }

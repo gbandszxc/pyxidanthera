@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -162,15 +162,10 @@ var (
 // StoreErrorKindOf 返回错误的存储类别；非存储错误返回 -1。
 func StoreErrorKindOf(err error) (StoreErrorKind, bool) {
 	var storeErr *StoreError
-	if !asStoreError(err, &storeErr) {
+	if !errors.As(err, &storeErr) {
 		return 0, false
 	}
 	return storeErr.Kind, true
-}
-
-// asStoreError 是 errors.As 的轻量包装。
-func asStoreError(err error, target **StoreError) bool {
-	return errors.As(err, target)
 }
 
 // JobSummary 是目录列表里的一项；损坏或删除中的目录不作为可恢复任务。
@@ -199,8 +194,6 @@ const (
 	manifestFile   = "manifest.json"
 )
 
-var tempCounter atomic.Uint64
-
 // JobStore 是一个 Job 的存储句柄。
 type JobStore struct {
 	root          string
@@ -210,34 +203,33 @@ type JobStore struct {
 	generation    *CacheGeneration
 }
 
-// CreateJobStore 创建（或补齐）Job 目录并确保 manifest 存在。不会覆盖已有 manifest。
-func CreateJobStore(appPaths paths.Paths, scope JobScope) (*JobStore, error) {
+// 创建与恢复必须使用同一套路径检查。在补齐子目录前先确认任务根目录边界。
+func jobStoreAt(appPaths paths.Paths, scope JobScope, create bool) (*JobStore, error) {
 	if err := validateScope(scope); err != nil {
 		return nil, err
 	}
 	v2Root, root := jobPaths(appPaths, scope)
-	if err := os.MkdirAll(v2Root, 0o755); err != nil {
-		return nil, ioError(err)
-	}
-	if err := os.MkdirAll(root, 0o755); err != nil {
-		return nil, ioError(err)
-	}
-	if err := ensureNotReparse(root); err != nil {
-		return nil, err
-	}
-	for _, dir := range jobSubdirs {
-		if dir == "" {
-			continue
-		}
-		if err := os.MkdirAll(filepath.Join(root, dir), 0o755); err != nil {
+	if create {
+		if err := os.MkdirAll(v2Root, 0o755); err != nil {
 			return nil, ioError(err)
 		}
 	}
-	canonicalRoot, err := canonicalize(root)
+	for _, dir := range []string{filepath.Dir(root), root} {
+		if create {
+			if err := os.Mkdir(dir, 0o755); err != nil && !errors.Is(err, os.ErrExist) {
+				return nil, ioError(err)
+			}
+		}
+		info, err := os.Lstat(dir)
+		if err != nil || !info.IsDir() || isReparse(info) {
+			return nil, &StoreError{Kind: StoreErrorJobMissing, Path: dir}
+		}
+	}
+	canonicalRoot, err := filepath.EvalSymlinks(root)
 	if err != nil {
 		return nil, ioError(err)
 	}
-	canonicalV2, err := canonicalize(v2Root)
+	canonicalV2, err := filepath.EvalSymlinks(v2Root)
 	if err != nil {
 		return nil, ioError(err)
 	}
@@ -252,6 +244,25 @@ func CreateJobStore(appPaths paths.Paths, scope JobScope) (*JobStore, error) {
 	}
 	if fileExists(filepath.Join(root, deletingMarker)) {
 		return nil, ErrStoreDeleting
+	}
+	return store, nil
+}
+
+// CreateJobStore 创建（或补齐）Job 目录并确保 manifest 存在。不会覆盖已有 manifest。
+func CreateJobStore(appPaths paths.Paths, scope JobScope) (*JobStore, error) {
+	store, err := jobStoreAt(appPaths, scope, true)
+	if err != nil {
+		return nil, err
+	}
+	root := store.root
+	for _, dir := range jobSubdirs {
+		path := filepath.Join(root, dir)
+		if err := os.MkdirAll(path, 0o755); err != nil {
+			return nil, ioError(err)
+		}
+		if err := ensureNotReparse(path); err != nil {
+			return nil, err
+		}
 	}
 	if !fileIsFile(filepath.Join(root, manifestFile)) {
 		manifest := NewManifest(scope)
@@ -273,47 +284,12 @@ func CreateGuardedJobStore(appPaths paths.Paths, scope JobScope, generation *Cac
 
 // OpenJobStore 打开已有 Job；`.deleting`、deleted、损坏 manifest 与世代不一致都拒绝。
 func OpenJobStore(appPaths paths.Paths, scope JobScope) (*JobStore, error) {
-	if err := validateScope(scope); err != nil {
-		return nil, err
-	}
-	v2Root, root := jobPaths(appPaths, scope)
-	info, err := os.Lstat(root)
-	if err != nil || !info.IsDir() || isReparse(root, info) {
-		return nil, &StoreError{Kind: StoreErrorJobMissing, Path: root}
-	}
-	if fileExists(filepath.Join(root, deletingMarker)) {
-		return nil, ErrStoreDeleting
-	}
-	canonicalRoot, err := canonicalize(root)
-	if err != nil {
-		return nil, ioError(err)
-	}
-	canonicalV2, err := canonicalize(v2Root)
-	if err != nil {
-		return nil, ioError(err)
-	}
-	if !pathWithin(canonicalV2, canonicalRoot) {
-		return nil, &StoreError{Kind: StoreErrorRootEscape, Path: root}
-	}
-	store := &JobStore{
-		root:          root,
-		canonicalRoot: canonicalRoot,
-		v2Root:        v2Root,
-		scope:         scope,
-	}
-	manifest, err := store.ReadManifest()
+	store, err := jobStoreAt(appPaths, scope, false)
 	if err != nil {
 		return nil, err
 	}
-	if manifest.Generation != scope.Generation {
-		return nil, &StoreError{
-			Kind:     StoreErrorGenerationMismatch,
-			Expected: scope.Generation,
-			Actual:   manifest.Generation,
-		}
-	}
-	if manifest.State == JobStateDeleted {
-		return nil, ErrStoreJobDeleted
+	if _, err := store.liveManifest(); err != nil {
+		return nil, err
 	}
 	return store, nil
 }
@@ -333,17 +309,9 @@ func (s *JobStore) WithGeneration(generation *CacheGeneration) (*JobStore, error
 	if actual != s.scope.Generation {
 		return nil, &StoreError{Kind: StoreErrorGenerationMismatch, Expected: s.scope.Generation, Actual: actual}
 	}
-	// 绑定后再读一次 manifest，确保打开与绑定之间没有被清理。
-	manifest, err := s.ReadManifest()
-	if err != nil {
+	// 绑定前复检，确保打开后没有被清理或删除。
+	if _, err := s.liveManifest(); err != nil {
 		return nil, err
-	}
-	if manifest.Generation != s.scope.Generation {
-		return nil, &StoreError{
-			Kind:     StoreErrorGenerationMismatch,
-			Expected: s.scope.Generation,
-			Actual:   manifest.Generation,
-		}
 	}
 	s.generation = generation
 	return s, nil
@@ -358,15 +326,11 @@ func (s *JobStore) Scope() JobScope { return s.scope }
 // Read 实现 CheckpointStore：读取相对路径产物；不存在返回 (nil, nil)。
 // 符号链接目标视为不存在。
 func (s *JobStore) Read(rel string) ([]byte, error) {
-	absolute, err := s.validatedTarget(rel)
+	absolute, info, err := s.validatedTarget(rel)
 	if err != nil {
 		return nil, err
 	}
-	info, err := os.Lstat(absolute)
-	if err != nil {
-		return nil, nil
-	}
-	if isReparse(absolute, info) || !info.Mode().IsRegular() {
+	if info == nil || !info.Mode().IsRegular() {
 		return nil, nil
 	}
 	data, err := os.ReadFile(absolute)
@@ -376,6 +340,29 @@ func (s *JobStore) Read(rel string) ([]byte, error) {
 	return data, nil
 }
 
+// List 返回目录下的直接普通文件名。和逐文件读取共享相对路径、重解析点检查。
+func (s *JobStore) List(dir string) ([]string, error) {
+	target, _, err := s.validatedTarget(dir)
+	if err != nil {
+		return nil, err
+	}
+	entries, err := os.ReadDir(target)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, ioError(err)
+	}
+	names := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		if !entry.Type().IsRegular() {
+			continue
+		}
+		names = append(names, entry.Name())
+	}
+	return names, nil
+}
+
 // WriteAtomic 实现 CheckpointStore：原子写入（先写 temporary/，再 rename 到目标）。
 func (s *JobStore) WriteAtomic(rel string, data []byte) error {
 	return s.writeAtomicInner(rel, data, true)
@@ -383,15 +370,8 @@ func (s *JobStore) WriteAtomic(rel string, data []byte) error {
 
 // Exists 实现 CheckpointStore：判断产物是否存在（符号链接视为不存在）。
 func (s *JobStore) Exists(rel string) bool {
-	absolute, err := s.validatedTarget(rel)
-	if err != nil {
-		return false
-	}
-	info, err := os.Lstat(absolute)
-	if err != nil {
-		return false
-	}
-	return !isReparse(absolute, info) && info.Mode().IsRegular()
+	_, info, err := s.validatedTarget(rel)
+	return err == nil && info != nil && info.Mode().IsRegular()
 }
 
 // TouchCheckpoint 实现 CheckpointStore：manifest 的 phase 与
@@ -413,30 +393,23 @@ func (s *JobStore) TouchCheckpoint(phase Phase) error {
 
 // WriteAtomicInner 是内部原子写；checkLive=false 只用于创建 Job 时的首个 manifest。
 func (s *JobStore) writeAtomicInner(rel string, value any, checkLive bool) error {
-	var data []byte
-	switch typed := value.(type) {
-	case []byte:
-		data = typed
-	case *Manifest:
-		typed.Normalize()
-		encoded, err := marshalIndent(typed)
-		if err != nil {
-			return &StoreError{Kind: StoreErrorJSON, Err: err}
+	data, ok := value.([]byte)
+	if !ok {
+		if manifest, ok := value.(*Manifest); ok {
+			manifest.Normalize()
 		}
-		data = encoded
-	default:
 		encoded, err := marshalIndent(value)
 		if err != nil {
 			return &StoreError{Kind: StoreErrorJSON, Err: err}
 		}
 		data = encoded
 	}
-	absolute, err := s.validatedTarget(rel)
+	absolute, _, err := s.validatedTarget(rel)
 	if err != nil {
 		return err
 	}
 	if checkLive {
-		if err := s.ensureLive(); err != nil {
+		if _, err := s.liveManifest(); err != nil {
 			return err
 		}
 	}
@@ -444,14 +417,14 @@ func (s *JobStore) writeAtomicInner(rel string, value any, checkLive bool) error
 	if err := os.MkdirAll(parent, 0o755); err != nil {
 		return ioError(err)
 	}
-	canonicalParent, err := canonicalize(parent)
+	canonicalParent, err := filepath.EvalSymlinks(parent)
 	if err != nil {
 		return ioError(err)
 	}
 	if !pathWithin(s.canonicalRoot, canonicalParent) {
 		return &StoreError{Kind: StoreErrorRootEscape, Path: rel}
 	}
-	if info, err := os.Lstat(absolute); err == nil && isReparse(absolute, info) {
+	if info, err := os.Lstat(absolute); err == nil && isReparse(info) {
 		return &StoreError{Kind: StoreErrorInvalidPath, Path: rel}
 	}
 
@@ -459,46 +432,31 @@ func (s *JobStore) writeAtomicInner(rel string, value any, checkLive bool) error
 	if err := os.MkdirAll(tempDir, 0o755); err != nil {
 		return ioError(err)
 	}
-	canonicalTemp, err := canonicalize(tempDir)
+	canonicalTemp, err := filepath.EvalSymlinks(tempDir)
 	if err != nil {
 		return ioError(err)
 	}
 	if !pathWithin(s.canonicalRoot, canonicalTemp) {
 		return &StoreError{Kind: StoreErrorRootEscape, Path: rel}
 	}
-	temp := filepath.Join(tempDir, fmt.Sprintf("write-%d-%d.tmp", os.Getpid(), tempCounter.Add(1)))
-	file, err := os.Create(temp)
+	file, err := os.CreateTemp(tempDir, "write-*.tmp")
 	if err != nil {
 		return ioError(err)
 	}
-	if _, err := file.Write(data); err != nil {
-		_ = file.Close()
+	temp := file.Name()
+	if _, err = file.Write(data); err == nil {
+		err = file.Sync()
+	}
+	if closeErr := file.Close(); err == nil {
+		err = closeErr
+	}
+	if err == nil {
+		err = os.Rename(temp, absolute)
+	}
+	if err != nil {
+		// 失败只能清理这次写入的临时文件，保留原目标。
 		_ = os.Remove(temp)
 		return ioError(err)
-	}
-	if err := file.Sync(); err != nil {
-		_ = file.Close()
-		_ = os.Remove(temp)
-		return ioError(err)
-	}
-	if err := file.Close(); err != nil {
-		_ = os.Remove(temp)
-		return ioError(err)
-	}
-	if err := os.Rename(temp, absolute); err != nil {
-		// Windows 不允许 rename 覆盖已有文件；目标存在时先移除再重命名一次。
-		retry := err
-		if fileExists(absolute) {
-			if removeErr := os.Remove(absolute); removeErr == nil {
-				retry = os.Rename(temp, absolute)
-			} else {
-				retry = removeErr
-			}
-		}
-		if retry != nil {
-			_ = os.Remove(temp)
-			return ioError(retry)
-		}
 	}
 	return nil
 }
@@ -506,7 +464,7 @@ func (s *JobStore) writeAtomicInner(rel string, value any, checkLive bool) error
 // RemoveTree 删除本 Job 根目录。先写 `.deleting`，失败时保留标记并返回错误。
 func (s *JobStore) RemoveTree() error {
 	info, err := os.Lstat(s.root)
-	if err != nil || !info.IsDir() || isReparse(s.root, info) {
+	if err != nil || !info.IsDir() || isReparse(info) {
 		return &StoreError{Kind: StoreErrorJobMissing, Path: s.root}
 	}
 	// 只允许删除 `<v2>/<novel>/<job>` 这一层。
@@ -525,8 +483,11 @@ func (s *JobStore) RemoveTree() error {
 
 // ReadManifest 读取并校验 manifest。
 func (s *JobStore) ReadManifest() (*Manifest, error) {
-	data, err := os.ReadFile(filepath.Join(s.root, manifestFile))
+	data, err := s.Read(manifestFile)
 	if err != nil {
+		return nil, err
+	}
+	if data == nil {
 		return nil, ErrStoreMissingManifest
 	}
 	manifest, err := parseManifest(data)
@@ -541,10 +502,7 @@ func (s *JobStore) ReadManifest() (*Manifest, error) {
 
 // UpdateManifest 读-改-写 manifest（原子写）。
 func (s *JobStore) UpdateManifest(update func(*Manifest)) error {
-	if err := s.ensureLive(); err != nil {
-		return err
-	}
-	manifest, err := s.ReadManifest()
+	manifest, err := s.liveManifest()
 	if err != nil {
 		return err
 	}
@@ -553,55 +511,61 @@ func (s *JobStore) UpdateManifest(update func(*Manifest)) error {
 	return s.writeAtomicInner(manifestFile, manifest, true)
 }
 
-// ensureLive 是写入前的存活校验：世代、目录、`.deleting`、manifest 状态。
-func (s *JobStore) ensureLive() error {
+// liveManifest 校验并返回同一份任务清单：世代、目录、`.deleting`、manifest 状态。
+func (s *JobStore) liveManifest() (*Manifest, error) {
 	if s.generation != nil {
 		actual := s.generation.Get()
 		if actual != s.scope.Generation {
-			return &StoreError{Kind: StoreErrorGenerationMismatch, Expected: s.scope.Generation, Actual: actual}
+			return nil, &StoreError{Kind: StoreErrorGenerationMismatch, Expected: s.scope.Generation, Actual: actual}
 		}
 	}
 	info, err := os.Lstat(s.root)
-	if err != nil || !info.IsDir() || isReparse(s.root, info) {
-		return &StoreError{Kind: StoreErrorJobMissing, Path: s.root}
+	if err != nil || !info.IsDir() || isReparse(info) {
+		return nil, &StoreError{Kind: StoreErrorJobMissing, Path: s.root}
 	}
 	if fileExists(filepath.Join(s.root, deletingMarker)) {
-		return ErrStoreDeleting
+		return nil, ErrStoreDeleting
 	}
 	manifest, err := s.ReadManifest()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if manifest.Generation != s.scope.Generation {
-		return &StoreError{Kind: StoreErrorGenerationMismatch, Expected: s.scope.Generation, Actual: manifest.Generation}
+		return nil, &StoreError{Kind: StoreErrorGenerationMismatch, Expected: s.scope.Generation, Actual: manifest.Generation}
 	}
 	if manifest.State == JobStateDeleted {
-		return ErrStoreJobDeleted
+		return nil, ErrStoreJobDeleted
 	}
-	return nil
+	return manifest, nil
 }
 
-// validatedTarget 是相对路径校验 + 现有祖先的符号链接检查。
-func (s *JobStore) validatedTarget(rel string) (string, error) {
+// validatedTarget 逐级拒绝重解析点，同时返回末级 Lstat 的结果。只有路径不存在时
+// 才用 nil 表示尚未创建，权限等其他 IO 错误不能当作已验证的普通目录。
+func (s *JobStore) validatedTarget(rel string) (string, os.FileInfo, error) {
 	clean, err := validateRelative(rel)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	target := filepath.Join(s.root, clean)
-	if info, err := os.Lstat(s.root); err == nil && isReparse(s.root, info) {
-		return "", &StoreError{Kind: StoreErrorRootEscape, Path: rel}
-	}
 	cursor := s.root
-	for _, part := range strings.Split(clean, string(os.PathSeparator)) {
-		if part == "" {
-			continue
+	for {
+		info, err := os.Lstat(cursor)
+		if errors.Is(err, os.ErrNotExist) {
+			return target, nil, nil
 		}
+		if err != nil {
+			return "", nil, ioError(err)
+		}
+		if isReparse(info) {
+			return "", nil, &StoreError{Kind: StoreErrorRootEscape, Path: rel}
+		}
+		if clean == "" {
+			return target, info, nil
+		}
+		var part string
+		part, clean, _ = strings.Cut(clean, string(os.PathSeparator))
 		cursor = filepath.Join(cursor, part)
-		if info, err := os.Lstat(cursor); err == nil && isReparse(cursor, info) {
-			return "", &StoreError{Kind: StoreErrorRootEscape, Path: rel}
-		}
 	}
-	return target, nil
 }
 
 // validateScope 校验 Job 身份（novel_id 为正整数，job_id 为受限字符集）。
@@ -639,33 +603,24 @@ func jobPaths(appPaths paths.Paths, scope JobScope) (string, string) {
 // 校验与平台无关（Linux 构建也拒绝 Windows 形状的路径），保证用户数据跨平台
 // 拷贝时行为一致。
 func validateRelative(rel string) (string, error) {
-	if rel == "" || len(rel) > 512 || strings.ContainsRune(rel, 0) {
-		return "", &StoreError{Kind: StoreErrorInvalidPath, Path: rel}
-	}
-	if strings.HasPrefix(rel, "/") || strings.HasPrefix(rel, "\\") {
+	if rel == "" || len(rel) > 512 || strings.ContainsAny(rel, ":\x00") {
 		return "", &StoreError{Kind: StoreErrorInvalidPath, Path: rel}
 	}
 	normalized := strings.ReplaceAll(rel, "\\", "/")
-	if len(normalized) >= 2 && normalized[1] == ':' {
+	if strings.HasPrefix(normalized, "/") {
 		return "", &StoreError{Kind: StoreErrorInvalidPath, Path: rel}
 	}
-	var parts []string
-	for _, part := range strings.Split(normalized, "/") {
-		switch part {
-		case "":
-			continue
-		case ".", "..", deletingMarker:
+	for part := range strings.SplitSeq(normalized, "/") {
+		// 同时拒绝 . 和 ..，以及 Windows 下折叠末尾点、空格或大小写后的别名。
+		if strings.HasSuffix(part, ".") || strings.HasSuffix(part, " ") || strings.EqualFold(part, deletingMarker) {
 			return "", &StoreError{Kind: StoreErrorInvalidPath, Path: rel}
 		}
-		if strings.ContainsRune(part, ':') || strings.ContainsRune(part, 0) {
-			return "", &StoreError{Kind: StoreErrorInvalidPath, Path: rel}
-		}
-		parts = append(parts, part)
 	}
-	if len(parts) == 0 {
+	clean := filepath.Clean(normalized)
+	if !filepath.IsLocal(clean) {
 		return "", &StoreError{Kind: StoreErrorInvalidPath, Path: rel}
 	}
-	return strings.Join(parts, string(os.PathSeparator)), nil
+	return clean, nil
 }
 
 // ensureNotReparse 拒绝重解析点（符号链接 / Windows junction）。
@@ -674,7 +629,7 @@ func ensureNotReparse(path string) error {
 	if err != nil {
 		return ioError(err)
 	}
-	if isReparse(path, info) {
+	if isReparse(info) {
 		return &StoreError{Kind: StoreErrorRootEscape, Path: path}
 	}
 	return nil
@@ -700,17 +655,12 @@ func ioError(err error) error {
 
 func fileExists(path string) bool {
 	info, err := os.Lstat(path)
-	return err == nil && !isReparse(path, info)
+	return err == nil && !isReparse(info)
 }
 
 func fileIsFile(path string) bool {
 	info, err := os.Lstat(path)
-	return err == nil && !isReparse(path, info) && info.Mode().IsRegular()
-}
-
-// canonicalize 解析符号链接并返回规范化绝对路径。
-func canonicalize(path string) (string, error) {
-	return filepath.EvalSymlinks(path)
+	return err == nil && !isReparse(info) && info.Mode().IsRegular()
 }
 
 // pathWithin 判断 child 是否位于 parent 之下（含相等，语义同 Rust `starts_with`）。
@@ -735,7 +685,7 @@ func ListJobs(appPaths paths.Paths, novelID int64) ([]JobSummary, error) {
 		if err != nil {
 			continue
 		}
-		if !info.IsDir() || isReparse(filepath.Join(dir, entry.Name()), info) {
+		if !info.IsDir() || isReparse(info) {
 			continue
 		}
 		path := filepath.Join(dir, entry.Name())
@@ -758,7 +708,7 @@ func ListJobs(appPaths paths.Paths, novelID int64) ([]JobSummary, error) {
 			jobs = append(jobs, JobSummary{JobID: jobID, Path: path, Corrupt: true})
 		}
 	}
-	sort.Slice(jobs, func(i, j int) bool { return jobs[i].JobID > jobs[j].JobID })
+	slices.SortFunc(jobs, func(a, b JobSummary) int { return strings.Compare(b.JobID, a.JobID) })
 	return jobs, nil
 }
 
@@ -820,17 +770,8 @@ func parseManifest(data []byte) (*Manifest, error) {
 
 // Normalize 维护与 Rust BTreeSet / BTreeMap 相同的确定性顺序。
 func (m *Manifest) Normalize() {
-	if len(m.SkippedChunks) > 1 {
-		sort.Strings(m.SkippedChunks)
-	}
-	unique := m.SkippedChunks[:0]
-	for i, chunk := range m.SkippedChunks {
-		if i > 0 && chunk == m.SkippedChunks[i-1] {
-			continue
-		}
-		unique = append(unique, chunk)
-	}
-	m.SkippedChunks = unique
+	slices.Sort(m.SkippedChunks)
+	m.SkippedChunks = slices.Compact(m.SkippedChunks)
 	if m.RefusedChunks == nil {
 		m.RefusedChunks = map[string]string{}
 	}

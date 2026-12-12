@@ -16,6 +16,7 @@ import (
 	"strings"
 
 	"github.com/gbandszxc/pyxidanthera/internal/agent"
+	"github.com/gbandszxc/pyxidanthera/internal/atomicfile"
 	"github.com/gbandszxc/pyxidanthera/internal/config"
 	"github.com/gbandszxc/pyxidanthera/internal/contract"
 	"github.com/gbandszxc/pyxidanthera/internal/epub"
@@ -176,30 +177,7 @@ func exportFilename(
 // writeExportFileAtomic 以「同目录临时文件 + rename」写导出文件，避免进程中断
 // 留下半截产物；目标目录必须已存在。
 func writeExportFileAtomic(path string, data []byte) error {
-	dir := filepath.Dir(path)
-	tmp, err := os.CreateTemp(dir, ".pixiv-tool-export-*")
-	if err != nil {
-		return err
-	}
-	tmpName := tmp.Name()
-	cleanup := true
-	defer func() {
-		if cleanup {
-			_ = os.Remove(tmpName)
-		}
-	}()
-	if _, err := tmp.Write(data); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	if err := os.Rename(tmpName, path); err != nil {
-		return err
-	}
-	cleanup = false
-	return nil
+	return atomicfile.Write(path, data, atomicfile.Options{Pattern: ".pixiv-tool-export-*"})
 }
 
 // newBookUUID 生成 RFC 4122 v4 UUID 字符串（Rust `uuid::Uuid::new_v4`）。

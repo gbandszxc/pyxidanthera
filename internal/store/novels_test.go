@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"testing"
 )
@@ -112,34 +113,54 @@ func TestInsertOrReplaceOverwritesNovel(t *testing.T) {
 
 func TestUpdateNovelPathsPartial(t *testing.T) {
 	db, _ := newTestDB(t)
-	ctx := context.Background()
-
-	if err := db.InsertNovel(ctx, testNovel(5, "t", "2026-01-01T00:00:00+00:00")); err != nil {
-		t.Fatalf("InsertNovel: %v", err)
+	ctx := t.Context()
+	const ts = "2026-01-01T00:00:00+00:00"
+	if err := db.InsertTask(ctx, &TaskInsert{TaskID: "5", SourceType: "single", SourceID: "5", Category: "novel", Status: "running", Pages: "[]", CreatedAt: ts, UpdatedAt: ts}); err != nil {
+		t.Fatal(err)
 	}
-	if err := db.UpdateNovelPaths(ctx, 5, new("/tmp/a.txt"), nil); err != nil {
-		t.Fatalf("只更新 txt_path: %v", err)
-	}
-	row, err := db.GetNovel(ctx, 5)
+	task, err := db.GetTask(ctx, "5")
 	if err != nil {
-		t.Fatalf("GetNovel: %v", err)
+		t.Fatal(err)
 	}
-	if row.TxtPath == nil || *row.TxtPath != "/tmp/a.txt" || row.MdPath != nil {
-		t.Errorf("txt_path=%v md_path=%v", row.TxtPath, row.MdPath)
+	if err := db.InsertNovel(ctx, testNovel(6, "其他小说", ts)); err != nil {
+		t.Fatal(err)
 	}
-
-	if err := db.UpdateNovelPaths(ctx, 5, nil, new("/tmp/a.md")); err != nil {
-		t.Fatalf("只更新 md_path: %v", err)
-	}
-	row, err = db.GetNovel(ctx, 5)
+	other, err := db.GetNovel(ctx, 6)
 	if err != nil {
-		t.Fatalf("GetNovel: %v", err)
+		t.Fatal(err)
 	}
-	if row.TxtPath == nil || *row.TxtPath != "/tmp/a.txt" || row.MdPath == nil || *row.MdPath != "/tmp/a.md" {
-		t.Errorf("两次部分更新后 txt_path=%v md_path=%v", row.TxtPath, row.MdPath)
+	// 每个字段三种操作（保留、清空、赋值），穷举两步的 9 × 9 条路径。
+	for first := range 9 {
+		for second := range 9 {
+			row := testNovel(5, "小说", ts)
+			row.EpubPath = new("保留.epub")
+			if err := db.InsertNovel(ctx, row); err != nil {
+				t.Fatal(err)
+			}
+			want := &NovelRow{NovelID: 5, Title: row.Title, CapturedAt: ts, EpubPath: row.EpubPath, Status: "ok"}
+			for step, choice := range []int{first, second} {
+				paths := [...]*string{nil, new(""), new(fmt.Sprintf("目录/作品'%d", step))}
+				txt, md := paths[choice/3], paths[choice%3]
+				if txt != nil {
+					want.TxtPath = txt
+				}
+				if md != nil {
+					want.MdPath = md
+				}
+				if err := db.UpdateNovelPaths(ctx, 5, txt, md); err != nil {
+					t.Fatal(err)
+				}
+				if got, err := db.GetNovel(ctx, 5); err != nil || !reflect.DeepEqual(got, want) {
+					t.Fatalf("操作 %d/%d 第 %d 步小说字段不符，错误 %v", first, second, step+1, err)
+				}
+			}
+		}
 	}
-	if err := db.UpdateNovelPaths(ctx, 5, nil, nil); err != nil {
-		t.Errorf("空参数应为 no-op，得到 %v", err)
+	if got, err := db.GetNovel(ctx, 6); err != nil || !reflect.DeepEqual(got, other) {
+		t.Fatalf("误改其他小说，错误 %v", err)
+	}
+	if got, err := db.GetTask(ctx, "5"); err != nil || !reflect.DeepEqual(got, task) {
+		t.Fatalf("回写路径误改同 ID 任务，错误 %v", err)
 	}
 }
 

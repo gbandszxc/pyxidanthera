@@ -9,12 +9,15 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	fhttp "github.com/bogdanfinn/fhttp"
 	"github.com/bogdanfinn/fhttp/http2"
 )
 
@@ -76,6 +79,53 @@ func TestChrome147ProfileParams(t *testing.T) {
 	}
 	if !strings.Contains(p.GetClientHelloStr(), "146") {
 		t.Error("TLS ClientHello 应取 chrome_146（最接近 Chrome147 的可用版本）")
+	}
+}
+
+func TestDefaultHeadersRespectOverrides(t *testing.T) {
+	// 穷举调用者已经提供的默认头子集。大小写不同时也只能有一个值。
+	for mask := range 1 << len(browserDefaultHeaders) {
+		src := make(http.Header)
+		for i, d := range browserDefaultHeaders {
+			if mask&(1<<i) != 0 {
+				src.Set(d.name, "custom")
+			}
+		}
+		h := cloneHeader(src)
+		applyBrowserDefaults(h)
+		ensureOrderKeys(h)
+		if len(h) != len(browserDefaultHeaders)+2 || !slices.Equal(h[fhttp.HeaderOrderKey], defaultHeaderOrder) {
+			t.Fatalf("重复头或顺序错误，mask=%d", mask)
+		}
+		for i, d := range browserDefaultHeaders {
+			if defaultHeaderOrder[i] != d.name {
+				t.Fatalf("默认头顺序与插入顺序不同，index=%d", i)
+			}
+			if mask&(1<<i) != 0 {
+				if h[http.CanonicalHeaderKey(d.name)][0] != "custom" {
+					t.Fatalf("覆盖调用方的 %s", d.name)
+				}
+			} else if h[d.name][0] != d.value {
+				t.Fatalf("缺少 %s", d.name)
+			}
+		}
+		again := cloneHeader(http.Header(h))
+		applyBrowserDefaults(again)
+		ensureOrderKeys(again)
+		if !reflect.DeepEqual(again, h) {
+			t.Fatalf("重复补全改变了头，mask=%d", mask)
+		}
+		for _, values := range again {
+			values[0] = "changed"
+		}
+		if !slices.Equal(h[fhttp.HeaderOrderKey], defaultHeaderOrder) {
+			t.Fatal("修改克隆污染请求头顺序")
+		}
+		for key := range src {
+			if src.Get(key) != "custom" {
+				t.Fatal("修改克隆污染调用方")
+			}
+		}
 	}
 }
 

@@ -124,7 +124,24 @@ func TestWindowsBaseDirInstallerUsesFixedDataDir(t *testing.T) {
 	}
 }
 
-// TestWindowsBaseDirSelection 用注入的 installed 覆盖四种判定组合（不依赖环境）。
+// 安装态数据目录必须独立于程序所在目录。
+func TestInstalledDataIndependentOfExe(t *testing.T) {
+	root := t.TempDir()
+	for _, prefix := range []string{"", "portable", "路径 含空格", "app/sub"} {
+		for _, hasLocal := range []bool{false, true} {
+			local, home := "", filepath.Join(root, "home")
+			want := home
+			if hasLocal {
+				local = filepath.Join(root, "local")
+				want = local
+			}
+			if got := windowsBaseDirWith(filepath.Join(root, prefix), true, local, home); got != filepath.Join(want, AppName) {
+				t.Fatalf("安装路径影响数据锚点 %s", got)
+			}
+		}
+	}
+}
+
 func TestWindowsBaseDirSelection(t *testing.T) {
 	blocker := filepath.Join(t.TempDir(), "blocker")
 	if err := os.WriteFile(blocker, []byte("x"), 0o644); err != nil {

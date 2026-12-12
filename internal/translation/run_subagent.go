@@ -46,7 +46,7 @@ func translatorPrompt(ctx *JobContext, chunk *translate.Chunk, draft *translate.
 				"detail":     agent.SafeText(issue.Detail, 240),
 			})
 		}
-		encoded, err := marshalToolJSON(issues)
+		encoded, err := marshalCompact(issues)
 		if err != nil {
 			encoded = "[]"
 		}
@@ -68,7 +68,7 @@ func draftToText(draft *translate.Draft) string {
 
 // runTranslator 运行一次翻译子 Agent，并校验它确实提交了通过结构校验的草稿。
 func runTranslator(ctx *JobContext, chunkID string) (agent.TokenUsage, error) {
-	chunk, found, err := readChunk(ctx, chunkID)
+	chunk, found, err := ctx.artifacts.ReadChunk(chunkID)
 	if err != nil || !found {
 		return agent.TokenUsage{}, &agent.RunError{Kind: agent.RunErrorKindInternal, Message: "分块不存在"}
 	}
@@ -76,12 +76,12 @@ func runTranslator(ctx *JobContext, chunkID string) (agent.TokenUsage, error) {
 	if err := ensureChunkReadable(ctx, &chunk); err != nil {
 		return agent.TokenUsage{}, err
 	}
-	draft, hasDraft, _ := readDraft(ctx, chunkID)
-	review, hasReview, _ := readReview(ctx, chunkID)
+	draft, hasDraft, _ := ctx.artifacts.ReadDraft(chunkID)
+	review, hasReview, _ := ctx.artifacts.ReadReview(chunkID)
 	prompt := fmt.Sprintf("%s\n\n%s\n\n%s",
 		agent.RolePrompt(agent.RoleTranslator),
 		TranslatorToolContract,
-		translatorPrompt(ctx, &chunk, draftOrNil(draft, hasDraft), reviewOrNil(review, hasReview)),
+		translatorPrompt(ctx, &chunk, optionalArtifact(draft, hasDraft), optionalArtifact(review, hasReview)),
 	)
 	maxTokens, params, err := ctx.model.RequestParams(int(chunk.Chars))
 	if err != nil {
@@ -104,7 +104,7 @@ func runTranslator(ctx *JobContext, chunkID string) (agent.TokenUsage, error) {
 	// 模型可能只结束而没有提交：以产物为准判断成败。最终文本带失败摘要时
 	// 先解析——内容政策拒绝要归类为 Refused，让派发层只重试一次并阻塞本块，
 	// 而不是笼统的 Internal 整批 fatal（ADR 0043）。
-	saved, savedFound, _ := readDraft(ctx, chunkID)
+	saved, savedFound, _ := ctx.artifacts.ReadDraft(chunkID)
 	if !savedFound {
 		if reason, detail, ok := parseFailureSummary(result.Text); ok && reasonIndicatesRefusal(reason) {
 			return result.Usage, &agent.RunError{Kind: agent.RunErrorKindRefused, Reason: reason, Message: detail}
@@ -120,7 +120,7 @@ func runTranslator(ctx *JobContext, chunkID string) (agent.TokenUsage, error) {
 
 // runReviewer 运行一次审查子 Agent，并校验审查结论对应本次草稿版本。
 func runReviewer(ctx *JobContext, chunkID string) (agent.TokenUsage, error) {
-	chunk, found, err := readChunk(ctx, chunkID)
+	chunk, found, err := ctx.artifacts.ReadChunk(chunkID)
 	if err != nil || !found {
 		return agent.TokenUsage{}, &agent.RunError{Kind: agent.RunErrorKindInternal, Message: "分块不存在"}
 	}
@@ -128,7 +128,7 @@ func runReviewer(ctx *JobContext, chunkID string) (agent.TokenUsage, error) {
 	if err := ensureChunkReadable(ctx, &chunk); err != nil {
 		return agent.TokenUsage{}, err
 	}
-	draft, hasDraft, _ := readDraft(ctx, chunkID)
+	draft, hasDraft, _ := ctx.artifacts.ReadDraft(chunkID)
 	if !hasDraft {
 		return agent.TokenUsage{}, &agent.RunError{Kind: agent.RunErrorKindInternal, Message: "本块还没有可审查的译文"}
 	}
@@ -149,7 +149,7 @@ func runReviewer(ctx *JobContext, chunkID string) (agent.TokenUsage, error) {
 	}
 	// 审查是结构化输出任务：长思考只会挤占网关常见的 8~10k 输出封顶，让
 	// submit_review 因为 finish_reason=Length 失败。审查降低思考强度。
-	applyReviewThinking(&params, ctx.model.Format, maxTokens)
+	applyReviewThinking(params, ctx.model.Format, maxTokens)
 	current := chunkCurrentWork(&chunk, agent.RoleReviewer)
 	result, err := runSubagent(ctx, subagentRun{
 		role:      agent.RoleReviewer,
@@ -166,7 +166,7 @@ func runReviewer(ctx *JobContext, chunkID string) (agent.TokenUsage, error) {
 	accumulateUsage(ctx, result.Usage)
 	// 审查结论必须对应本次草稿版本，否则视为未完成（防止旧结论冒充）。
 	// 同 runTranslator：没有产物时先解析失败摘要，内容拒绝归类为 Refused。
-	saved, savedFound, _ := readReview(ctx, chunkID)
+	saved, savedFound, _ := ctx.artifacts.ReadReview(chunkID)
 	if !savedFound {
 		if reason, detail, ok := parseFailureSummary(result.Text); ok && reasonIndicatesRefusal(reason) {
 			return result.Usage, &agent.RunError{Kind: agent.RunErrorKindRefused, Reason: reason, Message: detail}
@@ -185,7 +185,7 @@ func runReviewer(ctx *JobContext, chunkID string) (agent.TokenUsage, error) {
 // Pass 1 的执行主体从协调者直扫改为按块派发（与 Pass 2 / 3 同构）；协调者保留
 // `submit_scan` 直用仅限冻结冲突的定点修正。
 func runScanner(ctx *JobContext, chunkID string) (agent.TokenUsage, error) {
-	chunk, found, err := readChunk(ctx, chunkID)
+	chunk, found, err := ctx.artifacts.ReadChunk(chunkID)
 	if err != nil || !found {
 		return agent.TokenUsage{}, &agent.RunError{Kind: agent.RunErrorKindInternal, Message: "分块不存在"}
 	}
@@ -209,7 +209,7 @@ func runScanner(ctx *JobContext, chunkID string) (agent.TokenUsage, error) {
 		return agent.TokenUsage{}, &agent.RunError{Kind: agent.RunErrorKindInternal, Message: err.Error()}
 	}
 	// 与审查同理：结构化抽取不需要长思考，降档避免挤占输出封顶。
-	applyReviewThinking(&params, ctx.model.Format, maxTokens)
+	applyReviewThinking(params, ctx.model.Format, maxTokens)
 	current := chunkCurrentWork(&chunk, agent.RoleScanner)
 	result, err := runSubagent(ctx, subagentRun{
 		role:      agent.RoleScanner,
@@ -227,7 +227,7 @@ func runScanner(ctx *JobContext, chunkID string) (agent.TokenUsage, error) {
 	// 产物判定：scan 存在且带当前 prepare_constraints 版本戳（与 planDispatch
 	// 的复用口径一致）。没有产物时先解析失败摘要，内容拒绝归类为 Refused。
 	versions := phaseVersions(ctx)
-	_, savedFound, _ := readScan(ctx, chunkID)
+	_, savedFound, _ := ctx.artifacts.ReadScan(chunkID)
 	savedValid := savedFound && stamped(ctx, "scan", chunkID, versions.PrepareConstraints)
 	if !savedValid {
 		if reason, detail, ok := parseFailureSummary(result.Text); ok && reasonIndicatesRefusal(reason) {
@@ -281,7 +281,7 @@ func runSubagent(ctx *JobContext, spec subagentRun) (agent.RunOutcome, error) {
 		Scheduler:        ctx.scheduler,
 		Phase:            spec.phase,
 		Current:          spec.current,
-		Cancel:           childCancel(ctx),
+		Cancel:           ctx.control.CancelToken().Child(),
 		MaxTokens:        spec.maxTokens,
 		AdditionalParams: spec.params,
 	}

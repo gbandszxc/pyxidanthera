@@ -126,26 +126,23 @@ func (s *TranslationService) notifyAwaitingConfirmation(ctx *JobContext) {
 }
 
 // transition 推进 Job 状态：先 flush journal，再让新状态对 runtime / manifest /
-// 事件同时可见。
+// 事件同时可见。返回这次磁盘扫描的结果供主任务构造首轮提示。
 //
 // 迟到的收尾回调（缓存已清理、世代变化）直接丢弃，不写回也不再广播。计数以磁盘
 // 产物为准（内存 counts 只在 refreshCounts 时更新，子 Agent 直接写产物时容易
 // 落后），不能作为 manifest / 事件的真相源。
-func (s *TranslationService) transition(handle *JobHandle, state agent.JobState, message string, errorCode *string) {
+func (s *TranslationService) transition(handle *JobHandle, state agent.JobState, message string, errorCode *string) (PendingState, agent.JobCounts) {
 	if handle == nil || handle.Ctx == nil {
-		return
+		return PendingState{}, agent.JobCounts{}
 	}
 	if generation := s.generationRef(); generation != nil && handle.Ctx.scope.Generation != generation.Get() {
-		return
+		return PendingState{}, agent.JobCounts{}
 	}
 	// 先强制 flush journal 缓冲，再让新状态可见：并行观察者一旦看到终态就允许
 	// 直接读磁盘 journal 回放，缓冲必须在此之前落盘。
 	handle.Ctx.flushJournal(true)
-	phase := agent.PhasePrepareSource
-	if manifest, err := handle.Ctx.readManifest(); err == nil && manifest != nil {
-		phase = manifest.Phase
-	}
-	counts := computeCounts(handle.Ctx)
+	pending, counts := scanPendingAndCounts(handle.Ctx)
+	phase := pending.phase
 	runtime := handle.RuntimeSnapshot()
 	handle.MutateRuntime(func(current *JobRuntime) {
 		current.State = state
@@ -179,12 +176,13 @@ func (s *TranslationService) transition(handle *JobHandle, state agent.JobState,
 		"code":         code,
 	})
 	if handle.Ctx.emitter == nil {
-		return
+		return pending, counts
 	}
 	event := agent.WorkEvent(handle.Ctx.scope, state, phase, counts, nil, runtime.Usage, message)
 	event.ErrorCode = cloneStringPointer(errorCode)
 	handle.Ctx.emitter.EmitNow(event)
 	handle.Ctx.emitter.Flush()
+	return pending, counts
 }
 
 // cloneStringPointer 复制可选字符串指针（避免调用方与事件共享可变指针）。

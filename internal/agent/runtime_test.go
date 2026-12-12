@@ -1010,23 +1010,18 @@ func TestAssistantMessageFromResponseKeepsProviderItems(t *testing.T) {
 }
 
 func TestPreviewTailKeepsWindowWithoutSplittingRunes(t *testing.T) {
-	text := ""
-	text = previewTail(text, "开头")
-	text = previewTail(text, strings.Repeat("长", 300))
-	if len([]rune(text)) != previewTailChars {
-		t.Fatalf("预览尾窗长度 = %d", len([]rune(text)))
+	var state runState
+	state.text.WriteString("开头")
+	state.text.WriteString(strings.Repeat("长", 300))
+	state.reasoning.WriteString(strings.Repeat("𠀋", 300))
+	before := state.preview()
+	state.text.WriteString("新")
+	state.reasoning.Reset()
+	if before.Summary != strings.Repeat("长", previewTailChars) || before.Reasoning != strings.Repeat("𠀋", previewTailChars) {
+		t.Fatal("已发送的快照应保留两路独立的完整字符尾窗")
 	}
-	if !strings.HasPrefix(text, "长") || !strings.HasSuffix(text, "长") {
-		t.Fatal("尾窗必须保留最新内容")
-	}
-	emoji := previewTail("", strings.Repeat("😀", 300))
-	if len([]rune(emoji)) != previewTailChars {
-		t.Fatalf("emoji 尾窗长度 = %d", len([]rune(emoji)))
-	}
-	for _, ch := range emoji {
-		if ch != '😀' {
-			t.Fatalf("不能切断代理对：%q", ch)
-		}
+	if next := state.preview(); next.Reasoning != "" || next.Summary != strings.Repeat("长", previewTailChars-1)+"新" {
+		t.Fatal("新快照应反映清空和追加后的尾窗")
 	}
 }
 

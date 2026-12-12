@@ -1,9 +1,11 @@
 package imgproxy
 
 import (
+	"net/url"
 	"testing"
 
 	"github.com/gbandszxc/pyxidanthera/internal/config"
+	"github.com/gbandszxc/pyxidanthera/internal/pixiv"
 )
 
 func TestPercentDecodeRules(t *testing.T) {
@@ -36,7 +38,7 @@ func TestWhitelistAcceptsPximgSubdomains(t *testing.T) {
 		"https://I.PXIMG.NET/a.jpg",     // host 大小写不敏感
 		"https://i.pximg.net:443/a.jpg", // 剥端口
 	} {
-		if !isAllowedPximgURL(raw) {
+		if !pixiv.IsAllowedPximgURL(raw) {
 			t.Errorf("应放行 %q", raw)
 		}
 	}
@@ -60,13 +62,26 @@ func TestWhitelistRejectsEverythingElse(t *testing.T) {
 		"https://i.pximg.net/\u00e9.jpg",               // 非 ASCII
 		"https://pximg.net.evil.com/i.pximg.net/a.jpg", // 双重伪装
 	} {
-		if isAllowedPximgURL(raw) {
+		if pixiv.IsAllowedPximgURL(raw) {
 			t.Errorf("应拒绝 %q", raw)
 		}
 	}
 }
 
 func TestPathToPximgURLHandlesEncodedAndRaw(t *testing.T) {
+	for _, host := range []string{"i.pximg.net", "a.b.pximg.net", "I.PXIMG.NET:443", "pximg.net", "i.pximg.net.example"} {
+		for _, tail := range []string{"/a.jpg", "/img/2026/11/1_p0.png", "/x.jpg?a=1&b=2"} {
+			want := "https://" + host + tail
+			encoded := url.QueryEscape(want)
+			for depth, path := range []string{want, encoded, url.QueryEscape(encoded)} {
+				got, ok := pathToPximgURL("/" + path)
+				allowed := depth < 2 && host != "pximg.net" && host != "i.pximg.net.example"
+				if ok != allowed || ok && got != want {
+					t.Fatalf("主机 %s，编码 %d 次，返回 %q %v", host, depth, got, ok)
+				}
+			}
+		}
+	}
 	cases := []struct {
 		path string
 		want string

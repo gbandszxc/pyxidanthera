@@ -120,7 +120,10 @@ func TestPhaseGetMapsRepairAndPublishToTheirGroups(t *testing.T) {
 // 缺失时按全 1 落盘，重置只递增目标阶段及下游。
 func TestPhaseVersionsPersistDefaultsAndReset(t *testing.T) {
 	store := newMemBlobStore()
-	versions := phaseVersionsAt(store)
+	versions, err := phaseVersionsAt(store, true)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if versions != DefaultPhaseVersions() {
 		t.Fatalf("缺失文件应按默认全 1: %+v", versions)
 	}
@@ -138,14 +141,17 @@ func TestPhaseVersionsPersistDefaultsAndReset(t *testing.T) {
 	}
 
 	// 再次读取必须拿到磁盘值（而不是重置）。
-	updated := resetPhaseVersionsAt(store, agent.PhaseTranslate)
+	updated, err := resetPhaseVersionsAt(store, agent.PhaseTranslate)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if updated.Translate != 2 || updated.Review != 2 || updated.GlobalReview != 2 {
 		t.Fatalf("重置递增不符: %+v", updated)
 	}
 	if updated.PrepareSource != 1 || updated.PrepareConstraints != 1 {
 		t.Fatalf("上游不得递增: %+v", updated)
 	}
-	if reread := phaseVersionsAt(store); reread != updated {
+	if reread, err := phaseVersionsAt(store, true); err != nil || reread != updated {
 		t.Fatalf("重置结果应落盘: %+v vs %+v", reread, updated)
 	}
 }
@@ -234,19 +240,20 @@ func TestPlanRoundTripAndCacheInvalidation(t *testing.T) {
 		t.Fatalf("顶层块 parent 必须是 null: %+v", loaded.Entries[0].Parent)
 	}
 
-	cache := &planCache{}
-	if _, ok := cache.Load(); ok {
-		t.Fatal("空缓存应返回未加载")
+	ctx := newToolFixture(t)
+	if _, err := ctx.planIDs(); err == nil {
+		t.Fatal("无计划时不能返回块 ID")
 	}
-	cache.Store(planEntryIDs(loaded))
-	ids, ok := cache.Load()
-	if !ok || len(ids) != 2 || ids[1] != "c0002" {
+	if err := writePlan(ctx, loaded); err != nil {
+		t.Fatal(err)
+	}
+	ids, err := ctx.planIDs()
+	if err != nil || len(ids) != 2 || ids[1] != "c0002" {
 		t.Fatalf("缓存内容不符: %v", ids)
 	}
-	// 缓存是副本：外部修改不得影响缓存内的值。
 	ids[0] = "c9999"
-	if again, _ := cache.Load(); again[0] != "c0001" {
-		t.Fatalf("缓存必须返回副本: %v", again)
+	if again, _ := ctx.planIDs(); again[0] != "c0001" {
+		t.Fatal("缓存必须返回副本")
 	}
 
 	// 派生计划（缩块）落盘后缓存同步：旧块被两个派生块顶替。
@@ -262,8 +269,10 @@ func TestPlanRoundTripAndCacheInvalidation(t *testing.T) {
 	if err := writePlanAt(store, derived); err != nil {
 		t.Fatalf("写派生计划: %v", err)
 	}
-	cache.Store(planEntryIDs(derived))
-	if got, _ := cache.Load(); len(got) != 3 || got[0] != "c0003" {
+	if err := writePlan(ctx, derived); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := ctx.planIDs(); len(got) != 3 || got[0] != "c0003" {
 		t.Fatalf("派生计划缓存不符: %v", got)
 	}
 	parentRoundTrip, _ := readPlanAt(store)

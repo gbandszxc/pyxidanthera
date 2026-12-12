@@ -11,14 +11,18 @@
 package translate
 
 import (
+	"cmp"
 	"encoding/json/jsontext"
 	jsonv2 "encoding/json/v2"
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/gbandszxc/pyxidanthera/internal/textutil"
 )
 
 // MaxSegmentChars 是单片段译文长度上限。
@@ -35,7 +39,6 @@ const hanRatioLimitPercent = 30
 
 // 结构校验用正则；与 Rust 侧逐字一致（含 `jumpuri`，与原文解析的标记集合不同）。
 var (
-	validationRubyRE   = regexp.MustCompile(`\[rb:([^>\]]+)>([^\]]+)\]`)
 	validationMarkerRE = regexp.MustCompile(`\[(?:pixivimage|uploadedimage|jump|jumpurl|jumpuri):[^\]]*\]`)
 	validationURLRE    = regexp.MustCompile(`https?://[^\s\]\)]+`)
 	rubyBlockRE        = regexp.MustCompile(`\[rb:[^\]]*\]`)
@@ -61,140 +64,71 @@ func ValidateDraftWithLanguage(chunk *Chunk, draft *Draft, targetLanguage *strin
 	return ValidateDraftWithPolicy(chunk, draft, targetLanguage, nil)
 }
 
+// 每个 ID 只保存首次出现的译文。重复片段仍参与语言统计，但不做单段保真检查。
+type draftMatch struct {
+	known, duplicate bool
+	first            *TranslatedSegment
+}
+
 // ValidateDraftWithPolicy 与 ValidateDraftWithLanguage 相同，但豁免旧约束中
 // 锁定为假名的术语。
 func ValidateDraftWithPolicy(chunk *Chunk, draft *Draft, targetLanguage *string, exemptTerms []string) []Issue {
-	issues := make([]Issue, 0)
-
-	expected := make([]string, 0, len(chunk.Segments))
+	var issues []Issue
+	matches := make(map[string]draftMatch, len(chunk.Segments))
 	for _, segment := range chunk.Segments {
-		expected = append(expected, segment.ID)
+		matches[segment.ID] = draftMatch{known: true}
 	}
-	actual := make([]string, 0, len(draft.Segments))
-	for _, segment := range draft.Segments {
-		actual = append(actual, segment.ID)
-	}
-	expectedSet := make(map[string]bool, len(expected))
-	for _, id := range expected {
-		expectedSet[id] = true
-	}
-	actualSet := make(map[string]bool, len(actual))
-	for _, id := range actual {
-		actualSet[id] = true
+	unique := make([]string, 0, len(draft.Segments))
+	for i := range draft.Segments {
+		seg := &draft.Segments[i]
+		match := matches[seg.ID]
+		if !match.known {
+			issues = append(issues, newIssue(seg.ID, "unknown_segment", SeverityCritical, "草稿包含本块之外的片段"))
+		}
+		if match.first == nil {
+			match.first = seg
+			unique = append(unique, seg.ID)
+		} else if !match.duplicate {
+			match.duplicate = true
+			issues = append(issues, newIssue(seg.ID, "duplicate_segment", SeverityCritical, "草稿重复包含该片段"))
+		}
+		matches[seg.ID] = match
 	}
 
-	// 缺失
-	for _, id := range expected {
-		if !actualSet[id] {
-			issues = append(issues, newIssue(id, "missing_segment", SeverityCritical, "草稿缺少该片段"))
-		}
-	}
-	// 未知
-	for _, id := range actual {
-		if !expectedSet[id] {
-			issues = append(issues, newIssue(id, "unknown_segment", SeverityCritical, "草稿包含本块之外的片段"))
-		}
-	}
-	// 重复
-	counts := make(map[string]int, len(actual))
-	for _, id := range actual {
-		counts[id]++
-	}
-	reportedDuplicate := make(map[string]bool)
-	for _, id := range actual {
-		if counts[id] > 1 && !reportedDuplicate[id] {
-			reportedDuplicate[id] = true
-			issues = append(issues, newIssue(id, "duplicate_segment", SeverityCritical, "草稿重复包含该片段"))
-		}
-	}
-	// 顺序：把实际 ID 去重后与「按预期顺序出现的已知 ID」比较。
-	seen := make(map[string]bool, len(actual))
-	actualUnique := make([]string, 0, len(actual))
-	for _, id := range actual {
-		if !seen[id] {
-			seen[id] = true
-			actualUnique = append(actualUnique, id)
-		}
-	}
-	expectedPresent := make([]string, 0, len(expected))
-	for _, id := range expected {
-		if actualSet[id] {
-			expectedPresent = append(expectedPresent, id)
-		}
-	}
-	if !equalStrings(actualUnique, expectedPresent) {
-		first := ""
-		found := false
-		for index := 0; index < len(actualUnique) && index < len(expectedPresent); index++ {
-			if actualUnique[index] != expectedPresent[index] {
-				first = actualUnique[index]
-				found = true
-				break
-			}
-		}
-		// 前缀相同但长度不同：锚点取实际顺序的最后一个片段（与 Rust 的
-		// `or_else(|| actual_unique.last())` 一致）。
-		if !found && len(actualUnique) > 0 {
-			first = actualUnique[len(actualUnique)-1]
-		}
-		issues = append(issues, newIssue(first, "order_mismatch", SeverityCritical, "草稿片段顺序与本块不一致"))
-	}
-
-	// 逐片段结构与保真。
-	for index := range chunk.Segments {
-		source := &chunk.Segments[index]
-		var matched *TranslatedSegment
-		matches := 0
-		for segIndex := range draft.Segments {
-			if draft.Segments[segIndex].ID == source.ID {
-				matches++
-				if matches == 1 {
-					matched = &draft.Segments[segIndex]
-				}
-			}
-		}
-		if matches != 1 {
+	// 比较去重后的草稿与原文中实际出现的 ID。缺段本身不算乱序；
+	// 仅长度不等时沿用末个实际 ID 作为锚点。
+	present, mismatch := 0, -1
+	for i := range chunk.Segments {
+		source := &chunk.Segments[i]
+		match := matches[source.ID]
+		if match.first == nil {
+			issues = append(issues, newIssue(source.ID, "missing_segment", SeverityCritical, "草稿缺少该片段"))
 			continue
 		}
-		checkSegment(source, matched, &issues)
+		if mismatch < 0 && present < len(unique) && unique[present] != source.ID {
+			mismatch = present
+		}
+		present++
+		if !match.duplicate {
+			checkSegment(source, match.first, &issues)
+		}
 	}
-
-	checkLanguagePurity(chunk, draft, targetLanguage, exemptTerms, &issues)
-
-	// 确定性：同一组输入产生相同顺序的问题。
-	sort.SliceStable(issues, func(i, j int) bool {
-		left, right := issues[i], issues[j]
-		if left.SegmentID != right.SegmentID {
-			return left.SegmentID < right.SegmentID
-		}
-		if left.Kind != right.Kind {
-			return left.Kind < right.Kind
-		}
-		return left.Detail < right.Detail
+	if mismatch < 0 && present != len(unique) {
+		mismatch = len(unique) - 1
+	}
+	if mismatch >= 0 {
+		issues = append(issues, newIssue(unique[mismatch], "order_mismatch", SeverityCritical, "草稿片段顺序与本块不一致"))
+	}
+	checkLanguagePurity(chunk, matches, targetLanguage, exemptTerms, &issues)
+	slices.SortStableFunc(issues, func(a, b Issue) int {
+		return cmp.Or(cmp.Compare(a.SegmentID, b.SegmentID), cmp.Compare(a.Kind, b.Kind), cmp.Compare(a.Detail, b.Detail))
 	})
-
-	if len(issues) == 0 {
-		return nil
-	}
 	return issues
 }
 
 // newIssue 构造一条问题记录；detail 只写判定说明，不得包含原文或译文正文。
 func newIssue(segmentID, kind string, severity Severity, detail string) Issue {
 	return Issue{SegmentID: segmentID, Kind: kind, Severity: severity, Detail: detail}
-}
-
-// equalStrings 按元素逐一比较两个字符串切片（nil 与空切片等价）。
-func equalStrings(left, right []string) bool {
-	if len(left) != len(right) {
-		return false
-	}
-	for index := range left {
-		if left[index] != right[index] {
-			return false
-		}
-	}
-	return true
 }
 
 // checkSegment 检查单个已唯一匹配的片段：空译文、长度、标记结构与保真计数。
@@ -209,25 +143,25 @@ func checkSegment(source *SourceSegment, translated *TranslatedSegment, issues *
 		*issues = append(*issues, newIssue(source.ID, "translation_too_long", SeverityMajor, "译文超过单片段长度上限"))
 	}
 
-	switch source.Kind {
-	case SegmentKindMarkup:
+	if source.Kind == SegmentKindMarkup {
 		if raw != source.Text {
 			*issues = append(*issues, newIssue(source.ID, "markup_modified", SeverityMajor, "纯标记行必须原样返回"))
 		}
 		return
-	case SegmentKindChapter:
+	}
+
+	if source.Kind == SegmentKindRuby || strings.Contains(trimmed, "[rb:") || source.Kind == SegmentKindChapter && strings.Contains(source.Text, "[rb:") {
+		count := strings.Count(trimmed, "[rb:")
+		if strings.Count(source.Text, "[rb:") != count || len(sourceRubyRE.FindAllStringIndex(trimmed, -1)) != count {
+			*issues = append(*issues, newIssue(source.ID, "ruby_markup", SeverityMajor, "注音标记结构应保持为 [rb:原文>注音]"))
+		}
+	}
+
+	if source.Kind == SegmentKindChapter {
 		if chapterTitle(trimmed) == "" {
 			*issues = append(*issues, newIssue(source.ID, "chapter_markup", SeverityMajor, "章节标记结构应保持为 [chapter:标题]"))
 		}
 		return
-	case SegmentKindRuby:
-		sourceOccurrences := strings.Count(source.Text, "[rb:")
-		destOccurrences := strings.Count(trimmed, "[rb:")
-		destValid := len(validationRubyRE.FindAllStringIndex(trimmed, -1))
-		if sourceOccurrences != destOccurrences || destValid != destOccurrences {
-			*issues = append(*issues, newIssue(source.ID, "ruby_markup", SeverityMajor, "注音标记结构应保持为 [rb:原文>注音]"))
-		}
-	case SegmentKindText:
 	}
 
 	// 标记 / 数字 / URL 数量必须与原文一致；纯标记行已在上面提前返回。
@@ -251,66 +185,36 @@ func checkSegment(source *SourceSegment, translated *TranslatedSegment, issues *
 }
 
 // checkLanguagePurity 判定目标语言残留：日译目标零容忍假名，中译英限制汉字占比。
-func checkLanguagePurity(chunk *Chunk, draft *Draft, targetLanguage *string, exemptTerms []string, issues *[]Issue) {
-	// 同一片段被重复给出时以第一次为准（与 Rust 的 find 语义一致）。
-	translatedByID := make(map[string]string, len(draft.Segments))
-	for _, segment := range draft.Segments {
-		if _, ok := translatedByID[segment.ID]; !ok {
-			translatedByID[segment.ID] = segment.Text
-		}
+func checkLanguagePurity(chunk *Chunk, matches map[string]draftMatch, targetLanguage *string, exemptTerms []string, issues *[]Issue) {
+	if targetLanguage != nil && strings.HasPrefix(*targetLanguage, "ja") {
+		return
 	}
-
-	var sourceText, translatedText strings.Builder
-	for index := range chunk.Segments {
-		source := &chunk.Segments[index]
-		if source.Kind == SegmentKindMarkup {
+	var source, dest languageCounts
+	for _, seg := range chunk.Segments {
+		if seg.Kind == SegmentKindMarkup {
 			continue
 		}
-		sourceText.WriteString(source.Text)
-		if text, ok := translatedByID[source.ID]; ok {
-			translatedText.WriteString(text)
+		source.add(seg.Text)
+		if first := matches[seg.ID].first; first != nil {
+			dest.add(first.Text)
 		}
 	}
-
-	sourceJoined := sourceText.String()
-	translatedJoined := translatedText.String()
-	sourceNonSpace := nonWhitespace(sourceJoined)
-	destNonSpace := nonWhitespace(translatedJoined)
-	if sourceNonSpace == 0 || destNonSpace == 0 {
+	if source.total == 0 || dest.total == 0 {
 		return
 	}
 
-	sourceKana := kanaCount(sourceJoined)
-	destHan := hanCount(translatedJoined)
-	sourceIsJapanese := sourceKana*100 >= sourceNonSpace*5
-	explicitTarget := targetLanguage != nil
-	explicitJA := targetLanguage != nil && strings.HasPrefix(*targetLanguage, "ja")
-	explicitNonJA := explicitTarget && !explicitJA
-	targetIsZh := (targetLanguage != nil && strings.HasPrefix(*targetLanguage, "zh")) ||
-		(targetLanguage == nil && destHan*100 >= destNonSpace*30)
-
+	sourceIsJapanese := source.kana*100 >= source.total*5
 	// 日译目标（中文或其他非日语）：假名零容忍。拟声词必须翻译，片假名专名
 	// 必须转为目标语言或英语；颜文字标点与旧约束的锁定术语豁免。
-	if sourceIsJapanese && (explicitNonJA || (!explicitTarget && targetIsZh)) {
+	if sourceIsJapanese && (targetLanguage != nil || dest.han*100 >= dest.total*30) && dest.kana > 0 {
 		reported := 0
 		for index := range chunk.Segments {
 			source := &chunk.Segments[index]
 			if source.Kind == SegmentKindMarkup {
 				continue
 			}
-			text, ok := translatedByID[source.ID]
-			if !ok {
-				continue
-			}
-			cleaned := stripKanaExempt(text, exemptTerms)
-			residue := false
-			for _, ch := range cleaned {
-				if IsKana(ch) && !kaomojiKana[ch] {
-					residue = true
-					break
-				}
-			}
-			if !residue {
+			first := matches[source.ID].first
+			if first == nil || !containsKanaExceptKaomoji(first.Text) || !containsKanaExceptKaomoji(stripKanaExempt(first.Text, exemptTerms)) {
 				continue
 			}
 			reported++
@@ -325,13 +229,13 @@ func checkLanguagePurity(chunk *Chunk, draft *Draft, targetLanguage *string, exe
 		}
 	}
 
-	sourceIsChinese := hanCount(sourceJoined)*100 >= sourceNonSpace*30 && sourceKana*100 < sourceNonSpace*5
-	explicitEN := targetLanguage != nil && strings.HasPrefix(*targetLanguage, "en")
-	targetIsEN := explicitEN || (targetLanguage == nil && latinCount(translatedJoined)*100 >= destNonSpace*50)
-	if sourceIsChinese && targetIsEN && destHan*100 > destNonSpace*hanRatioLimitPercent {
+	sourceIsChinese := !sourceIsJapanese && source.han*100 >= source.total*30
+	targetIsEN := (targetLanguage != nil && strings.HasPrefix(*targetLanguage, "en")) ||
+		(targetLanguage == nil && dest.latin*100 >= dest.total*50)
+	if sourceIsChinese && targetIsEN && dest.han*100 > dest.total*hanRatioLimitPercent {
 		*issues = append(*issues, newIssue(chunkAnchor(chunk), "target_language_purity", SeverityMajor,
 			fmt.Sprintf("中译外时汉字残留比例偏高：%d%%，上限 %d%%",
-				destHan*100/destNonSpace, hanRatioLimitPercent)))
+				dest.han*100/dest.total, hanRatioLimitPercent)))
 	}
 }
 
@@ -407,11 +311,17 @@ func chapterTitle(text string) string {
 
 // markerCount 统计图片 / 跳转标记数量。
 func markerCount(text string) int {
+	if !strings.Contains(text, "[") {
+		return 0
+	}
 	return len(validationMarkerRE.FindAllStringIndex(text, -1))
 }
 
 // urlCount 统计 URL 数量。
 func urlCount(text string) int {
+	if !strings.Contains(text, "http") {
+		return 0
+	}
 	return len(validationURLRE.FindAllStringIndex(text, -1))
 }
 
@@ -426,48 +336,26 @@ func digitCount(text string) int {
 	return count
 }
 
-// nonWhitespace 统计非空白字符数。
-func nonWhitespace(text string) int {
-	count := 0
-	for _, ch := range text {
-		if !unicode.IsSpace(ch) {
-			count++
-		}
-	}
-	return count
+// 按片段直接累计，与先拼接所有非纯标记行再统计等价。
+type languageCounts struct {
+	total, kana, han, latin int
 }
 
-// kanaCount 统计假名数量。
-func kanaCount(text string) int {
-	count := 0
+func (c *languageCounts) add(text string) {
 	for _, ch := range text {
-		if IsKana(ch) {
-			count++
+		if unicode.IsSpace(ch) {
+			continue
+		}
+		c.total++
+		switch {
+		case IsKana(ch):
+			c.kana++
+		case isHan(ch):
+			c.han++
+		case 'a' <= ch && ch <= 'z' || 'A' <= ch && ch <= 'Z':
+			c.latin++
 		}
 	}
-	return count
-}
-
-// hanCount 统计汉字数量。
-func hanCount(text string) int {
-	count := 0
-	for _, ch := range text {
-		if isHan(ch) {
-			count++
-		}
-	}
-	return count
-}
-
-// latinCount 统计 ASCII 字母数量。
-func latinCount(text string) int {
-	count := 0
-	for _, ch := range text {
-		if (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') {
-			count++
-		}
-	}
-	return count
 }
 
 // ----------------------------------------------------------------------
@@ -555,6 +443,11 @@ func ValidateMergeWithLanguage(chunks []Chunk, drafts []Draft, pages map[uint32]
 
 // ValidateMergeWithPolicy 合并校验，并豁免旧约束中锁定为假名的术语。
 func ValidateMergeWithPolicy(chunks []Chunk, drafts []Draft, pages map[uint32][]TranslatedLine, targetLanguage *string, exemptTerms []string) MergeReport {
+	return ValidateMergeWithFallbacks(chunks, drafts, pages, targetLanguage, exemptTerms, nil)
+}
+
+// ValidateMergeWithFallbacks 检查最终页行。原文回退块只免译文检查，仍参与跨块去重和覆盖校验。
+func ValidateMergeWithFallbacks(chunks []Chunk, drafts []Draft, pages map[uint32][]TranslatedLine, targetLanguage *string, exemptTerms []string, skipped map[string]struct{}) MergeReport {
 	missingIDs := make(map[string]bool)
 	duplicateIDs := make(map[string]bool)
 	markupIssues := make([]Issue, 0)
@@ -562,23 +455,18 @@ func ValidateMergeWithPolicy(chunks []Chunk, drafts []Draft, pages map[uint32][]
 	orderOK := true
 
 	// 跨块重复：同一 segment 只能出现一次。
-	seen := make(map[string]int, len(drafts))
+	seen := make(map[string]bool, len(drafts))
 	for _, draft := range drafts {
 		for _, segment := range draft.Segments {
-			seen[segment.ID]++
-		}
-	}
-	for id, count := range seen {
-		if count > 1 {
-			duplicateIDs[id] = true
+			if seen[segment.ID] {
+				duplicateIDs[segment.ID] = true
+			}
+			seen[segment.ID] = true
 		}
 	}
 
 	// 同一块的多份 draft 以最后一份为准（与 Rust BTreeMap::collect 一致）。
-	draftByChunk := make(map[string]*Draft, len(drafts))
-	for index := range drafts {
-		draftByChunk[drafts[index].ChunkID] = &drafts[index]
-	}
+	draftByChunk := indexDrafts(drafts)
 
 	type pageLine struct {
 		page uint32
@@ -590,6 +478,9 @@ func ValidateMergeWithPolicy(chunks []Chunk, drafts []Draft, pages map[uint32][]
 		for _, segment := range chunk.Segments {
 			if page, line, _, ok := ParseSegmentID(segment.ID); ok {
 				expectedLines[pageLine{page: page, line: line}] = true
+			} else {
+				// MergePages 无法投影的片段不能静默消失。
+				missingIDs[segment.ID] = true
 			}
 		}
 
@@ -599,6 +490,9 @@ func ValidateMergeWithPolicy(chunks []Chunk, drafts []Draft, pages map[uint32][]
 			for _, segment := range chunk.Segments {
 				missingIDs[segment.ID] = true
 			}
+			continue
+		}
+		if _, fallback := skipped[chunk.ID]; fallback {
 			continue
 		}
 		issues := ValidateDraftWithPolicy(chunk, draft, targetLanguage, exemptTerms)
@@ -678,12 +572,14 @@ func sortedKeys(set map[string]bool) []string {
 	return out
 }
 
-// MergePages 按块顺序与片段序号把译文拼回页 / 行；同一行多个片段直接连接。
-//
-// 缺失的片段跳过（由 ValidateMerge 报告），重复 ID 只取第一次出现；返回的每页
-// 行号升序，页内行的结构可直接写入 result.json。
+// MergePages 按原文的页、行、片段序号拼回译文。派生块会继承同一 Order，
+// 反复细分后块 ID 的分配顺序不再等于阅读顺序。重复 ID 取第一份，缺段交给 ValidateMerge。
 func MergePages(chunks []Chunk, drafts []Draft) map[uint32][]TranslatedLine {
-	translated := make(map[string]string)
+	count := 0
+	for _, draft := range drafts {
+		count += len(draft.Segments)
+	}
+	translated := make(map[string]string, count)
 	for _, draft := range drafts {
 		for _, segment := range draft.Segments {
 			if _, ok := translated[segment.ID]; !ok {
@@ -692,54 +588,46 @@ func MergePages(chunks []Chunk, drafts []Draft) map[uint32][]TranslatedLine {
 		}
 	}
 
-	ordered := make([]*Chunk, len(chunks))
-	for index := range chunks {
-		ordered[index] = &chunks[index]
+	type part struct {
+		page, line, seq uint32
+		text            string
 	}
-	sort.SliceStable(ordered, func(i, j int) bool {
-		if ordered[i].Order != ordered[j].Order {
-			return ordered[i].Order < ordered[j].Order
-		}
-		return ordered[i].ID < ordered[j].ID
-	})
-
-	acc := make(map[uint32]map[uint32]string)
-	seen := make(map[string]bool)
-	for _, chunk := range ordered {
+	parts := make([]part, 0, len(translated))
+	for _, chunk := range chunks {
 		for _, segment := range chunk.Segments {
-			if seen[segment.ID] {
-				continue
-			}
-			seen[segment.ID] = true
 			text, ok := translated[segment.ID]
 			if !ok {
 				continue
 			}
-			page, line, _, ok := ParseSegmentID(segment.ID)
-			if !ok {
-				continue
+			delete(translated, segment.ID)
+			if page, line, seq, ok := ParseSegmentID(segment.ID); ok {
+				parts = append(parts, part{page, line, seq, text})
 			}
-			lines, ok := acc[page]
-			if !ok {
-				lines = make(map[uint32]string)
-				acc[page] = lines
-			}
-			lines[line] += text
 		}
 	}
+	slices.SortFunc(parts, func(a, b part) int {
+		return cmp.Or(cmp.Compare(a.page, b.page), cmp.Compare(a.line, b.line), cmp.Compare(a.seq, b.seq))
+	})
 
-	pages := make(map[uint32][]TranslatedLine, len(acc))
-	for page, lines := range acc {
-		numbers := make([]uint32, 0, len(lines))
-		for line := range lines {
-			numbers = append(numbers, line)
+	pages := make(map[uint32][]TranslatedLine)
+	for len(parts) > 0 {
+		first := parts[0]
+		end, size := 1, len(first.text)
+		for end < len(parts) && parts[end].page == first.page && parts[end].line == first.line {
+			size += len(parts[end].text)
+			end++
 		}
-		sort.Slice(numbers, func(i, j int) bool { return numbers[i] < numbers[j] })
-		projected := make([]TranslatedLine, 0, len(numbers))
-		for _, line := range numbers {
-			projected = append(projected, TranslatedLine{Line: line, Text: lines[line]})
+		text := first.text
+		if end > 1 {
+			var line strings.Builder
+			line.Grow(size)
+			for _, segment := range parts[:end] {
+				line.WriteString(segment.text)
+			}
+			text = line.String()
 		}
-		pages[page] = projected
+		pages[first.page] = append(pages[first.page], TranslatedLine{Line: first.line, Text: text})
+		parts = parts[end:]
 	}
 	return pages
 }
@@ -821,11 +709,11 @@ func NormalizeAnnotationPolicy(style string) (string, string, bool) {
 
 // truncateChars 按字符数截断（不截断到多字节字符中间），超出追加省略号。
 func truncateChars(text string, limit int) string {
-	runes := []rune(text)
-	if len(runes) <= limit {
-		return text
+	head := textutil.Head(text, limit)
+	if len(head) < len(text) {
+		return head + "…"
 	}
-	return string(runes[:limit]) + "…"
+	return head
 }
 
 // ----------------------------------------------------------------------
@@ -839,9 +727,11 @@ type ChunkGate struct {
 	// 不含 needs_repair：该标记只表示草稿待返工，草稿本身仍然有效；否则待修块
 	// 会被误判成「未翻译」。
 	DraftValid bool
-	// ReviewPass 表示审查结论带当前 review 版本戳、对应本版草稿且 verdict=pass。
+	// ReviewCurrent 只表示有匹配本版草稿的审查，含需要返工的结论。
+	ReviewCurrent bool
+	// ReviewPass 表示有效草稿有同块、同版、当前戳的通过结论，且无待修或阻断项。
 	ReviewPass bool
-	// NeedsRework 表示草稿标了 needs_repair（戳有效），或本版草稿的审查结论为 needs_fix。
+	// NeedsRework 表示有效草稿标了待修，或当前审查为 needs_fix 或含阻断项。
 	NeedsRework bool
 }
 
@@ -849,17 +739,16 @@ type ChunkGate struct {
 // 完成，这里只把「草稿 / 审查 / 版本戳」映射为完成度。四种调用点（派发检查、
 // 状态、返工目标、收尾）必须共用它，避免口径漂移。
 func GateFrom(chunk *Chunk, draft *Draft, draftStamped bool, review *Review, reviewStamped bool, targetLanguage *string, exemptTerms []string) ChunkGate {
-	if draft == nil {
+	if !draftStamped || draft == nil || chunk == nil || chunk.ID != draft.ChunkID ||
+		ValidateDraftWithPolicy(chunk, draft, targetLanguage, exemptTerms) != nil {
 		return ChunkGate{}
 	}
-	draftValid := draftStamped && chunk != nil &&
-		ValidateDraftWithPolicy(chunk, draft, targetLanguage, exemptTerms) == nil
-	reviewPass := review != nil && reviewStamped &&
-		review.DraftVersion == draft.Version &&
-		review.Verdict == ReviewVerdictPass
-	needsRework := (draftStamped && draft.NeedsRepair) ||
-		(review != nil && reviewStamped &&
-			review.DraftVersion == draft.Version &&
-			review.Verdict == ReviewVerdictNeedsFix)
-	return ChunkGate{DraftValid: draftValid, ReviewPass: reviewPass, NeedsRework: needsRework}
+	gate := ChunkGate{DraftValid: true, NeedsRework: draft.NeedsRepair}
+	if !reviewStamped || review == nil || review.ChunkID != chunk.ID || review.DraftVersion != draft.Version {
+		return gate
+	}
+	gate.ReviewCurrent = true
+	gate.NeedsRework = draft.NeedsRepair || review.Verdict == ReviewVerdictNeedsFix || hasBlockingIssue(review.Issues)
+	gate.ReviewPass = !gate.NeedsRework && review.Verdict == ReviewVerdictPass
+	return gate
 }

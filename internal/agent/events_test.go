@@ -253,57 +253,34 @@ func TestSubtaskPreviewDoesNotOverrideJobPhase(t *testing.T) {
 	}
 }
 
-const (
-	concurrentThreads   = 8
-	concurrentPerThread = 50
-)
-
-// assertSeqMatchesDeliveryOrder 断言记录出口观测到的序列与 seq 严格一致且无丢失。
-//
-// 这是前端去重契约（seq <= 已见即丢弃）的防线：观测顺序一旦与 seq 倒挂，
-// 迟到的小 seq 会被永久丢弃。
-func assertSeqMatchesDeliveryOrder(t *testing.T, events []contract.JobEvent) {
-	t.Helper()
-	if len(events) != concurrentThreads*concurrentPerThread {
-		t.Fatalf("并发事件不得丢失，实际 %d", len(events))
-	}
-	for index, event := range events {
-		if event.Seq != uint64(index+1) {
-			t.Fatalf("seq 必须与实际下发顺序严格一致：第 %d 条为 %d", index, event.Seq)
+// 强制进度和终态都应立即送达。混用两条入口、不同生产者数时，序号就是观察到的下发顺序。
+func TestConcurrentEventDelivery(t *testing.T) {
+	for _, workers := range []int{1, 2, 8, 31} {
+		for mode := range 3 {
+			const perWorker = 50
+			emitter, sink := testEmitter()
+			var wg sync.WaitGroup
+			for worker := range workers {
+				wg.Go(func() {
+					for i := range perWorker {
+						if mode == 0 || mode == 2 && (worker+i)%2 == 0 {
+							emitter.EmitNow(progressWithCounts(JobCounts{Translated: uint32(i + 1)}))
+						} else {
+							emitter.Emit(RuntimeEvent(eventsTestScope(), JobStateCompleted, PhaseReview, TokenUsage{}, Preview{}, "completed", nil))
+						}
+					}
+				})
+			}
+			wg.Wait()
+			events := sink.Events()
+			if len(events) != workers*perWorker {
+				t.Fatalf("%d 个生产者模式 %d 丢失事件，收到 %d", workers, mode, len(events))
+			}
+			for i, event := range events {
+				if event.Seq != uint64(i+1) {
+					t.Fatalf("第 %d 条事件序号 %d", i+1, event.Seq)
+				}
+			}
 		}
 	}
-}
-
-// TestConcurrentEmitNowKeepsSeqOrder 迁移自 `concurrent_emit_now_keeps_seq_matching_delivery_order`。
-func TestConcurrentEmitNowKeepsSeqOrder(t *testing.T) {
-	emitter, sink := testEmitter()
-	var wg sync.WaitGroup
-	for range concurrentThreads {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for i := range concurrentPerThread {
-				emitter.EmitNow(progressWithCounts(JobCounts{Translated: uint32(i + 1)}))
-			}
-		}()
-	}
-	wg.Wait()
-	assertSeqMatchesDeliveryOrder(t, sink.Events())
-}
-
-// TestConcurrentAcceptKeepsSeqOrder 迁移自 `concurrent_accept_keeps_seq_matching_delivery_order`。
-func TestConcurrentAcceptKeepsSeqOrder(t *testing.T) {
-	emitter, sink := testEmitter()
-	var wg sync.WaitGroup
-	for range concurrentThreads {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for range concurrentPerThread {
-				emitter.Emit(RuntimeEvent(eventsTestScope(), JobStateCompleted, PhaseReview, TokenUsage{}, Preview{}, "completed", nil))
-			}
-		}()
-	}
-	wg.Wait()
-	assertSeqMatchesDeliveryOrder(t, sink.Events())
 }

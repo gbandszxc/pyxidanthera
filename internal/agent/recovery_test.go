@@ -18,17 +18,23 @@ func TestRetryPolicyAllows(t *testing.T) {
 }
 
 func TestNextDelayRetryAfterWinsAndOverMaxMeansPause(t *testing.T) {
-	policy := DefaultRetryPolicy()
-	twoSeconds := 2 * time.Second
-	if delay, ok := NextDelay(policy, 0, &twoSeconds); !ok || delay != twoSeconds {
-		t.Fatalf("Retry-After 优先：%v %v", delay, ok)
-	}
-	tenMinutes := 600 * time.Second
-	if _, ok := NextDelay(policy, 0, &tenMinutes); ok {
-		t.Fatal("超过 max_ms 必须暂停而不是提前重发")
-	}
-	if _, ok := NextDelay(policy, 2, nil); ok {
-		t.Fatal("重试次数用尽")
+	for _, retries := range []uint32{0, 1, 2, 16, 32} {
+		for _, maxMS := range []uint64{1, 1000, 120000} {
+			policy := NewRetryPolicy(retries, 1, maxMS)
+			limit := time.Duration(maxMS) * time.Millisecond
+			for attempt := range retries + 2 {
+				delay, ok := NextDelay(policy, attempt, nil)
+				if ok != (attempt < retries) || ok && (delay < time.Millisecond || delay > limit) {
+					t.Fatalf("退避越界：第 %d 次，策略 %+v，得到 %v/%v", attempt, policy, delay, ok)
+				}
+				for _, after := range []time.Duration{0, limit - 1, limit, limit + 1} {
+					delay, ok := NextDelay(policy, attempt, &after)
+					if ok != (attempt < retries && after <= limit) || ok && delay != after {
+						t.Fatalf("第 %d 次，策略 %+v，Retry-After %v，得到 %v/%v", attempt, policy, after, delay, ok)
+					}
+				}
+			}
+		}
 	}
 }
 

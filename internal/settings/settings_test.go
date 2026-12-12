@@ -502,21 +502,50 @@ func TestTranslationKeyValidation(t *testing.T) {
 }
 
 func TestPreferencesDoesNotReadSystemCredentials(t *testing.T) {
-	env := newTestEnv(t)
-	env.secrets.failGet = true
-	raw, err := env.service.Preferences()
-	if err != nil {
-		t.Fatal(err)
-	}
-	var object map[string]jsontext.Value
-	if err := jsonv2.Unmarshal(raw, &object); err != nil {
-		t.Fatal(err)
-	}
-	if _, ok := object["startup_page"]; !ok {
-		t.Fatal("设置快照缺少默认启动页")
-	}
-	if _, ok := object["translation_key_configured"]; ok || env.secrets.reads != 0 {
-		t.Fatal("读取设置快照不应查询或返回系统凭据状态")
+	for mask := range 8 {
+		env := newTestEnv(t)
+		if mask&1 != 0 {
+			if err := env.translationKey.Write("example"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if mask&2 != 0 {
+			if err := env.syncKeys.Write(creds.WebDAVPasswordAccount, "example"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if mask&4 != 0 {
+			if err := env.syncKeys.Write(creds.SyncPassphraseAccount, "example"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, unavailable := range []bool{false, true} {
+			env.secrets.failGet = unavailable
+			for i := range 2 {
+				if i == 1 {
+					if _, err := env.service.Get(t.Context()); err != nil {
+						t.Fatal(err)
+					}
+				}
+				before := env.secrets.reads
+				raw, err := env.service.Preferences()
+				if err != nil {
+					t.Fatal(err)
+				}
+				var object map[string]jsontext.Value
+				if err := jsonv2.Unmarshal(raw, &object); err != nil {
+					t.Fatal(err)
+				}
+				if _, ok := object["startup_page"]; !ok || env.secrets.reads != before {
+					t.Fatalf("设置快照缺少默认启动页或额外读取了凭据，mask=%d", mask)
+				}
+				for _, key := range []string{"translation_key_configured", "translation_key_error", "webdav_password_configured", "sync_passphrase_configured"} {
+					if _, ok := object[key]; ok {
+						t.Fatalf("普通偏好混入了 %s", key)
+					}
+				}
+			}
+		}
 	}
 }
 

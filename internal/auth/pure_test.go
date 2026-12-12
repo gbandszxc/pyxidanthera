@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"testing"
 
 	"github.com/gbandszxc/pyxidanthera/internal/contract"
@@ -70,8 +71,22 @@ func TestPixivSessionCookieKeys(t *testing.T) {
 		{Name: "PHPSESSID", Domain: "www.pixiv.net", Path: "/"},
 		{Name: "PHPSESSID", Domain: "..pixiv.net", Path: "/sub"},
 	}
-	if got := pixivSessionCookieKeys(cookies); !reflect.DeepEqual(got, want) {
-		t.Fatalf("会话 Cookie 身份 = %#v，期望 %#v", got, want)
+	// 任意子集只清除其中属于 pixiv 的会话，保持域名、路径和输入顺序。
+	for mask := range 1 << len(cookies) {
+		var selected []sessionCookie
+		var expected []cookieKey
+		for i, cookie := range cookies {
+			if mask&(1<<i) == 0 {
+				continue
+			}
+			selected = append(selected, cookie)
+			if i < len(want) {
+				expected = append(expected, want[i])
+			}
+		}
+		if got := pixivSessionCookieKeys(selected); !slices.Equal(got, expected) {
+			t.Fatalf("输入组合 %08b，清理目标数 %d，期望 %d，或目标身份不匹配", mask, len(got), len(expected))
+		}
 	}
 	if len(pixivSessionCookieKeys(nil)) != 0 {
 		t.Fatal("空输入应返回空列表")

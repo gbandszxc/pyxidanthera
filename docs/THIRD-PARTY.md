@@ -7,8 +7,7 @@
 - 唯一的版本事实源是仓库根 `go.mod`（Go 模块）与 `frontend/package.json`（前端包）。
 - 许可证名称按各模块随源码附带的许可文件识别；完整文本见各模块仓库或本地模块缓存
   （`$(go env GOMODCACHE)/<module>@<version>/`），本页不重复全文。
-- `go.mod` 目前把所有非 MyGo 的模块统一记为 `// indirect`，但其中多个模块被应用代码
-  直接 import；下表的「用途」按实际引用归类，与该标记无关。
+- `go.mod` 使用 `go mod tidy` 维护直接与间接依赖。下表按实际用途归类。
 
 ## 1. Go 依赖
 
@@ -23,9 +22,10 @@
 | `modernc.org/sqlite` | v1.64.0 | BSD-3-Clause | SQLite 驱动（纯 Go，无 cgo）；内嵌 SQLite 为公有领域，详见 §2.2 |
 | `github.com/soniakeys/quant` | v1.0.0 | MIT | ugoira 导出 GIF 时的中位切分调色板量化 |
 | `golang.org/x/image` | v0.48.0 | BSD-3-Clause | EPUB 占位封面的字体解析与绘制（`font/opentype`、`font/sfnt`）、WebP / TIFF / BMP 解码 |
-| `golang.org/x/sync` | v0.25.0 | BSD-3-Clause | `errgroup` / 并发闸门 |
 | `golang.org/x/net` | v0.59.0 | BSD-3-Clause | 系统代理协议解析（`proxy`） |
 | `golang.org/x/sys` | v0.50.0 | BSD-3-Clause | Windows 平台 API 调用 |
+
+翻译子任务使用标准库 `sync.WaitGroup`。`golang.org/x/sync` v0.25.0（BSD-3-Clause）仍可从 SQLite 的传递测试依赖到达，应用主程序不再直接或间接导入该包。
 
 ### 1.2 其余依赖（宿主 / 指纹 / SQLite / 构建期）
 

@@ -58,6 +58,40 @@ func TestAvatarHandlerServesCacheFile(t *testing.T) {
 	}
 }
 
+func TestLocalImageRegistrationFollowsFileIdentity(t *testing.T) {
+	dir := t.TempDir()
+	proxy := New(WithDataDir(dir))
+	handler := proxy.DownloadHandler()
+	for _, name := range []string{"普通", "空 格", "x%2Fy", "x#+&"} {
+		for _, ext := range []string{".jpg", ".JPEG", ".pNg", ".webp", ".GIF"} {
+			path := filepath.Join(dir, name+ext)
+			target := "http://pixiv-download.localhost/" + url.PathEscape(path)
+			check := func(want int, body string) {
+				t.Helper()
+				got := serveHandler(handler, target)
+				if got.Code != want || got.Body.String() != body || got.Header().Get("Cache-Control") != "no-store" {
+					t.Fatalf("登记状态错误 %q，期望 %d，收到 %d", name+ext, want, got.Code)
+				}
+			}
+			if err := os.WriteFile(path, []byte("first"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			check(http.StatusNotFound, "")
+			proxy.AllowLocalImage(path)
+			check(http.StatusOK, "first")
+			if err := os.Rename(path, path+".old"); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, []byte("second"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			check(http.StatusNotFound, "")
+			proxy.AllowLocalImage(path)
+			check(http.StatusOK, "second")
+		}
+	}
+}
+
 func TestDownloadHandlerServesLocalImage(t *testing.T) {
 	dir := t.TempDir()
 	imagePath := filepath.Join(dir, "封面%25.jpg")

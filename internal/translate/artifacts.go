@@ -443,10 +443,7 @@ func (a *JobArtifacts) WriteChunk(chunk *Chunk) error {
 
 // ReadChunk 读取块原文；块 ID 非法时在读取前拒绝。
 func (a *JobArtifacts) ReadChunk(chunkID string) (Chunk, bool, error) {
-	if err := ValidateChunkID(chunkID); err != nil {
-		return Chunk{}, false, err
-	}
-	return readArtifactJSON[Chunk](a.io, ChunkSourcePath(chunkID), kindChunk)
+	return readChunkArtifact(a.io, chunkID, ChunkSourcePath(chunkID), kindChunk, func(v *Chunk) string { return v.ID })
 }
 
 // ListChunks 返回已落盘的块 ID，按数字升序排列。
@@ -499,10 +496,7 @@ func (a *JobArtifacts) WriteScan(note *ScanNote) error {
 
 // ReadScan 读取块扫描记录。
 func (a *JobArtifacts) ReadScan(chunkID string) (ScanNote, bool, error) {
-	if err := ValidateChunkID(chunkID); err != nil {
-		return ScanNote{}, false, err
-	}
-	return readArtifactJSON[ScanNote](a.io, ScanPath(chunkID), kindScan)
+	return readChunkArtifact(a.io, chunkID, ScanPath(chunkID), kindScan, func(v *ScanNote) string { return v.ChunkID })
 }
 
 // WriteConstraints 写入约束版本。
@@ -537,10 +531,7 @@ func (a *JobArtifacts) WriteDraft(draft *Draft) error {
 
 // ReadDraft 读取草稿。
 func (a *JobArtifacts) ReadDraft(chunkID string) (Draft, bool, error) {
-	if err := ValidateChunkID(chunkID); err != nil {
-		return Draft{}, false, err
-	}
-	return readArtifactJSON[Draft](a.io, DraftPath(chunkID), kindDraft)
+	return readChunkArtifact(a.io, chunkID, DraftPath(chunkID), kindDraft, func(v *Draft) string { return v.ChunkID })
 }
 
 // WriteReview 写入单块审查记录。
@@ -553,10 +544,7 @@ func (a *JobArtifacts) WriteReview(review *Review) error {
 
 // ReadReview 读取单块审查记录。
 func (a *JobArtifacts) ReadReview(chunkID string) (Review, bool, error) {
-	if err := ValidateChunkID(chunkID); err != nil {
-		return Review{}, false, err
-	}
-	return readArtifactJSON[Review](a.io, ReviewPath(chunkID), kindReview)
+	return readChunkArtifact(a.io, chunkID, ReviewPath(chunkID), kindReview, func(v *Review) string { return v.ChunkID })
 }
 
 // WriteMergeReport 写入合并校验报告。
@@ -612,6 +600,19 @@ func writeArtifactJSON[T any](io ArtifactIO, path, kind string, data T) error {
 		return fmt.Errorf("%s: %s", errInvalid, path)
 	}
 	return io.WriteAtomic(path, raw)
+}
+
+// 文件名、请求 ID、信封中的块身份必须一致。恢复时拒绝被错放或互换的合法文件。
+func readChunkArtifact[T any](io ArtifactIO, id, path, kind string, identity func(*T) string) (T, bool, error) {
+	var zero T
+	if err := ValidateChunkID(id); err != nil {
+		return zero, false, err
+	}
+	data, found, err := readArtifactJSON[T](io, path, kind)
+	if found && identity(&data) != id {
+		return zero, false, fmt.Errorf("%s: %s", errInvalid, path)
+	}
+	return data, found, err
 }
 
 // readArtifactJSON 读取信封并一步反序列化到目标类型。

@@ -13,11 +13,11 @@ package crawl
 
 import (
 	"context"
-	"encoding/json/v2"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -104,7 +104,7 @@ func runNovelItems(ctx context.Context, args NovelCrawlArgs, presetItems []Novel
 	if len(formats) == 0 {
 		formats = []string{"txt", "markdown"}
 	}
-	hasEpub := hasFormat(formats, "epub")
+	hasEpub := slices.Contains(formats, "epub")
 	exporters := epub.CreateExporters(formats, nil)
 	targetDir := filepath.Join(paths.AnchorOutputDir(args.OutputDir, args.DataDir), "novel")
 
@@ -114,9 +114,7 @@ func runNovelItems(ctx context.Context, args NovelCrawlArgs, presetItems []Novel
 	timedOut := false
 
 	// 开始：状态 running + 进度 0/0/0（先标记再解析来源）。
-	if err := args.DB.UpdateTaskFields(ctx, args.TaskID, []store.TaskField{{Name: "status", Value: "running"}}); err != nil {
-		slog.Warn("任务状态置 running 失败", "task_id", args.TaskID, "error", err)
-	}
+	startTask(ctx, args.DB, args.TaskID, args.Controls, counters.Total)
 	emitProgress(args.Sink, args.TaskID, counters, nil, nil)
 
 	outcome := func() error {
@@ -206,9 +204,9 @@ func runSeriesBundle(ctx context.Context, args NovelCrawlArgs, seriesID int64) {
 	if len(formats) == 0 {
 		formats = []string{"txt", "markdown"}
 	}
-	hasTxt := hasFormat(formats, "txt")
-	hasMd := hasFormat(formats, "markdown")
-	hasEpub := hasFormat(formats, "epub")
+	hasTxt := slices.Contains(formats, "txt")
+	hasMd := slices.Contains(formats, "markdown")
+	hasEpub := slices.Contains(formats, "epub")
 	targetDir := filepath.Join(paths.AnchorOutputDir(args.OutputDir, args.DataDir), "novel")
 
 	counters := &taskCounters{}
@@ -216,9 +214,7 @@ func runSeriesBundle(ctx context.Context, args NovelCrawlArgs, seriesID int64) {
 	var pausedTotal time.Duration
 	timedOut := false
 
-	if err := args.DB.UpdateTaskFields(ctx, args.TaskID, []store.TaskField{{Name: "status", Value: "running"}}); err != nil {
-		slog.Warn("任务状态置 running 失败", "task_id", args.TaskID, "error", err)
-	}
+	startTask(ctx, args.DB, args.TaskID, args.Controls, counters.Total)
 	emitProgress(args.Sink, args.TaskID, counters, nil, nil)
 
 	outcome := func() error {
@@ -618,53 +614,8 @@ func epubImageStem(id string) string {
 // failedItemFrom 把单项失败转成事件载荷（title 未知 → nil → JSON null）。
 func failedItemFrom(id int64, err error) *contract.FailedItem {
 	item := &contract.FailedItem{ID: id, Error: err.Error()}
-	var ie *itemError
-	if asItemError(err, &ie) {
+	if ie, ok := err.(*itemError); ok {
 		item.Title = ie.Title
 	}
 	return item
-}
-
-// asItemError 是 errors.As 的薄封装（避免在热路径构造包装错误）。
-func asItemError(err error, target **itemError) bool {
-	if ie, ok := err.(*itemError); ok {
-		*target = ie
-		return true
-	}
-	return false
-}
-
-// hasFormat 报告 formats 是否包含指定格式。
-func hasFormat(formats []string, want string) bool {
-	for _, f := range formats {
-		if f == want {
-			return true
-		}
-	}
-	return false
-}
-
-// marshalInt64Array 把 int64 切片序列化为 JSON 数组；nil 视为空数组（Rust
-// `Vec` 序列化恒为 `[]`，不能是 Go 的 `null`）。
-func marshalInt64Array(values []int64) string {
-	if values == nil {
-		return "[]"
-	}
-	raw, err := json.Marshal(values)
-	if err != nil {
-		return "[]"
-	}
-	return string(raw)
-}
-
-// marshalStringArray 同上，用于 saved_paths。
-func marshalStringArray(values []string) string {
-	if values == nil {
-		return "[]"
-	}
-	raw, err := json.Marshal(values)
-	if err != nil {
-		return "[]"
-	}
-	return string(raw)
 }

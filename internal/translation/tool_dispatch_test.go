@@ -29,7 +29,7 @@ import (
 func seedGatedChunk(t *testing.T, ctx *JobContext, chunkID string, draftVersion uint64, needsRepair bool, verdict string) {
 	t.Helper()
 	chunk := testChunk(chunkID, 1, "p001-l001-s0", "こんにちは")
-	if err := ctx.artifacts().WriteChunk(&chunk); err != nil {
+	if err := ctx.artifacts.WriteChunk(&chunk); err != nil {
 		t.Fatalf("写入分块: %v", err)
 	}
 	versions := phaseVersions(ctx)
@@ -37,7 +37,7 @@ func seedGatedChunk(t *testing.T, ctx *JobContext, chunkID string, draftVersion 
 		return
 	}
 	draft := testDraft(chunkID, draftVersion, false, needsRepair)
-	if err := ctx.artifacts().WriteDraft(&draft); err != nil {
+	if err := ctx.artifacts.WriteDraft(&draft); err != nil {
 		t.Fatalf("写入草稿: %v", err)
 	}
 	stamp(ctx, "draft", chunkID, versions.Translate)
@@ -45,7 +45,7 @@ func seedGatedChunk(t *testing.T, ctx *JobContext, chunkID string, draftVersion 
 		return
 	}
 	review := testReview(chunkID, draftVersion, verdict)
-	if err := ctx.artifacts().WriteReview(&review); err != nil {
+	if err := ctx.artifacts.WriteReview(&review); err != nil {
 		t.Fatalf("写入审查: %v", err)
 	}
 	stamp(ctx, "review", chunkID, versions.Review)
@@ -55,7 +55,6 @@ func seedGatedChunk(t *testing.T, ctx *JobContext, chunkID string, draftVersion 
 func newDispatchFixture(t *testing.T) *JobContext {
 	t.Helper()
 	ctx := newToolFixture(t)
-	ctx.planCache = &planCache{}
 	// 派发会真正调用 agent.Run：调度器、调用预算与上下文预算都要求非空依赖
 	// （生产由服务装配；零值 BudgetConfig 会让压缩器阈值退化为 0）。
 	ctx.scheduler = agent.NewScheduler(agent.DefaultRuntimeConfig())
@@ -135,7 +134,7 @@ func TestChunkGateReadsPhaseVersionsAndTargetLanguage(t *testing.T) {
 	seedGatedChunk(t, ctx, "c0001", 1, false, "pass")
 
 	versions := phaseVersions(ctx)
-	gate := chunkGate(ctx, "c0001", &versions)
+	gate := chunkGate(ctx, "c0001", &versions, nil)
 	if !gate.DraftValid || !gate.ReviewPass {
 		t.Fatalf("齐全产物应判定完成: %+v", gate)
 	}
@@ -143,7 +142,7 @@ func TestChunkGateReadsPhaseVersionsAndTargetLanguage(t *testing.T) {
 	// translate 阶段版本递增：草稿戳失效，完成判定随之失效。
 	resetPhaseVersions(ctx, agent.PhaseTranslate)
 	stale := phaseVersions(ctx)
-	gate = chunkGate(ctx, "c0001", &stale)
+	gate = chunkGate(ctx, "c0001", &stale, nil)
 	if gate.DraftValid {
 		t.Fatalf("版本递增后草稿不应有效: %+v", gate)
 	}
@@ -159,7 +158,7 @@ func TestReworkQuotaIsPerChunkAndDoesNotBlockOtherChunks(t *testing.T) {
 	// c0001 需返工（needs_fix）；c0002 是首次翻译（无草稿）。
 	seedGatedChunk(t, ctx, "c0001", 1, false, "needs_fix")
 	other := testChunk("c0002", 2, "p002-l000-s0", "さようなら")
-	if err := ctx.artifacts().WriteChunk(&other); err != nil {
+	if err := ctx.artifacts.WriteChunk(&other); err != nil {
 		t.Fatalf("写入 c0002: %v", err)
 	}
 	versions := phaseVersions(ctx)
@@ -262,7 +261,7 @@ func TestPlanDispatchShortCircuitsSkippedAndRefusedChunks(t *testing.T) {
 	writePlanFor(t, ctx, "c0001", "c0002")
 	seedGatedChunk(t, ctx, "c0001", 1, false, "pass")
 	second := testChunk("c0002", 2, "p002-l000-s0", "さようなら")
-	if err := ctx.artifacts().WriteChunk(&second); err != nil {
+	if err := ctx.artifacts.WriteChunk(&second); err != nil {
 		t.Fatalf("写入 c0002: %v", err)
 	}
 	ctx.blockRefused("c0001", "policy_refusal")
@@ -296,7 +295,7 @@ func TestPlanDispatchDeduplicatesIDs(t *testing.T) {
 	writePlanFor(t, ctx, "c0001")
 	// 无草稿与审查结论：翻译派发必须请求模型；重复 ID 不应规划两次。
 	chunk := testChunk("c0001", 1, "p001-l001-s0", "こんにちは")
-	if err := ctx.artifacts().WriteChunk(&chunk); err != nil {
+	if err := ctx.artifacts.WriteChunk(&chunk); err != nil {
 		t.Fatalf("写入分块: %v", err)
 	}
 	frozenConstraints(t, ctx)
@@ -493,7 +492,7 @@ func TestPlanDispatchReusesValidArtifacts(t *testing.T) {
 		t.Fatalf("缺扫描产物应派发: %+v", planned)
 	}
 	note := translate.ScanNote{ChunkID: "c0001", Confidence: translate.ConfidenceHigh, Terms: []translate.AgentTerm{}, Style: "", Notes: ""}
-	if err := writeScan(ctx, &note); err != nil {
+	if err := ctx.artifacts.WriteScan(&note); err != nil {
 		t.Fatalf("写入扫描: %v", err)
 	}
 	stamp(ctx, "scan", "c0001", versions.PrepareConstraints)

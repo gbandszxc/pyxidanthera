@@ -3,38 +3,16 @@ package translation
 
 import (
 	"context"
+	"errors"
 
 	"github.com/gbandszxc/pyxidanthera/internal/agent"
+	"github.com/gbandszxc/pyxidanthera/internal/textutil"
 	"github.com/gbandszxc/pyxidanthera/internal/translate"
 )
 
-// headChars 返回文本开头 count 个字符（Unicode 标量）。
-func headChars(text string, count int) string {
-	if count <= 0 {
-		return ""
-	}
-	runes := []rune(text)
-	if len(runes) <= count {
-		return text
-	}
-	return string(runes[:count])
-}
-
-// tailChars 返回文本末尾 count 个字符（Unicode 标量）。
-func tailChars(text string, count int) string {
-	if count <= 0 {
-		return ""
-	}
-	runes := []rune(text)
-	total := len(runes)
-	if total <= count {
-		return text
-	}
-	return string(runes[total-count:])
-}
-
 // mergeOutcome 是一次合并校验的产物：报告、发布状态、未解决计数与页行投影。
 type mergeOutcome struct {
+	version    uint64 // 此次扫描使用的整体复核版本
 	report     translate.MergeReport
 	status     translate.PublishStatus
 	unresolved uint32
@@ -43,10 +21,12 @@ type mergeOutcome struct {
 
 // computeMerge 计算合并校验与发布状态（纯读，不落盘）。
 //
-// 用户跳过的块（如内容政策被拒）不参与校验与完成状态判定；产物页行中回退
-// 原文（片段 ID 不变的直通草稿），保证阅读器输出行完整。
+// 跳过块以原文回退，免译文检查和审查。最终投影仍必须覆盖整份计划且没有重复片段。
 func computeMerge(ctx *JobContext) (mergeOutcome, error) {
 	versions := phaseVersions(ctx)
+	if versions.GlobalReview == 0 {
+		return mergeOutcome{}, errPhaseVersions
+	}
 	chunks, err := planChunks(ctx)
 	if err != nil {
 		return mergeOutcome{}, err
@@ -56,19 +36,18 @@ func computeMerge(ctx *JobContext) (mergeOutcome, error) {
 	}
 	skipped := skippedChunkSet(ctx)
 	activeChunks := make([]translate.Chunk, 0, len(chunks))
+	drafts := make([]translate.Draft, 0, len(chunks))
 	for _, chunk := range chunks {
-		if _, isSkipped := skipped[chunk.ID]; isSkipped {
+		if _, fallback := skipped[chunk.ID]; fallback {
+			segments := make([]translate.TranslatedSegment, len(chunk.Segments))
+			for i, seg := range chunk.Segments {
+				segments[i] = translate.TranslatedSegment{ID: seg.ID, Text: seg.Text}
+			}
+			drafts = append(drafts, translate.Draft{ChunkID: chunk.ID, Segments: segments})
 			continue
 		}
 		activeChunks = append(activeChunks, chunk)
-	}
-	if len(activeChunks) == 0 {
-		return mergeOutcome{}, errAllChunksSkipped
-	}
-
-	drafts := make([]translate.Draft, 0, len(activeChunks))
-	for _, chunk := range activeChunks {
-		draft, found, err := readDraft(ctx, chunk.ID)
+		draft, found, err := ctx.artifacts.ReadDraft(chunk.ID)
 		if err != nil {
 			return mergeOutcome{}, err
 		}
@@ -76,9 +55,12 @@ func computeMerge(ctx *JobContext) (mergeOutcome, error) {
 			drafts = append(drafts, draft)
 		}
 	}
+	if len(activeChunks) == 0 {
+		return mergeOutcome{}, errAllChunksSkipped
+	}
 	reviews := make([]translate.Review, 0, len(activeChunks))
 	for _, chunk := range activeChunks {
-		review, found, err := readReview(ctx, chunk.ID)
+		review, found, err := ctx.artifacts.ReadReview(chunk.ID)
 		if err != nil {
 			return mergeOutcome{}, err
 		}
@@ -86,7 +68,7 @@ func computeMerge(ctx *JobContext) (mergeOutcome, error) {
 			reviews = append(reviews, review)
 		}
 	}
-	globalReview, hasGlobalReview, err := readGlobalReview(ctx)
+	globalReview, hasGlobalReview, err := ctx.artifacts.ReadGlobalReview()
 	if err != nil {
 		return mergeOutcome{}, err
 	}
@@ -95,33 +77,10 @@ func computeMerge(ctx *JobContext) (mergeOutcome, error) {
 		global = &globalReview
 	}
 
-	pages := translate.MergePages(activeChunks, drafts)
+	pages := translate.MergePages(chunks, drafts)
 	exempt := kanaExemptTerms(ctx)
-	report := translate.ValidateMergeWithPolicy(activeChunks, drafts, pages, &ctx.targetLanguage, exempt)
+	report := translate.ValidateMergeWithFallbacks(chunks, drafts, pages, &ctx.targetLanguage, exempt, skipped)
 	status := translate.PublishStatusWithPolicy(activeChunks, drafts, reviews, global, &ctx.targetLanguage, exempt)
-
-	// 被跳过块的行回退原文：直通草稿只进产物页行，不进校验与状态判定。
-	if len(skipped) > 0 {
-		allDrafts := make([]translate.Draft, 0, len(drafts)+len(skipped))
-		allDrafts = append(allDrafts, drafts...)
-		for _, chunk := range chunks {
-			if _, isSkipped := skipped[chunk.ID]; !isSkipped {
-				continue
-			}
-			segments := make([]translate.TranslatedSegment, 0, len(chunk.Segments))
-			for _, segment := range chunk.Segments {
-				segments = append(segments, translate.TranslatedSegment{ID: segment.ID, Text: segment.Text})
-			}
-			allDrafts = append(allDrafts, translate.Draft{
-				ChunkID:     chunk.ID,
-				Version:     0,
-				Segments:    segments,
-				Reviewed:    true,
-				NeedsRepair: false,
-			})
-		}
-		pages = translate.MergePages(chunks, allDrafts)
-	}
 
 	var unresolved uint32
 	for _, review := range reviews {
@@ -132,20 +91,21 @@ func computeMerge(ctx *JobContext) (mergeOutcome, error) {
 		}
 	}
 	unresolved += uint32(len(report.MissingIDs) + len(report.DuplicateIDs) + len(report.MarkupIssues))
-	return mergeOutcome{report: report, status: status, unresolved: unresolved, pages: pages}, nil
+	// 跨块重复等错误只有合并时才能看见。工具、正式文件和收尾必须给出同一个结论。
+	if status == translate.PublishStatusComplete && !MergeReportOK(report) {
+		status = translate.PublishStatusNeedsAttention
+	}
+	if status != translate.PublishStatusComplete {
+		unresolved = max(unresolved, 1)
+	}
+	return mergeOutcome{version: versions.GlobalReview, report: report, status: status, unresolved: unresolved, pages: pages}, nil
 }
 
 // errNoMergeChunks 是「没有可合并的分块」的统一文案。
-var errNoMergeChunks = errorString("没有可合并的分块")
+var errNoMergeChunks = errors.New("没有可合并的分块")
 
 // errAllChunksSkipped 是「全部分块都被跳过」的统一文案。
-var errAllChunksSkipped = errorString("全部分块都被跳过，没有可合并的内容")
-
-// errorString 是零依赖的静态错误（避免为单条文案引入额外包级类型）。
-type errorString string
-
-// Error 实现 error。
-func (e errorString) Error() string { return string(e) }
+var errAllChunksSkipped = errors.New("全部分块都被跳过，没有可合并的内容")
 
 // skippedChunkSet 返回用户显式跳过的块集合；manifest 读取失败按「无跳过」处理。
 func skippedChunkSet(ctx *JobContext) map[string]struct{} {
@@ -178,23 +138,12 @@ func mergeDraftsImpl(ctx *JobContext) (string, error) {
 	if err != nil {
 		return "", toolError("merge_failed", err.Error())
 	}
-	if err := writeMergeReport(ctx, &outcome.report); err != nil {
+	if err := ctx.artifacts.WriteMergeReport(&outcome.report); err != nil {
 		return "", storageError(err)
 	}
-	versions := phaseVersions(ctx)
-	scope := ctx.scopeRef()
-	result := translate.TranslationResult{
-		NovelID:        scope.NovelID,
-		JobID:          scope.JobID,
-		TargetLanguage: ctx.targetLanguage,
-		Pages:          outcome.pages,
-		Status:         outcome.status,
-		Unresolved:     outcome.unresolved,
-	}
-	if err := writeResult(ctx, &result); err != nil {
+	if err := outcome.writeResult(ctx); err != nil {
 		return "", storageError(err)
 	}
-	stamp(ctx, "result", "result", versions.GlobalReview)
 	_ = ctx.touchCheckpoint(agent.PhasePublish)
 	_ = ctx.refreshCounts()
 	return toolResult(map[string]any{
@@ -207,6 +156,14 @@ func mergeDraftsImpl(ctx *JobContext) (string, error) {
 		"status":        publishStatusStr(outcome.status),
 		"unresolved":    outcome.unresolved,
 	})
+}
+
+func (m *mergeOutcome) writeResult(ctx *JobContext) error {
+	result := translate.TranslationResult{
+		NovelID: ctx.scope.NovelID, JobID: ctx.scope.JobID, TargetLanguage: ctx.targetLanguage,
+		Pages: m.pages, Status: m.status, Unresolved: m.unresolved,
+	}
+	return writeStamped(ctx, "result", "result", m.version, ctx.artifacts.WriteResult, &result)
 }
 
 // recordGlobalReviewTool 构造 `record_global_review`：记录整体复核结论。
@@ -237,7 +194,7 @@ func recordGlobalReviewTool(ctx *JobContext) agent.Tool {
 			if !ok {
 				return "", toolError("invalid_args", "缺少参数 passed")
 			}
-			known, err := planIDs(ctx)
+			known, err := ctx.planIDs()
 			if err != nil {
 				return "", toolError("not_prepared", err.Error())
 			}
@@ -254,13 +211,11 @@ func recordGlobalReviewTool(ctx *JobContext) agent.Tool {
 			review := translate.GlobalReview{
 				Passed:         passed,
 				SampleChunkIDs: sample,
-				Notes:          truncateRunes(notes, 4_000),
+				Notes:          textutil.Head(notes, 4_000),
 			}
-			versions := phaseVersions(ctx)
-			if err := writeGlobalReview(ctx, &review); err != nil {
+			if err := writeStamped(ctx, "global_review", "global", phaseVersions(ctx).GlobalReview, ctx.artifacts.WriteGlobalReview, &review); err != nil {
 				return "", storageError(err)
 			}
-			stamp(ctx, "global_review", "global", versions.GlobalReview)
 			_ = ctx.touchCheckpoint(agent.PhaseGlobalReview)
 			return toolResult(map[string]any{"recorded": true, "passed": passed})
 		},
@@ -269,7 +224,7 @@ func recordGlobalReviewTool(ctx *JobContext) agent.Tool {
 
 // renderMarkdownForPublish 渲染合并稿；原文映射缺失是存储错误。
 func renderMarkdownForPublish(ctx *JobContext, pages map[uint32][]translate.TranslatedLine) (string, error) {
-	source, found, err := readSource(ctx)
+	source, found, err := ctx.artifacts.ReadSource()
 	if err != nil {
 		return "", storageError(err)
 	}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json/v2"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -303,55 +304,55 @@ func TestStatusSuccessShapeAndEnrolls(t *testing.T) {
 }
 
 func TestLogoutFallsBackToFirstRemainingAccount(t *testing.T) {
-	service, _, cache := newTestService(t)
-	mustEnroll(t, service, "100", map[string]string{"PHPSESSID": "cookie-100"})
-	mustEnroll(t, service, "200", map[string]string{"PHPSESSID": "cookie-200"})
-	if err := service.cookies.Save(map[string]string{"PHPSESSID": "cookie-200"}); err != nil {
-		t.Fatal(err)
-	}
-	response, err := service.Logout(context.Background())
-	if err != nil {
-		t.Fatalf("Logout: %v", err)
-	}
-	if response.Status != "success" || !response.FallbackApplied || response.Warning != nil {
-		t.Fatalf("响应 = %+v", response)
-	}
-	cookies, _ := service.cookies.Load()
-	if cookies["PHPSESSID"] != "cookie-100" {
-		t.Fatalf("default 回退 = %v，期望 cookie-100", cookies)
-	}
-	if service.accounts.Active() != "100" {
-		t.Fatalf("active = %q，期望回退到 100", service.accounts.Active())
-	}
-	if list := service.accounts.List(); len(list) != 1 || list[0].UserID != "100" {
-		t.Fatalf("账号列表 = %v", list)
-	}
-	if cache.count() != 1 {
-		t.Fatalf("会话缓存失效次数 = %d", cache.count())
+	ids := []string{"100", "200", "300", "400", "500"}
+	for _, count := range []int{2, 3, 5} {
+		for first := range count {
+			checkLogoutSequence(t, slices.Clone(ids[:count]), first)
+		}
 	}
 }
 
 func TestLogoutWithoutFallback(t *testing.T) {
+	checkLogoutSequence(t, []string{"100"}, 0)
+}
+
+// 从任一账号开始连续退出。每步只移除一个账号，默认凭据与激活账号始终同步。
+func checkLogoutSequence(t *testing.T, ids []string, first int) {
+	t.Helper()
 	service, _, cache := newTestService(t)
-	mustEnroll(t, service, "100", map[string]string{"PHPSESSID": "cookie-100"})
-	if err := service.cookies.Save(map[string]string{"PHPSESSID": "cookie-100"}); err != nil {
+	for _, id := range ids {
+		mustEnroll(t, service, id, map[string]string{"PHPSESSID": "test-" + id})
+	}
+	if _, err := service.AccountSwitch(t.Context(), ids[first]); err != nil {
 		t.Fatal(err)
 	}
-	response, err := service.Logout(context.Background())
-	if err != nil {
-		t.Fatalf("Logout: %v", err)
-	}
-	if response.FallbackApplied {
-		t.Fatalf("无剩余账号不应回退: %+v", response)
-	}
-	if cookies, _ := service.cookies.Load(); len(cookies) != 0 {
-		t.Fatalf("default 应清空，残留 %v", cookies)
-	}
-	if len(service.accounts.List()) != 0 {
-		t.Fatalf("账号列表应清空: %v", service.accounts.List())
-	}
-	if cache.count() != 1 {
-		t.Fatalf("会话缓存失效次数 = %d", cache.count())
+	for step := 1; len(ids) > 0; step++ {
+		ids = slices.Delete(ids, first, first+1)
+		first = 0
+		response, err := service.Logout(t.Context())
+		if err != nil || response.Status != "success" || response.Warning != nil || response.FallbackApplied != (len(ids) > 0) {
+			t.Fatalf("第 %d 次退出的结果错误，剩余 %d 个账号，错误 %v", step, len(ids), err)
+		}
+		list := service.accounts.List()
+		if len(list) != len(ids) || cache.count() != step+1 {
+			t.Fatalf("第 %d 次退出后账号数 %d，缓存失效 %d 次", step, len(list), cache.count())
+		}
+		for i, id := range ids {
+			if list[i].UserID != id {
+				t.Fatalf("第 %d 次退出后，第 %d 条剩余记录顺序错误", step, i)
+			}
+		}
+		cookies, err := service.cookies.Load()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(ids) == 0 {
+			if service.accounts.Active() != "" || len(cookies) != 0 {
+				t.Fatal("无剩余账号时应清空激活状态和默认凭据")
+			}
+		} else if service.accounts.Active() != ids[0] || cookies["PHPSESSID"] != "test-"+ids[0] {
+			t.Fatalf("第 %d 次退出后，默认凭据与首个剩余账号不一致", step)
+		}
 	}
 }
 

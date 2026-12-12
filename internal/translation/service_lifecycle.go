@@ -91,11 +91,6 @@ func buildService(
 	return &TranslationService{inner: newServiceInner(appPaths, settings, generation, sink, credentials)}
 }
 
-// blankService 是零值服务的可用形态：所有方法返回「尚未装配」而不是 panic。
-func blankService() *TranslationService {
-	return &TranslationService{inner: newServiceInner(paths.Paths{}, nil, agent.NewCacheGeneration(0), NoopSink{}, CredentialProvider{})}
-}
-
 // errServiceUnassembled 是未装配占位；`internal/api` 的桩阶段也返回同义文案。
 var errServiceUnassembled = errors.New("Pyxidanthera：翻译服务尚未装配")
 
@@ -575,9 +570,9 @@ func previewFromStore(store *agent.JobStore, chunkID string) (ChunkPreview, erro
 	if err != nil || preview.DraftVersion == 0 {
 		return preview, err
 	}
-	versions, ok := readJSONAt[PhaseVersions](store, phasesPath)
-	if !ok {
-		versions = DefaultPhaseVersions()
+	versions, err := phaseVersionsAt(store, false)
+	if err != nil {
+		return ChunkPreview{}, err
 	}
 	if !stampedAt(store, "draft", chunkID, versions.Translate) {
 		preview.Translated = preview.Translated[:0]
@@ -598,7 +593,7 @@ func previewFromStore(store *agent.JobStore, chunkID string) (ChunkPreview, erro
 func (s *TranslationService) Constraints(ctx context.Context, jobID string) (ConstraintsView, error) {
 	if handle, ok := s.handle(jobID); ok {
 		awaiting := handle.RuntimeSnapshot().State == agent.JobStateAwaitingConfirmation
-		view, found, err := ConstraintsViewOf(handle.Ctx.io, awaiting)
+		view, found, err := ConstraintsViewOf(handle.Ctx.artifacts.IO(), awaiting)
 		if err != nil {
 			return ConstraintsView{}, err
 		}
@@ -633,7 +628,7 @@ func (s *TranslationService) Constraints(ctx context.Context, jobID string) (Con
 func (s *TranslationService) Issues(ctx context.Context, jobID string) (IssuesView, error) {
 	if handle, ok := s.handle(jobID); ok {
 		planIDs := PlanIDsFromStore(handle.Ctx.store)
-		return IssuesViewOf(handle.Ctx.io, planIDs)
+		return IssuesViewOf(handle.Ctx.artifacts.IO(), planIDs)
 	}
 	manifest, corrupt, err := s.findManifest(jobID)
 	if err != nil {
@@ -675,40 +670,26 @@ func (s *TranslationService) handleSnapshot(handle *JobHandle) TranslationJobSna
 	}
 	sort.Strings(refused)
 	return TranslationJobSnapshot{
-		JobID:             ctx.scope.JobID,
-		NovelID:           ctx.scope.NovelID,
-		State:             runtime.State.ToContract(),
-		Phase:             runtime.Phase.ToContract(),
-		Counts:            runtime.Counts.ToContract(),
-		Current:           currentWorkToContract(currentWork),
-		Usage:             runtime.Usage.ToContract(),
-		ElapsedMS:         uint64(time.Since(handle.Started).Milliseconds()),
-		Preview:           preview.ToContract(),
-		Message:           runtime.Message,
-		ErrorCode:         runtime.ErrorCode,
-		Seq:               seq,
-		ConstraintVersion: constraintVersion,
-		Budget: contract.BudgetSnapshot{
-			Used:        budget.Used,
-			Limit:       budget.Limit,
-			Remaining:   budget.Remaining,
-			ManualExtra: budget.ManualExtra,
-		},
+		JobID:                 ctx.scope.JobID,
+		NovelID:               ctx.scope.NovelID,
+		State:                 runtime.State.ToContract(),
+		Phase:                 runtime.Phase.ToContract(),
+		Counts:                runtime.Counts.ToContract(),
+		Current:               agent.CurrentWorkToContract(currentWork),
+		Usage:                 runtime.Usage.ToContract(),
+		ElapsedMS:             uint64(time.Since(handle.Started).Milliseconds()),
+		Preview:               preview.ToContract(),
+		Message:               runtime.Message,
+		ErrorCode:             runtime.ErrorCode,
+		Seq:                   seq,
+		ConstraintVersion:     constraintVersion,
+		Budget:                budget,
 		AlreadyTargetLanguage: false,
 		TargetLanguage:        ctx.targetLanguage,
 		ChunkIDs:              append([]string(nil), chunkIDs...),
 		RefusedChunks:         refused,
 		SkippedChunks:         append([]string(nil), skipped...),
 	}
-}
-
-// currentWorkToContract 把内核工作位置转换为跨 IPC 类型；nil 返回 nil。
-func currentWorkToContract(work *agent.CurrentWork) *contract.CurrentWork {
-	if work == nil {
-		return nil
-	}
-	converted := work.ToContract()
-	return &converted
 }
 
 // findManifest 定位任务的 manifest：内存句柄优先，其次扫描 v2 目录。
@@ -787,7 +768,7 @@ func (s *TranslationService) RecoverInterrupted(ctx context.Context) ([]agent.Jo
 			switch manifest.State {
 			case agent.JobStateQueued, agent.JobStateRunning, agent.JobStatePausing, agent.JobStateCancelling:
 				manifest.State = agent.JobStateInterrupted
-				manifest.UpdatedAt = rfc3339Now()
+				manifest.UpdatedAt = nowStamp()
 				manifest.LastError = &agent.SafeError{
 					Code:    "interrupted",
 					Message: "应用退出时任务未结束",
@@ -832,6 +813,7 @@ func (s *TranslationService) InvalidateCache() {
 
 // Delete 删除 Job 根目录及全部后代。
 func (s *TranslationService) Delete(ctx context.Context, jobID string) error {
+	defer s.lockJob(jobID)()
 	if handle, ok := s.handle(jobID); ok {
 		if handle.Running.Load() {
 			return errors.New("任务正在运行，请先取消或暂停")
@@ -920,9 +902,6 @@ func (m *keyedMutex) isIdle() bool {
 		return false
 	}
 }
-
-// rfc3339Now 返回与 Rust chrono 同形的当前 UTC 时间。
-func rfc3339Now() string { return time.Now().UTC().Format("2006-01-02T15:04:05.999999999-07:00") }
 
 // randomUint32 返回一个随机 32 位值（Job ID 后缀，不需要密码学强度）。
 func randomUint32() uint32 {

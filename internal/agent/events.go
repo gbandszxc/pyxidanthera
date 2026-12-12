@@ -10,6 +10,7 @@ import (
 	"unicode"
 
 	"github.com/gbandszxc/pyxidanthera/internal/contract"
+	"github.com/gbandszxc/pyxidanthera/internal/textutil"
 )
 
 // JobEventName 是前端订阅的 Job 事件名（原 `translation://job`）。
@@ -116,11 +117,11 @@ func SafeText(value string, limit int) string {
 		}
 		return c
 	}, value)
-	runes := []rune(flattened)
-	if len(runes) <= limit {
-		return flattened
+	head := textutil.Head(flattened, limit)
+	if len(head) < len(flattened) {
+		return head + "…"
 	}
-	return string(runes[:limit]) + "…"
+	return head
 }
 
 // LogLine 构造固定键值日志行：`novel= job= agent= phase= chunk= event= k=v`。

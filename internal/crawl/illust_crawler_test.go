@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"fmt"
 	"image"
 	"image/color"
 	"image/png"
@@ -11,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -50,6 +52,29 @@ func (h *imageHits) snapshot() []string {
 
 // TestIllustSingleDownloadsSelectedPages 保护按页选择、页 URL 推导与落库。
 func TestIllustSingleDownloadsSelectedPages(t *testing.T) {
+	// 未指定页码（nil）表示全部，另测 3 页的全部非空子集。逆序提交，结果仍按页码对齐。
+	for mask := range 1 << 3 {
+		t.Run(fmt.Sprintf("%03b", mask), func(t *testing.T) {
+			t.Parallel()
+			var selected []int
+			for page := 2; page >= 0; page-- {
+				if mask&(1<<page) != 0 {
+					selected = append(selected, page)
+				}
+			}
+			testIllustPages(t, selected)
+		})
+	}
+}
+
+func testIllustPages(t *testing.T, selected []int) {
+	t.Helper()
+	ctx := t.Context()
+	want := slices.Clone(selected)
+	if selected == nil {
+		want = []int{0, 1, 2}
+	}
+	slices.Sort(want)
 	hits := &imageHits{}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
@@ -67,63 +92,119 @@ func TestIllustSingleDownloadsSelectedPages(t *testing.T) {
 	db, dir := newTestDB(t)
 	outputDir := filepath.Join(dir, "out")
 	now := store.NowISO()
-	if err := db.InsertTask(context.Background(), &store.TaskInsert{
+	task := &store.TaskInsert{
 		TaskID: "t1", SourceType: "single", SourceID: "500", Category: "illustration",
-		Status: "running", Pages: "[0,2]", CreatedAt: now, UpdatedAt: now,
-	}); err != nil {
+		Status: "running", Pages: encodeJSON(t, selected), CreatedAt: now, UpdatedAt: now,
+	}
+	if err := db.InsertTask(ctx, task); err != nil {
 		t.Fatalf("插入任务失败: %v", err)
 	}
 	sink := newCaptureSink()
-	RunIllustCrawler(context.Background(), IllustCrawlArgs{
+	args := IllustCrawlArgs{
 		DB: db, API: newFakeAPI(t, srv, nil), Source: IllustSource{Kind: IllustSingle, ID: 500},
-		TaskID: "t1", OutputDir: outputDir, DataDir: dir,
-		IllustFilenameTemplate: "{title}_{pid}_p{page}", Pages: []int{0, 2},
+		TaskID: task.TaskID, OutputDir: outputDir, DataDir: dir,
+		IllustFilenameTemplate: "{title}_{pid}_p{page}", Pages: selected,
 		MaxWaitSeconds: 180, Controls: NewTaskControls(), Sink: sink,
-	})
-
-	row, err := db.GetTask(context.Background(), "t1")
-	if err != nil {
-		t.Fatalf("读取任务失败: %v", err)
 	}
-	if row.Status != "done" || row.Done != 2 || row.Total != 2 || row.Skipped != 0 {
+	RunIllustCrawler(ctx, args)
+
+	total := int64(len(want))
+	row, err := db.GetTask(ctx, "t1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if row.Status != "done" || row.Done != total || row.Total != total || row.Skipped != 0 {
 		t.Fatalf("任务计数不符: %+v", *row)
 	}
-
-	picDir := filepath.Join(outputDir, "pic")
-	if got := listDir(t, picDir); len(got) != 2 {
-		t.Fatalf("应只落 2 页文件: %v", got)
-	}
-	for _, name := range []string{"作品_500_p0.jpg", "作品_500_p2.jpg"} {
-		if !fileExists(filepath.Join(picDir, name)) {
-			t.Fatalf("缺文件 %s: %v", name, listDir(t, picDir))
-		}
-	}
-	if fileExists(filepath.Join(picDir, "作品_500_p1.jpg")) {
-		t.Fatal("未选中的第 1 页不应下载")
-	}
-	for _, path := range hits.snapshot() {
-		if path == "/img/500_p1.jpg" {
-			t.Fatalf("不应请求未选中页: %v", hits.snapshot())
-		}
-	}
-
-	illust, err := db.GetIllustration(context.Background(), 500)
+	illust, err := db.GetIllustration(ctx, 500)
 	if err != nil {
-		t.Fatalf("读取插画记录失败: %v", err)
+		t.Fatal(err)
 	}
-	if illust.SavedPages != "[0,2]" {
-		t.Fatalf("saved_pages 不符: %q", illust.SavedPages)
+	picDir := filepath.Join(outputDir, "pic")
+	paths := make([]string, len(want))
+	requests := make([]string, len(want))
+	for i, page := range want {
+		paths[i] = filepath.Join(picDir, fmt.Sprintf("作品_500_p%d.jpg", page))
+		requests[i] = fmt.Sprintf("/img/500_p%d.jpg", page)
+		if !fileExists(paths[i]) {
+			t.Fatalf("缺文件 %s", paths[i])
+		}
 	}
-	if got := savedPairs(illust.SavedPaths, illust.SavedPages); len(got) != 2 ||
-		got[0].Page != 0 || got[1].Page != 2 {
-		t.Fatalf("saved_paths 与页码不符: %+v", got)
+	got := hits.snapshot()
+	slices.Sort(got)
+	if !slices.Equal(got, requests) || len(listDir(t, picDir)) != len(want) {
+		t.Fatalf("下载范围不符，期望 %v，实际 %v", requests, got)
+	}
+	if illust.SavedPages != encodeJSON(t, want) || illust.SavedPaths != encodeJSON(t, paths) {
+		t.Fatalf("页码与路径未对齐: %s %s", illust.SavedPages, illust.SavedPaths)
 	}
 	progress, done := sink.snapshot()
-	if len(progress) != 3 {
-		t.Fatalf("单作品源应按页推进（初始 + 2 页）: %+v", progress)
+	if len(progress) != len(want)+1 || len(done) != 1 || done[0].Done != total || done[0].Total != total {
+		t.Fatalf("事件计数不符: %+v %+v", progress, done)
 	}
-	if len(done) != 1 || done[0].Done != 2 || done[0].Total != 2 {
-		t.Fatalf("终态事件不符: %+v", done)
+	for i, event := range progress {
+		if event.Done != int64(i) || event.Total != total || event.Skipped != 0 || event.FailedItem != nil {
+			t.Fatalf("第 %d 个进度事件应为 %d/%d，实际 %+v", i, i, total, event)
+		}
+	}
+
+	// 相同选择再次抓取，完成量全部转为跳过量，任务与事件的计量单位仍是页。
+	task.TaskID = "repeat"
+	if err := db.InsertTask(ctx, task); err != nil {
+		t.Fatal(err)
+	}
+	sink = newCaptureSink()
+	args.TaskID, args.Controls, args.Sink = task.TaskID, NewTaskControls(), sink
+	RunIllustCrawler(ctx, args)
+	row, err = db.GetTask(ctx, task.TaskID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, done = sink.snapshot()
+	if row.Status != "done" || row.Done != 0 || row.Total != total || row.Skipped != total ||
+		len(done) != 1 || done[0].Done != 0 || done[0].Skipped != total || done[0].Total != total ||
+		len(hits.snapshot()) != len(want) {
+		t.Fatalf("重复抓取应跳过全部 %d 页，任务 %+v，事件 %+v，下载 %v", total, row, done, hits.snapshot())
+	}
+}
+
+func TestIllustUserAndRetrySkipByWork(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/ajax/user/42/profile/all" {
+			http.NotFound(w, r)
+			return
+		}
+		writeAjax(w, http.StatusOK, map[string]any{"illusts": map[string]any{"500": nil, "501": nil}})
+	}))
+	defer srv.Close()
+	ctx := t.Context()
+	db, dir := newTestDB(t)
+	ids := []int64{500, 501}
+	for _, id := range ids {
+		if err := db.InsertIllustration(ctx, &store.IllustrationInsert{
+			ArtworkID: id, Title: "作品", AuthorID: 42, PageCount: 3, CapturedAt: store.NowISO(), Status: "ok",
+			SavedPages: "[0,1,2]", SavedPaths: `["0.jpg","1.jpg","2.jpg"]`,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, preset := range [][]int64{nil, ids} {
+		taskID := fmt.Sprintf("preset-%d", len(preset))
+		if err := db.InsertTask(ctx, &store.TaskInsert{
+			TaskID: taskID, SourceType: "user", SourceID: "42", Category: "illustration",
+			Status: "running", Pages: "[]", CreatedAt: store.NowISO(), UpdatedAt: store.NowISO(),
+		}); err != nil {
+			t.Fatal(err)
+		}
+		sink := newCaptureSink()
+		runIllustItems(ctx, IllustCrawlArgs{
+			DB: db, API: newFakeAPI(t, srv, nil), Source: IllustSource{Kind: IllustUser, ID: 42},
+			TaskID: taskID, OutputDir: dir, DataDir: dir, MaxWaitSeconds: 180, Controls: NewTaskControls(), Sink: sink,
+		}, preset)
+		_, done := sink.snapshot()
+		if len(done) != 1 || done[0].Skipped != 2 || done[0].Total != 2 || done[0].Done != 0 || done[0].Failed != 0 {
+			t.Fatalf("整批操作按作品计数，重试列表 %v，终态 %+v", preset, done)
+		}
 	}
 }
 

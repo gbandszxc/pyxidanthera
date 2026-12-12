@@ -93,22 +93,11 @@ func (d *DB) UpdateNovelPaths(ctx context.Context, novelID int64, txtPath, mdPat
 	if txtPath == nil && mdPath == nil {
 		return nil
 	}
-	sets := make([]string, 0, 2)
-	args := make([]any, 0, 3)
-	if txtPath != nil {
-		sets = append(sets, "txt_path = ?")
-		args = append(args, *txtPath)
-	}
-	if mdPath != nil {
-		sets = append(sets, "md_path = ?")
-		args = append(args, *mdPath)
-	}
-	args = append(args, novelID)
-	sql := "UPDATE novels SET " + strings.Join(sets, ", ") + " WHERE novel_id = ?"
-
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	_, err := d.db.ExecContext(ctx, sql, args...)
+	_, err := d.db.ExecContext(ctx,
+		`UPDATE novels SET txt_path = COALESCE(?1, txt_path), md_path = COALESCE(?2, md_path)
+		 WHERE novel_id = ?3`, txtPath, mdPath, novelID)
 	return err
 }
 

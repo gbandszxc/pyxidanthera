@@ -114,6 +114,7 @@ MyGo 只提供宿主能力（窗口、绑定服务、类型化事件、通道、
 - **结构化错误**：`settings_save` 与 `sync_*` 返回 `*ipcerr.Error`，`Error()` 输出
   `{"code","field","message"}` JSON 文本；前端 `api/host.ts` 是唯一解码点（§10）。
 - **事件**：4 个类型化事件（§7.2），只 `Emit` 到主窗口，**禁止 Broadcast**。
+  抓取任务按任务序列化控制与收尾。翻译任务在同一临界区分配 `seq` 并向主窗口发送。
 - **通道**：仅 `Update.Download` 使用 `Channel<UpdateProgress>`。
 - **自定义协议**：4 个 scheme（§3.2），前端由 `protocolUrl()` 生成 URL，不再使用任何
   asset 转换 API。
@@ -158,6 +159,7 @@ Pyxidanthera/
 │  ├─ api/                     # 13 个绑定服务（每领域一个文件）+ 4 个事件声明
 │  ├─ app/                     # 宿主：主窗口、4 个协议、菜单、退出确认、通知、主题、
 │  │                           # 首帧、启动恢复、设置快照、日志轮转
+│  ├─ atomicfile/              # 设置、抓取、EPUB、译文导出与图片缓存的同目录临时写入与替换
 │  ├─ auth/                    # CDP 登录 / webview 回退 / reCAPTCHA 铸造 / 头像
 │  ├─ browse/                  # pixiv 浏览端点（列表 / 详情 / 评论 / 收藏 / 关注）
 │  ├─ config/                  # settings.json 加载、归一、校验、旧值迁移
@@ -177,6 +179,7 @@ Pyxidanthera/
 │  ├─ settings/                # 设置快照、按需读取凭据状态、补丁校验、保存编排、变更监听
 │  ├─ store/                   # SQLite schema、迁移、各表查询
 │  ├─ sync/                    # WebDAV 同步：载荷、加密、合并
+│  ├─ textutil/                # UTF-8 字符窗口，截短时复制保留部分
 │  ├─ translate/               # 分块 / 产物 / 校验 / 发布 / v1 只读兼容
 │  ├─ translation/             # 整篇翻译 Job：生命周期、工具、子 Agent、导出
 │  ├─ ugoira/                  # 动图帧管线、GIF 编码、pixiv-ugoira 协议
@@ -218,6 +221,7 @@ Pyxidanthera/
 **方案**：真实 Chromium 独立 profile CDP 登录主导 + 手动粘 PHPSESSID 兜底 + 内嵌 webview
 登录窗回退（ADR 0009）。本机没有 Chrome / Edge / Chromium 时回退 webview 登录窗；
 `PIXIV_TOOL_FORCE_WEBVIEW_LOGIN=1` 强制走回退路径（测试钩子）。
+登录态序列化后的 UTF-8 字节按完整码点划分，分片边界和旧布局迁移见 §5.3。
 
 **CDP 登录流程**（`internal/auth/browser.go`）：
 
@@ -285,7 +289,9 @@ config。登录双写镜像/账号条目，`auth_status` 只刷新索引元信�
 
 **会话缓存失效**：登录 / 手动登录 / 登出 / 切换账号 / `auth_status` 失效清理 /
 WebDAV 恢复账号后统一调用 `SessionCache.Invalidate()`，清空自 uid 与主站 csrf 上下文
-（各 30min TTL）。主站 csrf 的写路径自愈覆盖全部 POST 写方法。
+（各 30min TTL）。两类缓存分别按来源和内存中的会话摘要区分。相同会话同类探测只发一次，
+  最后一名等待者取消才中止。失效后旧响应只返回给原等待者，不能覆盖新条目。失败不缓存，
+  摘要不落盘、不进日志。主站 csrf 的写路径自愈覆盖全部 POST 写方法。
 
 ### 4.2 抓取任务模型
 
@@ -308,11 +314,12 @@ type IllustSourceKind int // IllustSingle / IllustUser
 - `CreateTask` 校验（category ∈ {novel, illustration}、source_type 合法、非空 PHPSESSID、
   source_id 为正整数；插画来源仅 single/user）通过后：INSERT tasks(pending) → 注册
   `TaskControls` → 后台 goroutine 跑爬虫 → **立即返回 task_id**；校验失败不落库。
-- `TaskControls`：`watch` 暂停闸门（写入值而非一次性通知，避免爬虫尚未订阅时丢暂停请求）+
-  原子取消标志；cancel 同时解除暂停，正在下载的当前项会下完再退出。
-  暂停等待结束后再次检查取消，取消暂停任务不会开始下一项。
+- `TaskControls` 用通道保存暂停状态。恢复时唤醒全部等待者，等待者醒后重新检查是否又暂停。
+  开始写入、控制命令与终态判定按任务互斥，启动不能覆盖已发出的暂停或取消。取消解除暂停，
+  已在下载的当前项结束后退出。已取消或开始收尾的任务忽略迟到的控制命令，异常和超时仍优先。
 - 每项开始前检查取消与暂停（暂停时长不计入超时）；已下载
-  （`is_novel_downloaded` / `is_illust_downloaded`）→ skipped+1 不发事件；
+  （`is_novel_downloaded` / `is_illust_downloaded`）只累计跳过数，不逐项发事件。
+  单插画预取到页数时按页计，整件重复下载按原分母累计跳过。全集、失败重试及小说按作品计。
   单项失败 → 计入 `failed_ids` 不中断；每项成功即写库 + 推 `task:progress`。
 - `RetryFailed`：读原任务 `failed_ids`，逗号拼接为新任务 `source_id`，逐 id 以 Single 语义
   **串行**抓取，**共用新 task_id 累计计数**。
@@ -320,6 +327,7 @@ type IllustSourceKind int // IllustSingle / IllustUser
   error = "任务超过最大等待时间（{N}s）"。
 - 系列来源整包：txt / md / epub 各产出一个文件；逐话成功即写库，失败话不进整包并计入
   `failed_ids`；EPUB 路径写入 `novels.epub_path`。
+  `UpdateNovelPaths` 仅更新该小说的 TXT、Markdown 路径，逐字段保留未传值并允许显式空串，不更新任务表。
 
 #### Task 状态机
 
@@ -363,7 +371,7 @@ Job 身份 = 作品 + 原文版本 + 目标语言；内置资源版本与设置�
 不调用模型。
 
 - **阶段**：`prepare_source`（注册整篇原文，建立页 / 行 / 片段映射，按语义边界与字符预算
-  切块并生成前后邻接窗口）→ `prepare_constraints`（按块派发扫描子 Agent `dispatch_scan`
+  切块并生成前后邻接窗口，同一行的片段在窗口内直接相接）→ `prepare_constraints`（按块派发扫描子 Agent `dispatch_scan`
   扫描术语、人物关系、风格与对白，聚合并冻结约束版本，ADR 0051）→ `translate`（按块派发
   翻译子 Agent）→ `review`（独立审查子 Agent 对照原文、译文与冻结约束）→ `repair`
   （局部问题用 `revise_draft` 定点修订，必要时只返工受影响块并复检）→ `global_review`
@@ -388,25 +396,30 @@ Job 身份 = 作品 + 原文版本 + 目标语言；内置资源版本与设置�
 - **流间空闲看门狗**：流式与非流式请求在单请求总超时之外叠加响应体读取空闲超时
   （`translation_stream_idle_seconds`，默认 60，10~300）：响应体两次读取之间超过该时长
   即断开报错，挂死流不再占满总超时；keepalive 字节计为活跃。看门狗错误沿用「请求结果未知」
-  归类与恢复路径（ADR 0050）。
+  归类与恢复路径（ADR 0050）。响应体读取与消费通过无缓冲通道交替交接两个 32 KiB 缓冲区，
+  先返回同批字节再传递读取错误，超时和主动关闭共用一次取消和一次响应体关闭。
 - **实时预览**：主会话与子任务的正文 / 思考增量只进界面预览，不落盘、不写日志；
   每个角色的预览每轮只保留最近 240 字符，模型调用开始与工具派发时以空占位让出槽位。
   并发子任务按「角色 + 块」分槽，主会话生成时优先，否则粘滞跟随当前焦点块；预览事件
   不改写 Job 阶段 / 错误（ADR 0037）。
-- **预算**：整篇维护累计模型尝试预算，未显式配置时按 `64 + 32 × 初始分块数` 自动计算
+- **预算**：整篇维护累计模型尝试预算，未显式配置时按 `64 + 32 × 初始分块数` 自动计算，上限为 `2³²−1`
   （`translation_call_budget = 0`）；父任务、子任务、压缩摘要、传输重试与返工共享。
   预算随检查点与 manifest 持久化，恢复、再次派生或细分都不重置。预算耗尽后用户可经
   `Translation.GrantBudget` 手动追加（1~10000，只增不减，随 manifest 持久化）；
-  「继续」不自动补预算——追加是对成本的显式授权（ADR 0042）。
+  「继续」不自动补预算（ADR 0042）。清单保存基础上限、已用次数与累计追加。恢复直接装载已用次数，
+  包括超出基础上限的部分。磁盘与运行中快照均先饱和相加得到生效上限，再扣除已用次数，最少剩余 0。
+  追加按顺序落盘，写入失败时不向运行中任务开放这笔额度。恢复、确认、跳过、追加、取消和删除按 Job 串行化，其他任务不等待该 Job 的凭据读取。
 - **单轮工具结果预算**：运行层按「工具名 + 参数」预估每个工具调用的结果 token
   （`read_chunk` 按块字符、邻接窗口与随行约束载荷估算，其余工具不参与）；单轮累计超过
   「可用输入 − 固定开销 − 历史保留」时拒绝执行剩余调用，模型收到跳过原因并在下一轮分批读取。
 - **上下文压缩**：只在完整工具批次之间执行，保留 `assistant tool_call + tool result` 配对；
   摘要请求计入预算与用量。摘要失败保留原记录并暂停，不做无限「压缩—重试」；压缩救不回来时
   对较早的成功工具结果正文紧急截断（头尾保留 + 中段标注），作为防 `input_too_large` 的最后防线。
+  估算令 ASCII 字符权重为 1，其余 Unicode 码点为 4，按权重和的 `11/40` 向上取整。
+  窗口按完整码点截取，截断提示占用同一预算。超限时逐次缩小上限，最小到 64 tokens。
   全量原文、译文、术语与审查记录始终从 Job 产物读取，不依赖有损摘要还原。
 - **任务续跑**：一轮运行正常结束但完成校验未通过时，带压缩后历史与续跑指令自动续跑；
-  历史保留最终助手回复的正文与协议回放数据，包括模型返回的推理。
+  保留最后一轮助手消息的正文、推理和协议回放项，只有推理的响应也保留。
   连续无进展（磁盘产物无增长）达 2 次才转 `needs_attention`；两轮完全没有工具调用时错误码为
   `model_declined`。任务级推进不受单轮轮次上限约束，总量仍受调用预算与模型尝试上限约束。
   续跑指令按磁盘产物给出下一步动作与待办块 ID，并声明「只输出文本不算完成、本轮必须包含
@@ -444,8 +457,9 @@ Job 身份 = 作品 + 原文版本 + 目标语言；内置资源版本与设置�
   预览只展示当前阶段版本的草稿和审查结论，过期产物继续保留在磁盘。内容拒绝重试 1 次后记入
   `refused_chunks`（manifest + 内存镜像），后续派发短路且 **resume 不清空**；用户经
   `Translation.SkipChunks` 显式跳过（移入 `skipped_chunks` 并自动继续）或重新发起任务才解除。
-  skipped 块不参与待办 / 完成判据 / 收尾计数；合并校验用活跃块子集，产物中跳过块回退原文，
-  结果状态为 `partial`（ADR 0043）。
+  被拒清单与跳过集合整批提交，成功才解除内存标记。跳过块单独计数，不再要求译文和审查，
+  产物中回填原文。按完整计划检查片段 ID、页行覆盖与顺序。全部跳过不能发布，其他块及整体验收
+  通过后可发布 `complete` 结果，快照保留 `skipped_chunks`（ADR 0043、0065）。
 - **审查分级**：`submit_review` 的 `verdict=pass` 允许携带 `minor` 问题；只有
   `major` / `critical` 阻塞。`verdict=needs_fix` 必须至少一条 `major` / `critical`；
   `pass` 含阻塞级问题以 `blocking_issues` 拒绝，`needs_fix` 只有 `minor`（或 issues 为空）
@@ -460,16 +474,23 @@ Job 身份 = 作品 + 原文版本 + 目标语言；内置资源版本与设置�
   `rework_by_chunk` 记录；只有实际重新派发重译的块各自 +1，首次翻译与 `revise_draft` 不计数。
   某块用尽后该块的返工派发以 `rework_limit` 单独失败，其余块照常进行；用户手动 `Resume`
   清空全部块的计数（暂停、取消、限流自动重试与自动续跑不清）。
-- **块状态判定**：`chunk_gate` 从磁盘产物计算，由三个可同时观察的布尔标记组成——
+- **块状态判定**：`chunk_gate` 从磁盘产物计算，记录四个布尔标记，供待办、续跑与收尾共用。
   `draft_valid`（草稿存在、带当前 `translate` 版本戳且结构校验通过；`needs_repair` 只表示
-  待返工，不使草稿失效）、`review_pass`（审查带当前 `review` 版本戳、对应本版草稿且
-  `verdict=pass`，可带 `minor`）、`needs_rework`（当前版本草稿标了 `needs_repair`，或当前
-  版本审查为 `needs_fix`）。`job_status` 与续跑指令的待办按优先级归属：
+  待返工，不使草稿失效）、`review_current`（审查带当前 `review` 版本戳、对应本版有效草稿，
+  包含要求返工的裁决）、`review_pass`（满足 `review_current` 且
+  无待修标记，`verdict=pass`，可带 `minor`，不可有 `major` / `critical`）、
+  `needs_rework`（有效草稿标了 `needs_repair`，或当前版本审查为 `needs_fix` 或含阻断项）。
+  审查与草稿必须属于同一块。`job_status` 与续跑指令的待办按优先级归属：
   `pending_translate` = `!draft_valid`；`pending_rework` = `draft_valid && needs_rework`；
   `pending_review` = `draft_valid && !needs_rework && !review_pass`。进度计数 `translated` =
   `draft_valid`、`reviewed` = `review_pass`、`needs_repair` = `needs_rework`。
-- **完成判据与收尾**：全部块 `draft_valid && review_pass`、整体复核通过、合并校验通过且正式
-  结果为 `complete` 才完成；`minor` 不参与判定。收尾计数从磁盘按 `chunk_gate` 重算并写回
+  一次状态扫描共用同一份冻结术语和阶段版本。启动时由同一次扫描生成计数、主提示与初始进度，
+  每次续跑共用本轮待办和进度。有效扫描、草稿、匹配审查分别计 1、4、2 分，当前冻结约束与带有效戳
+  的结果分别计 8、16 分。分数只用于判断有无增长，发布另行校验。目录列表只排除不存在的产物，读取失败时
+  回退到逐文件检查。计划中的 ID 在同一 Job 内复用，写盘成功后更新，调用方取得副本。
+- **完成判据与收尾**：未跳过的块全部满足 `draft_valid && review_pass`，当前整体复核和
+  合并校验通过，正式结果属于本任务、作品和目标语言，状态为 `complete`、未解决数为零，
+  正式结果戳与当前整体复核版本匹配，页行与重建的投影一致才完成。`minor` 不阻断。收尾计数从磁盘按 `chunk_gate` 重算并写回
   快照 / manifest，不再沿用在途内存里的陈旧值。收尾与 `needs_attention` 日志记录各块返工轮次、
   返工预算 `used` / `limit`、受影响块 ID、`verdict` 分布与严重度计数（不含正文）。
 - **审查 / 返工错误码**：
@@ -485,9 +506,10 @@ Job 身份 = 作品 + 原文版本 + 目标语言；内置资源版本与设置�
   产物；两者都不清预算与重试记录。`translation_confirm_before_start` 开启时在冻结约束后进入
   `awaiting_confirmation`，浮层可修改术语与风格后「确认并继续」；确认命令在进程内没有句柄时
   （应用重启后）先从磁盘重建任务上下文。进入等待确认时按 `notifications_enabled` 发送系统
-  通知（ADR 0046）。
+  通知（ADR 0046）。只有 `awaiting_confirmation` 接受确认，重复或迟到的确认不得重写约束或
+  拉起任务。取消已完成或已取消任务保持原状态，内存与磁盘路径一致。
 - **子 Agent 与工具**：默认一层，主 Agent 可派发扫描 / 翻译 / 审查子 Agent，子 Agent 不再派生。
-  工具按角色白名单注册：
+  派发按块分配结果位置，`sync.WaitGroup` 等待本批结束后统一按块 ID 稳定排序。工具按角色白名单注册：
   - 主 Agent 16 个：`load_resource`、`prepare_source`、`read_chunk_summary`、`read_chunk`、
     `submit_scan`、`freeze_constraints`、`dispatch_scan`、`dispatch_translation`、
     `dispatch_review`、`revise_draft`、`read_review_summary`、`merge_drafts`、
@@ -504,22 +526,30 @@ Job 身份 = 作品 + 原文版本 + 目标语言；内置资源版本与设置�
 - **模型契约**：三协议（Chat Completions 默认 / Responses / Anthropic Messages，ADR 0020）、
   URL 与端点推导、系统代理、单请求超时（默认 600s，ADR 0023）、禁重定向、
   opencode 会话头（按小说 `pixiv-tool-novel-<novel_id>`，ADR 0021）、思考参数按协议归一化
-  （ADR 0032）、输出上限分档与默认思考（ADR 0033）。审查子任务在推理参数已存在时降为
-  `low` 档（Chat 顶层 / Responses 嵌套 / Anthropic thinking 预算），并要求「读完一块就提交
+  （ADR 0032）、输出上限分档与默认思考（ADR 0033）。上限同义字段并存时优先取本协议字段，
+  其余依次取 `max_completion_tokens`、`max_tokens`、`max_output_tokens`，最终请求只发一个，
+  本次显式运行上限优先。审查子任务只降低已有思考强度（Chat 顶层 / Responses 嵌套降至 `low`，
+  Anthropic 压低已启用的预算），不重新开启已关闭的思考，并要求「读完一块就提交
   `submit_review`、不写分析正文、detail ≤ 120 字、issues ≤ 5 条」。生成请求固定流式
   （ADR 0025）；自动重试用于明确未发送的
   连接失败、可重试的限流 / 暂时性错误，以及提供商内容过滤拒绝（`content_filtered`：
   按同一退避策略重发，重试耗尽后转人工更换模型 / 网关）；已发送但结果未知默认不自动重放。
+  收到响应后，读取失败归入结果未知，流内错误也不能因网关的连接诊断而归入未发送。
+  计算上限和统计用量只转换可表示的非负整数，用量额外兼容整数字符串。
   `internal/llm` 统一解析 SSE 增量：正文 / 思考二分类、工具参数增量、tool call ID 与结果配对、
   推理签名 / 不透明续传字段按协议保留；Responses 的推理项在下一轮按原样回放，Anthropic
-  的 thinking 块在工具循环中重建；`redacted_thinking` 暂未建模（残余差异）。
+  的签名思考块与 `redacted_thinking` 按原生项回放，截断流不交付部分回放项。
+  空行结束当前 SSE 事件，裸 JSON 错误单独解码。每个协议内工具序号按首次出现次序编号，
+  只发一次结束事件。完整参数优先于同一调用的增量，执行和回放共用最终值。
   Chat Completions 下，Command Code Reflection 的每条助手历史消息都会携带
   `reasoning_content`，保留模型返回的思考原文供工具调用后的下一轮请求使用。
 - **持久化与失败不发布**：每个 Job 独占 `data/translations/v2/<novel_id>/<job_id>/` 目录，
   原文、分块、草稿、审查、整体复核、会话、检查点与临时文件全部落在其中；所有产物
-  「临时文件 + rename」原子提交，草稿 / 审查带版本并拒绝版本回退。覆盖、顺序、重复、空值、
+  「临时文件 + rename」原子提交。替换失败保留原目标。草稿 / 审查带版本并拒绝版本回退。覆盖、顺序、重复、空值、
   目标语言或标记保真校验失败时不得发布；仍有未解决块则为 `partial` / `needs_attention`，
   已通过块与旧可读版本不被失败结果覆盖。
+  同一准备阶段重复执行时按原始块顺序及完整片段序列校验细分计划，匹配则保留叶块。
+  合并按页、行、行内序号的数值顺序拼接，重复细分不会使新分配的块 ID 改变正文顺序。
 - **v1 兼容**：`internal/translate/legacy.go` 保留旧单页两轮缓存读取，`Translation.Get` 仍可读
   旧页缓存；`Translation.Result` 只把 v2 中状态为 `complete` 的结果投影给阅读器，没有完整 v2
   结果时回退 v1 旧缓存并标记 `partial`，绝不冒充已审查结果；v2 处于 `partial` /
@@ -983,6 +1013,8 @@ CREATE INDEX IF NOT EXISTS idx_browse_search_history_searched
 
 - 所有值按 UTF-8 字节存储；超过 2400 字节自动分片（头条目 `{"v":2,"parts":N}`，分片
   `.p1..pN`；三平台统一，因为 Secrets 单条上限 2560 字节）。读取时先读头、按分片拼回。
+  登录态分片选取不超过 2400 字节的最长完整 UTF-8 前缀。新写入和迁移走相同路径，
+  只在边界处回退到码点起始字节，保留原有分片头和系统凭据条目名称。
 - **品牌迁移**：新版仅使用表中的凭据服务名。旧数据导入后需要重新登录，并补填翻译 API Key、
   WebDAV 密码与同步口令。旧版凭据条目保留在原服务名下（ADR 0062）。
 - **多账号**（ADR 0010）：`default` 恒为当前激活账号镜像；每账号条目独立；账号索引
@@ -1008,6 +1040,15 @@ CREATE INDEX IF NOT EXISTS idx_browse_search_history_searched
 - 新版下载目录默认为系统下载目录下的 `pyxidanthera`。导入会保留配置的下载目录值，
   其中相对路径按新版数据目录解析，已下载文件继续留在原处。
 - 目录创建失败只记日志不中断；后续真正读写会再次报错。
+- 设置、下载、EPUB、译文导出和图片缓存经 `internal/atomicfile` 在目标目录独占创建临时文件，
+  写入和关闭成功后才替换目标，失败只删除本次临时文件。设置和 EPUB 尝试设置 `0644` 权限。
+  Job 存储独立使用 `temporary/`，清单更新回调返回后复检缓存世代，临时文件使用 `CreateTemp` 的私有权限并在替换前同步。
+- v2 翻译目录沿用既有信封和阶段版本格式。分块、扫描、草稿和审查文件中的块 ID 必须与
+  请求 ID、文件名一致。文件错放按 `artifact_invalid` 处理，禁止用于进度或发布。
+  仅缺失阶段版本文件时按旧任务默认值 1 初始化。损坏、零版本、重置溢出或写盘失败时不报告成功。
+  单个产物与其版本戳分别原子写入，版本戳写失败必须报错。零版本不匹配任何戳。
+  约束准备阶段版本为 1 时兼容旧冻结文件。阶段重置后（版本大于 1）要求匹配
+  `checkpoints/constraints-frozen.meta.json`。缺戳的旧重置任务需重新冻结，旧锁定译名仍参与聚合。
 
 ```text
 <data>/
@@ -1316,7 +1357,9 @@ Broadcast 会把翻译预览、任务标题与错误码泄露给第三方页面 
 - `translation:job` 的 `seq` 必须在同一把互斥锁内分配并下发；前端按 seq 去重，乱序会被
   永久丢弃。普通进度按 ≥5s 合并，预览按「≥150ms 或累计新增 ≥1024B」节流；阶段切换、
   状态变化、错误与终态立即发送。
-- `task:progress` / `task:done` 每个 item 结束 / 终态各发一次；TasksView 另保留 2s 轮询兜底。
+- `task:progress` 在任务开始与项目推进时发送，整件跳过时由终态汇总。单插画的分母和跳过数按页，
+  用户全集和失败重试按作品。`task:done` 每个终态发送一次，TasksView 另保留 2s 轮询兜底。
+  控制命令本身不生成终态事件。等待被取消的任务由抓取循环统一收尾，`task:done` 只发一次。
 - 事件无流控、无大小上限；节流参数照搬旧行为。
 
 ### 7.3 `translation:job` 载荷
@@ -1338,6 +1381,8 @@ Broadcast 会把翻译预览、任务标题与错误码泄露给第三方页面 
 `constraint_version` / `budget` / `target_language` / `already_target_language` / `chunk_ids` /
 `pending_rework` / `rework_by_chunk` / `rework_rounds` / `refused_chunks` / `skipped_chunks`；
 前端由既有快照补齐。`message` 与 `error_code` 只含安全摘要，不含原文、译文、提示词或凭据。
+同一轮的正文与推理各自累积。运行层仅在发预览事件时截取各自末尾至多 240 个字符，
+普通增量间隔至少 120 ms。新请求和工具派发前清空预览，事件字段与归属规则不变。
 
 ### 7.4 应用内更新
 
@@ -1386,7 +1431,7 @@ bash ./dev.sh dev start  # 后台 Vite + go tool mygo dev + 窗口
 
 - 后端：Go modules；`go.mod` / `go.sum` 入库。MyGo 锁 `v1.0.0-beta.7`；
   tls-client `v1.18.1` / fhttp `v0.7.3`；modernc.org/sqlite `v1.64.0`；
-  coder/websocket `v1.8.16`；golang.org/x/image、x/sync、x/sys 按 `go.mod`。
+  coder/websocket `v1.8.16`；golang.org/x/image、x/net、x/sys 按 `go.mod`。
 - 前端：Bun（`frontend/bun.lock` 入库）；Vue 3、Vite 6.4.3+、@material/web 2.5+。
 - 系统依赖：macOS / Linux 运行需 GTK 4.14+ 与 WebKitGTK 6.0；Windows 使用系统 WebView2。
   构建本身无 cgo、无本地 TLS 编译依赖。
@@ -1442,7 +1487,7 @@ bash ./dev.sh dev start  # 后台 Vite + go tool mygo dev + 窗口
 - **诊断开关**：`Translation.SetDiagnostic` 只对本次运行生效，不写 settings.json，重启复位；
   开启时只把 `agent` target 的日志门限放到 DEBUG，不放大依赖库噪声。
 - **禁止记录**：原文、译文、提示词、压缩摘要正文、API Key、Cookie、完整请求头或工具原始参数；
-  压缩记录只含估算计数、耗时、保留范围与结果。
+  压缩记录只含估算计数、耗时、保留范围与结果。最终回复只记录字符数，禁止向日志写入回复片段。
 
 ---
 
@@ -1482,6 +1527,7 @@ bash ./dev.sh dev start  # 后台 Vite + go tool mygo dev + 窗口
 | CSP | 宿主不注入 CSP；页面 `index.html` 的 meta 保留脚本仅自身、禁 object / 表单、样式允许内联、图片允许 https/data/blob/四协议两种形态 |
 | 日志脱敏 | 不记录任何 Cookie 值；URL 记录去 query；Agent 日志不记录原文、译文、提示词或工具原始参数 |
 | 翻译缓存 | 清理会同时删除 v1 旧译文与 v2 的原文、分块、会话、压缩记录、检查点与临时文件；暂停 / 待确认 / 已中断任务清理后不可恢复 |
+| 翻译文件访问 | 读取、目录枚举与写入逐级检查重解析点。拒绝非本地路径、保留删除标记及大小写变体、尾随点或空格的路径组件。枚举不能替代实际读取时的校验 |
 | 凭据窗口 | 登录 webview / reCAPTCHA 窗使用临时 Session，`Untrusted`，只允许 pixiv 域 https 导航 |
 
 Session 与 API Key 输入使用密码遮罩；翻译 Key 与同步凭据使用系统凭据库，Saucenao Key 的
@@ -1490,6 +1536,8 @@ Session 与 API Key 输入使用密码遮罩；翻译 Key 与同步凭据使用�
 ---
 
 ## 11. 风险登记
+
+[Go 热点与回归验证](GO-VERIFICATION.md) 记录测量输入、反例、模型前提与历史修复索引。外部服务与异机运行仍按下表单独验收。
 
 | # | 风险 | 等级 | 缓解 |
 |---|---|---|---|
@@ -1500,7 +1548,7 @@ Session 与 API Key 输入使用密码遮罩；翻译 Key 与同步凭据使用�
 | R5 | 登录探测依赖 `/ajax/user/self` 扁平结构 | 低 | 双分类错误 + 非空 `userData.id` 权威判据；改版时重新探测 |
 | R6 | CDP 登录依赖本机浏览器 | 低 | 支持 Chrome/Edge/Chromium；缺失时回退 webview（ADR 0009）；手动 Cookie 兜底 |
 | R7 | tls-client 指纹 profile 与 Chrome 版本漂移 | 中 | 自定义 profile 固定 8 项 SETTINGS / 窗口 / 头序；升级需重新实机验证；无 cgo |
-| R8 | 自写三协议 wire 与提供商私有字段漂移 | 中 | 三协议一致性测试 + 双轮工具循环测试；推理项回放；残余 Anthropic `redacted_thinking` 未建模 |
+| R8 | 自写三协议 wire 与提供商私有字段漂移 | 中 | 三协议一致性测试 + 双轮工具循环测试；推理项及 Anthropic `redacted_thinking` 回放，真实供应商验收仍待完成 |
 | R9 | 翻译运行参数尚未用真实长篇校准 | 中 | 计划值只作起点；真实付费模型下校准分块、预算与默认并发，费用不进离线测试 |
 | R10 | 整篇 Job 的模型调用量显著高于单页 | 中 | 累计调用预算、三级并发闸门、暂停 / 取消；界面不承诺固定费用 |
 | R11 | WebDAV 第三方兼容性与凭据可用性 | 中 | 固定文件 + 标准 MKCOL/PUT/GET；30s 超时、8 MiB 上限、网络错误直连重试一次；真实服务端补测 |
@@ -1581,10 +1629,11 @@ Session 与 API Key 输入使用密码遮罩；翻译 Key 与同步凭据使用�
 | 0058 | 模型传输与 Agent 内核改为 Go 自写（取代 0034 的框架依赖） | [adr/0058-go-llm-wire-and-agent-kernel.md](adr/0058-go-llm-wire-and-agent-kernel.md) |
 | 0059 | 应用内更新改用 mygo.Updater（取代 0040） | [adr/0059-mygo-updater.md](adr/0059-mygo-updater.md) |
 | 0060 | 凭据存储改用 MyGo Secrets（旧条目迁移由 0062 调整） | [adr/0060-mygo-secrets-and-legacy-migration.md](adr/0060-mygo-secrets-and-legacy-migration.md) |
+| 0061 | 本地图片协议限定主窗口与已登记文件 | [adr/0061-local-image-protocol-access.md](adr/0061-local-image-protocol-access.md) |
 | 0062 | 更名为 Pyxidanthera，并在首次启动时询问是否导入旧数据 | [adr/0062-pyxidanthera-brand.md](adr/0062-pyxidanthera-brand.md) |
 | 0063 | macOS 发布身份与按需读取系统凭据 | [adr/0063-macos-signing-and-keychain.md](adr/0063-macos-signing-and-keychain.md) |
 | 0064 | 仓库地址与发行文件名统一小写 | [adr/0064-lowercase-release-names.md](adr/0064-lowercase-release-names.md) |
-| 0061 | 本地图片协议限定主窗口与已登记文件 | [adr/0061-local-image-protocol-access.md](adr/0061-local-image-protocol-access.md) |
+| 0065 | 跳过块的发布状态与整篇覆盖校验 | [adr/0065-skipped-chunk-publication.md](adr/0065-skipped-chunk-publication.md) |
 
 ADR 按需追加，不强制一次性写完。
 
@@ -1599,6 +1648,6 @@ ADR 按需追加，不强制一次性写完。
 - 整篇翻译的跨平台实机验证：macOS / Linux 的 Agent 运行、原子提交与安装包；
   Windows 已通过离线与集成测试。
 - 翻译运行参数的真实长篇校准：并发、分块、压缩与预算默认值只作起点。
-- 真实付费模型的三协议与两轮工具循环验收；`redacted_thinking` 是否需要建模。
+- 真实付费模型的三协议与两轮工具循环验收，含 `redacted_thinking` 的跨轮回放。
 - v1 旧翻译缓存只读兼容的保留期限：当前不设自动迁移或删除时间点。
 - 旧 Windows MSI 用户的迁移体验与发布说明模板（由发布文档单元维护）。

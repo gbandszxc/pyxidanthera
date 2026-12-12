@@ -97,6 +97,22 @@ func emitDone(sink Sink, taskID, status string, counters *taskCounters) {
 	})
 }
 
+// startTask 与暂停、取消互斥。来源解析可能比用户命令晚，不能无条件把状态改回 running。
+func startTask(ctx context.Context, db *store.DB, taskID string, controls *TaskControls, total int64) {
+	controls.mu.Lock()
+	defer controls.mu.Unlock()
+	if controls.finished || controls.IsCancelled() {
+		return
+	}
+	fields := []store.TaskField{{Name: "total", Value: total}}
+	if controls.wake == nil {
+		fields = append(fields, store.TaskField{Name: "status", Value: "running"})
+	}
+	if err := db.UpdateTaskFields(ctx, taskID, fields); err != nil {
+		slog.Warn("任务启动状态写入失败", "task_id", taskID, "error", err)
+	}
+}
+
 // updateTaskProgress 每项成功后的进度落库（done/total/skipped，不动 status）。
 func updateTaskProgress(ctx context.Context, db *store.DB, taskID string, counters *taskCounters) {
 	if err := db.UpdateTaskFields(ctx, taskID, []store.TaskField{
@@ -110,7 +126,7 @@ func updateTaskProgress(ctx context.Context, db *store.DB, taskID string, counte
 
 // markTaskFinished 终态落库（status + total/done/skipped + failed_ids JSON 数组）。
 func markTaskFinished(ctx context.Context, db *store.DB, taskID, status string, counters *taskCounters) {
-	failedIDs := marshalInt64Array(counters.FailedIDs)
+	failedIDs := marshalArray(counters.FailedIDs)
 	if err := db.UpdateTaskFields(ctx, taskID, []store.TaskField{
 		{Name: "status", Value: status},
 		{Name: "total", Value: counters.Total},
@@ -149,6 +165,7 @@ func terminalStatus(cancelled bool) string {
 
 // finishTask 循环结束后的统一终态处理（外层异常 / 超时 / 正常或取消）。
 func finishTask(ctx context.Context, db *store.DB, sink Sink, taskID string, controls *TaskControls, counters *taskCounters, timedOut bool, maxWaitSeconds int64, outcome error) {
+	controls.finish()
 	switch {
 	case outcome != nil:
 		slog.Error("任务异常", "task_id", taskID, "error", outcome)

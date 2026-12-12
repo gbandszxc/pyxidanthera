@@ -7,24 +7,12 @@ import (
 	"syscall"
 )
 
-// fileAttributeReparsePoint 是 Windows 文件属性里的重解析点标志（junction /
-// 符号链接 / mount point 都会置位）。
-const fileAttributeReparsePoint = 0x400
-
-// isReparse 判断路径是否为重解析点。Go 的 os.Lstat 只把部分符号链接标成
-// ModeSymlink，Windows junction 需要读文件属性才能识别；存储层用它阻止
-// 路径逃逸。
-func isReparse(path string, info fs.FileInfo) bool {
-	if info != nil && info.Mode()&fs.ModeSymlink != 0 {
+// Lstat 已携带文件属性。直接读取重解析点位，避免为每一级目录再查一次路径。
+// 非标准 FileInfo 无法确认属性时拒绝使用。
+func isReparse(info fs.FileInfo) bool {
+	if info == nil || info.Mode()&fs.ModeSymlink != 0 {
 		return true
 	}
-	pointer, err := syscall.UTF16PtrFromString(path)
-	if err != nil {
-		return false
-	}
-	attributes, err := syscall.GetFileAttributes(pointer)
-	if err != nil {
-		return false
-	}
-	return attributes&fileAttributeReparsePoint != 0
+	attributes, ok := info.Sys().(*syscall.Win32FileAttributeData)
+	return !ok || attributes.FileAttributes&syscall.FILE_ATTRIBUTE_REPARSE_POINT != 0
 }

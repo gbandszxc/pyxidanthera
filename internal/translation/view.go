@@ -14,7 +14,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/gbandszxc/pyxidanthera/internal/agent"
 	"github.com/gbandszxc/pyxidanthera/internal/contract"
@@ -314,15 +313,11 @@ func PlanIDsFromStore(store *agent.JobStore) []string {
 
 // ChunkRank 返回块的排序键：`c0001` → 1；非法 ID 排到最后。
 func ChunkRank(chunkID string) uint32 {
-	digits, ok := strings.CutPrefix(chunkID, "c")
+	n, ok := chunkNumber(chunkID)
 	if !ok {
 		return ^uint32(0)
 	}
-	parsed, err := strconv.ParseUint(digits, 10, 32)
-	if err != nil {
-		return ^uint32(0)
-	}
-	return uint32(parsed)
+	return n
 }
 
 // ReadManifestAt 从任务目录读取 manifest（不要求世代匹配；索引与恢复共用）。
@@ -393,12 +388,6 @@ func SnapshotFromManifest(manifest *agent.Manifest, chunkIDs []string) Translati
 	sort.Strings(refused)
 	skipped := make([]string, 0, len(manifest.SkippedChunks))
 	skipped = append(skipped, manifest.SkippedChunks...)
-	limit := manifest.Attempts.Limit
-	used := manifest.Attempts.ModelCalls
-	remaining := uint32(0)
-	if limit > used {
-		remaining = limit - used
-	}
 	var errorCode *string
 	if manifest.LastError != nil {
 		code := manifest.LastError.Code
@@ -415,17 +404,12 @@ func SnapshotFromManifest(manifest *agent.Manifest, chunkIDs []string) Translati
 		ElapsedMS: elapsedMillis(
 			manifest.CreatedAt,
 		),
-		Preview:           contract.Preview{},
-		Message:           manifest.State.String(),
-		ErrorCode:         errorCode,
-		Seq:               0,
-		ConstraintVersion: manifest.ConstraintVersion,
-		Budget: contract.BudgetSnapshot{
-			Used:        used,
-			Limit:       limit,
-			Remaining:   remaining,
-			ManualExtra: manifest.Attempts.ManualExtra,
-		},
+		Preview:               contract.Preview{},
+		Message:               manifest.State.String(),
+		ErrorCode:             errorCode,
+		Seq:                   0,
+		ConstraintVersion:     manifest.ConstraintVersion,
+		Budget:                manifest.Attempts.Snapshot(),
 		AlreadyTargetLanguage: false,
 		TargetLanguage:        manifest.TargetLanguage,
 		ChunkIDs:              chunkIDs,
@@ -536,16 +520,4 @@ func jsonString(raw jsontext.Value) (string, bool) {
 		return "", false
 	}
 	return value, true
-}
-
-// truncateRunes 按 Unicode 标量截断到 limit 个字符（不破坏 UTF-8）。
-func truncateRunes(value string, limit int) string {
-	if limit <= 0 {
-		return ""
-	}
-	if utf8.RuneCountInString(value) <= limit {
-		return value
-	}
-	runes := []rune(value)
-	return string(runes[:limit])
 }

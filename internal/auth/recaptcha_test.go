@@ -46,6 +46,25 @@ func TestParseMintResultURL(t *testing.T) {
 	}
 }
 
+func TestThirdPartyWindowIsolation(t *testing.T) {
+	for _, disableFocus := range []bool{false, true} {
+		for _, preload := range []string{"", "void 0"} {
+			for _, title := range []string{"", "登录", "验证"} {
+				spec := windowSpec{Title: title, URL: "https://example.invalid/", Width: 400, Height: 600, DisableFocus: disableFocus, PreloadScript: preload}
+				for _, session := range []*mygo.Session{nil, new(mygo.Session)} {
+					opts := windowOptionsFor(spec, session)
+					if opts.Hidden || opts.DisableFocus != disableFocus || !opts.Page.Untrusted || opts.Page.BackgroundThrottling != mygo.ThrottlingOff {
+						t.Fatalf("第三方窗口的可见、焦点或隔离设置错误，disableFocus=%t", disableFocus)
+					}
+					if opts.Page.Session != session || opts.Page.PreloadScript != preload || opts.Title != title || opts.URL != spec.URL {
+						t.Fatal("窗口选项串用了其他会话或页面参数")
+					}
+				}
+			}
+		}
+	}
+}
+
 func TestJSStringLiteral(t *testing.T) {
 	if got := jsStringLiteral("6Lc123ABC-_x"); got != "6Lc123ABC-_x" {
 		t.Fatalf("普通字符 = %q", got)

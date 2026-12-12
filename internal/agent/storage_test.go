@@ -5,6 +5,7 @@ import (
 	json "encoding/json/v2"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -27,6 +28,27 @@ func storeFixture(t *testing.T) paths.Paths {
 
 func storeScope(generation uint64) JobScope {
 	return JobScope{NovelID: 42, JobID: "20261024210000-abc123", Generation: generation}
+}
+
+// 清单更新回调与实际替换之间可能发生清理，提交前仍要复检世代。
+func TestManifestRechecksGenerationBeforeCommit(t *testing.T) {
+	for _, start := range []uint64{0, 1, 1 << 32} {
+		generation := NewCacheGeneration(start)
+		store, err := CreateGuardedJobStore(storeFixture(t), storeScope(start), generation)
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = store.UpdateManifest(func(m *Manifest) {
+			m.ConstraintVersion = 42
+			generation.Bump()
+		})
+		if mustStoreKind(t, err) != StoreErrorGenerationMismatch {
+			t.Fatalf("世代变化仍提交，%v", err)
+		}
+		if m, err := store.ReadManifest(); err != nil || m.ConstraintVersion != 0 {
+			t.Fatal("失效写入覆盖了旧清单")
+		}
+	}
 }
 
 // TestAtomicWriteRoundTrips 迁移自 `atomic_write_round_trips_and_leaves_no_temp_files`。
@@ -67,6 +89,23 @@ func TestAtomicWriteRoundTrips(t *testing.T) {
 	}
 }
 
+func TestAtomicWritePreservesDirectoryOnFailure(t *testing.T) {
+	store, err := CreateJobStore(storeFixture(t), storeScope(1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(store.Root(), "chunks", "occupied")
+	if err := os.MkdirAll(target, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.WriteAtomic("chunks/occupied", []byte("new")); err == nil {
+		t.Error("不允许以文件替换已有目录")
+	}
+	if info, err := os.Stat(target); err != nil || !info.IsDir() {
+		t.Fatal("提交失败必须保留原目标")
+	}
+}
+
 // TestRejectsEscapePaths 迁移自 `rejects_escape_paths_without_touching_outside`。
 func TestRejectsEscapePaths(t *testing.T) {
 	appPaths := storeFixture(t)
@@ -83,11 +122,17 @@ func TestRejectsEscapePaths(t *testing.T) {
 		"\\\\server\\share\\x",
 		"\\\\?\\C:\\x",
 		".deleting",
+		".DELETING",
+		"chunks/.deleting.",
+		"chunks/.. /x",
 		"chunks/manifest.json/../../x",
 		"",
 	} {
 		if err := store.WriteAtomic(rel, []byte("x")); err == nil {
 			t.Errorf("%q 必须拒绝写入", rel)
+		}
+		if _, err := store.List(rel); err == nil {
+			t.Errorf("%q 必须拒绝枚举", rel)
 		}
 		if _, err := store.Read(rel); err == nil {
 			t.Errorf("%q 必须拒绝读取", rel)
@@ -96,6 +141,30 @@ func TestRejectsEscapePaths(t *testing.T) {
 	if fileExists(filepath.Join(appPaths.DataDir, "escape.json")) {
 		t.Fatal("越界写入不得落盘")
 	}
+}
+
+// 不做文件 IO。任意被接受的相对路径规范化后仍在根内，二次规范化不再变化。
+func FuzzJobPaths(f *testing.F) {
+	for _, p := range []string{"chunks/c0001.src.json", "../x", ".deLETING", "chunks//a", "临时/层/文件", "a\\b/.. /file", "\\\\host\\share", "C:job", "a:b", "a\x00"} {
+		f.Add(p)
+	}
+	f.Fuzz(func(t *testing.T, rel string) {
+		clean, err := validateRelative(rel)
+		if err != nil {
+			return
+		}
+		if clean == "." || !filepath.IsLocal(clean) {
+			t.Fatalf("非本地文件 %q", clean)
+		}
+		if again, err := validateRelative(clean); err != nil || again != clean {
+			t.Fatalf("重复规范化 %q → %q → %q", rel, clean, again)
+		}
+		for _, part := range strings.Split(filepath.ToSlash(clean), "/") {
+			if part == "" || strings.TrimRight(part, " .") != part || strings.EqualFold(part, deletingMarker) || strings.ContainsAny(part, ":\x00\\") {
+				t.Fatalf("非法组件 %q", part)
+			}
+		}
+	})
 }
 
 // TestGenerationChangeBlocksWritesAndOpen 迁移自 `generation_change_blocks_writes_and_open`。

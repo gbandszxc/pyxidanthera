@@ -12,13 +12,12 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"sync"
 	"time"
-	"unicode"
 
 	"github.com/gbandszxc/pyxidanthera/internal/agent"
 	"github.com/gbandszxc/pyxidanthera/internal/config"
 	"github.com/gbandszxc/pyxidanthera/internal/llm"
+	"github.com/gbandszxc/pyxidanthera/internal/textutil"
 	"github.com/gbandszxc/pyxidanthera/internal/translate"
 )
 
@@ -27,13 +26,10 @@ import (
 // 进程内没有 JobHandle 时（应用重启后）从 manifest + 产物重建上下文；等待确认
 // 是持久状态，用户关掉软件再打开仍能确认并继续（ADR 0046）。
 func (s *TranslationService) Confirm(ctx context.Context, jobID string, edits ConstraintEdit) error {
-	handle, ok := s.handle(jobID)
-	if !ok {
-		var err error
-		handle, err = s.rehydrate(jobID)
-		if err != nil {
-			return err
-		}
+	defer s.lockJob(jobID)()
+	handle, err := s.rehydrate(jobID)
+	if err != nil {
+		return err
 	}
 	manifest, err := handle.Ctx.store.ReadManifest()
 	if err != nil {
@@ -42,7 +38,10 @@ func (s *TranslationService) Confirm(ctx context.Context, jobID string, edits Co
 	if manifest.State == agent.JobStateDeleted {
 		return errors.New("翻译任务已删除")
 	}
-	artifacts := handle.Ctx.artifacts()
+	if handle.RuntimeSnapshot().State != agent.JobStateAwaitingConfirmation {
+		return errors.New("任务不在等待确认状态")
+	}
+	artifacts := handle.Ctx.artifacts
 	current, found, err := artifacts.ReadConstraints()
 	if err != nil {
 		return err
@@ -51,7 +50,10 @@ func (s *TranslationService) Confirm(ctx context.Context, jobID string, edits Co
 		current = translate.Constraints{}
 	}
 	next := current
-	next.Version = current.Version + 1
+	next.Version, err = nextArtifactVersion(current.Version)
+	if err != nil {
+		return err
+	}
 	next.Frozen = true
 	next.Conflicts = nil
 	next.Unresolved = nil
@@ -76,7 +78,7 @@ func (s *TranslationService) Confirm(ctx context.Context, jobID string, edits Co
 				aliases = append(aliases, alias)
 			}
 		}
-		notes := string([]rune(edit.Notes)[:min(len([]rune(edit.Notes)), 1_000)])
+		notes := textutil.Head(edit.Notes, 1000)
 		term := translate.AgentTerm{
 			SourceTerm:        source,
 			LockedTranslation: locked,
@@ -99,7 +101,7 @@ func (s *TranslationService) Confirm(ctx context.Context, jobID string, edits Co
 	if style := strings.TrimSpace(edits.Style); style != "" {
 		next.Style = style
 	}
-	if err := artifacts.WriteConstraints(&next); err != nil {
+	if err := writeFrozen(handle.Ctx, &next, phaseVersions(handle.Ctx).PrepareConstraints); err != nil {
 		return err
 	}
 	handle.Ctx.control.MarkConfirmed()
@@ -155,15 +157,16 @@ func (s *TranslationService) Pause(ctx context.Context, jobID string) error {
 // 进程内没有 JobHandle 时（应用重启后）从 manifest + 产物重建上下文，因此恢复
 // 不依赖进程内状态：预算用量、约束版本、阶段与块计划全部来自磁盘。
 func (s *TranslationService) Resume(ctx context.Context, jobID string) error {
-	handle, ok := s.handle(jobID)
-	if !ok {
-		var err error
-		handle, err = s.rehydrate(jobID)
-		if err != nil {
-			return err
-		}
+	defer s.lockJob(jobID)()
+	handle, err := s.rehydrate(jobID)
+	if err != nil {
+		return err
 	}
-	if err := s.resumePrepare(handle); err != nil {
+	return s.continueJob(handle, "resumed")
+}
+
+func (s *TranslationService) continueJob(handle *JobHandle, message string) error {
+	if err := s.resumePrepare(handle, message); err != nil {
 		return err
 	}
 	s.spawnSupervisor(handle)
@@ -172,7 +175,7 @@ func (s *TranslationService) Resume(ctx context.Context, jobID string) error {
 
 // resumePrepare 执行恢复校验与状态重置（不含拉起 supervisor），便于单测覆盖
 // 控制位口径。
-func (s *TranslationService) resumePrepare(handle *JobHandle) error {
+func (s *TranslationService) resumePrepare(handle *JobHandle, message string) error {
 	state := handle.RuntimeSnapshot().State
 	if state == agent.JobStateAwaitingConfirmation {
 		return errors.New("任务正在等待确认，请先确认术语与风格")
@@ -206,7 +209,7 @@ func (s *TranslationService) resumePrepare(handle *JobHandle) error {
 	handle.Ctx.clearUnknownBlocks()
 	handle.Ctx.control.ClearRework()
 	handle.Ctx.control.ClearRevise()
-	s.transition(handle, agent.JobStateQueued, "resumed", nil)
+	s.transition(handle, agent.JobStateQueued, message, nil)
 	return nil
 }
 
@@ -216,13 +219,10 @@ func (s *TranslationService) resumePrepare(handle *JobHandle) error {
 // 每个块必须在计划中且在被拒清单里——跳过是对「模型拒绝」的人工兜底，不是绕过
 // 翻译的通用手段。
 func (s *TranslationService) SkipChunks(ctx context.Context, jobID string, chunkIDs []string) error {
-	handle, ok := s.handle(jobID)
-	if !ok {
-		var err error
-		handle, err = s.rehydrate(jobID)
-		if err != nil {
-			return err
-		}
+	defer s.lockJob(jobID)()
+	handle, err := s.rehydrate(jobID)
+	if err != nil {
+		return err
 	}
 	state := handle.RuntimeSnapshot().State
 	// 只有停在需要人工处理 / 暂停态的任务才允许改跳过清单；运行中改会与在途
@@ -250,28 +250,16 @@ func (s *TranslationService) SkipChunks(ctx context.Context, jobID string, chunk
 	for _, id := range planIDs {
 		planned[id] = struct{}{}
 	}
-	refused := handle.Ctx.refusedMap()
 	for _, chunkID := range requested {
 		if _, exists := planned[chunkID]; !exists {
 			return fmt.Errorf("分块不在当前计划中：%s", chunkID)
 		}
-		if _, exists := refused[chunkID]; !exists {
-			return errors.New("该块不在被拒清单中，不能跳过")
-		}
 	}
-	for _, chunkID := range requested {
-		handle.Ctx.unblockRefused(chunkID)
-		id := chunkID
-		if err := handle.Ctx.updateManifest(func(manifest *agent.Manifest) {
-			manifest.SkippedChunks = appendUnique(manifest.SkippedChunks, id)
-		}); err != nil {
-			return err
-		}
+	if err := handle.Ctx.skipRefused(requested); err != nil {
+		return err
 	}
-	handle.Ctx.refreshCounts()
 	message := fmt.Sprintf("已跳过 %d 个被拒块，任务继续", len(requested))
-	s.transition(handle, agent.JobStateQueued, message, nil)
-	return s.Resume(ctx, jobID)
+	return s.continueJob(handle, message)
 }
 
 // GrantBudget 手动追加任务调用预算，返回追加后的快照。
@@ -282,23 +270,20 @@ func (s *TranslationService) GrantBudget(ctx context.Context, jobID string, amou
 	if amount < 1 || amount > 10_000 {
 		return BudgetSnapshot{}, errors.New("追加额度必须在 1 ~ 10000 次调用之间")
 	}
+	defer s.lockJob(jobID)()
 	if handle, ok := s.handle(jobID); ok {
-		state := handle.RuntimeSnapshot().State
-		switch state {
+		switch handle.RuntimeSnapshot().State {
 		case agent.JobStateCompleted, agent.JobStateCancelled, agent.JobStateDeleted, agent.JobStateAwaitingConfirmation:
 			return BudgetSnapshot{}, errors.New("任务已结束或正在等待确认，不能追加预算")
 		}
-		snapshot := handle.Ctx.budget.AddManual(amount, "user_grant")
-		manualExtra := snapshot.ManualExtra
-		_ = handle.Ctx.updateManifest(func(manifest *agent.Manifest) {
-			manifest.Attempts.ManualExtra = manualExtra
-		})
-		return BudgetSnapshot{
-			Used:        snapshot.Used,
-			Limit:       snapshot.Limit,
-			Remaining:   snapshot.Remaining,
-			ManualExtra: manualExtra,
-		}, nil
+		job := handle.Ctx
+		// 写入失败时，运行中的模型也不能花掉这笔额度。
+		if err := job.updateManifest(func(m *agent.Manifest) {
+			m.Attempts.ManualExtra = saturatingAdd32(job.budget.Snapshot().ManualExtra, amount)
+		}); err != nil {
+			return BudgetSnapshot{}, err
+		}
+		return job.budget.AddManual(amount, "user_grant"), nil
 	}
 	// 磁盘路径：与离线取消同一套定位与校验。
 	manifest, corrupt, err := s.findManifest(jobID)
@@ -312,26 +297,24 @@ func (s *TranslationService) GrantBudget(ctx context.Context, jobID string, amou
 	case agent.JobStateCompleted, agent.JobStateCancelled, agent.JobStateDeleted, agent.JobStateAwaitingConfirmation:
 		return BudgetSnapshot{}, errors.New("任务已结束，不能追加预算")
 	}
-	used := manifest.Attempts.ModelCalls
-	manualExtra := saturatingAdd32(manifest.Attempts.ManualExtra, amount)
 	scope := agent.JobScope{NovelID: manifest.NovelID, JobID: manifest.JobID, Generation: manifest.Generation}
 	store, err := agent.OpenJobStore(s.pathsRef(), scope)
 	if err != nil {
 		return BudgetSnapshot{}, err
 	}
-	if err := store.UpdateManifest(func(m *agent.Manifest) { m.Attempts.ManualExtra = manualExtra }); err != nil {
+	var snapshot BudgetSnapshot
+	if err := store.UpdateManifest(func(m *agent.Manifest) {
+		m.Attempts.ManualExtra = saturatingAdd32(m.Attempts.ManualExtra, amount)
+		snapshot = m.Attempts.Snapshot()
+	}); err != nil {
 		return BudgetSnapshot{}, err
 	}
-	limit := saturatingAdd32(manifest.Attempts.Limit, manualExtra)
-	remaining := uint32(0)
-	if limit > used {
-		remaining = limit - used
-	}
-	return BudgetSnapshot{Used: used, Limit: limit, Remaining: remaining, ManualExtra: manualExtra}, nil
+	return snapshot, nil
 }
 
 // Cancel 取消：立即传播取消信号，保留检查点与已提交产物。
 func (s *TranslationService) Cancel(ctx context.Context, jobID string) error {
+	defer s.lockJob(jobID)()
 	handle, ok := s.handle(jobID)
 	if !ok {
 		// 进程重启后任务不在内存：没有在途运行可中断，按磁盘状态直接标记取消。
@@ -358,8 +341,8 @@ func (s *TranslationService) Cancel(ctx context.Context, jobID string) error {
 			m.LastError = &agent.SafeError{Code: "cancelled", Message: "cancelled", Step: m.Phase.String()}
 		})
 	}
-	state := handle.RuntimeSnapshot().State
-	if state == agent.JobStateCancelled {
+	switch handle.RuntimeSnapshot().State {
+	case agent.JobStateCancelled, agent.JobStateCompleted, agent.JobStateDeleted:
 		return nil
 	}
 	handle.Ctx.control.Cancel()
@@ -385,11 +368,14 @@ func (s *TranslationService) Cancel(ctx context.Context, jobID string) error {
 	return nil
 }
 
-// rehydrate 从磁盘重建一个 Job 的内存上下文（重启后的恢复路径）。
+// rehydrate 在调用方持有该 Job 的控制锁时返回活跃句柄，重启后从磁盘重建并注册一次。
 //
 // 预算：manifest 的 `attempts.model_calls / manual_extra` 与 `usage` 一并还原，
 // 不因重启清零；阶段与块计划直接沿用磁盘（`prepare_source` 不会重新切块）。
 func (s *TranslationService) rehydrate(jobID string) (*JobHandle, error) {
+	if h, ok := s.handle(jobID); ok {
+		return h, nil
+	}
 	manifest, corrupt, err := s.findManifest(jobID)
 	if err != nil {
 		return nil, err
@@ -432,20 +418,13 @@ func (s *TranslationService) rehydrate(jobID string) (*JobHandle, error) {
 	//    避免升级前创建的任务因旧上限过紧而一恢复就耗尽；自定义值不动。
 	chunks := manifest.Counts.Chunks
 	legacyAuto := saturatingAdd32(32, saturatingMul32(16, chunks))
-	limit := manifest.Attempts.Limit
 	if settings.TranslationCallBudget == 0 && manifest.Attempts.Limit == legacyAuto {
-		limit = agent.AutoCallBudget(chunks)
+		manifest.Attempts.Limit = agent.AutoCallBudget(chunks)
+		if err := store.UpdateManifest(func(m *agent.Manifest) { m.Attempts.Limit = manifest.Attempts.Limit }); err != nil {
+			return nil, err
+		}
 	}
-	if limit != manifest.Attempts.Limit {
-		_ = store.UpdateManifest(func(m *agent.Manifest) { m.Attempts.Limit = limit })
-	}
-	budget := agent.NewBudgetTracker(limit)
-	for range manifest.Attempts.ModelCalls {
-		budget.TryConsumeCall()
-	}
-	if manifest.Attempts.ManualExtra > 0 {
-		budget.AddManual(manifest.Attempts.ManualExtra, "restart_resume")
-	}
+	budget := agent.RestoreBudgetTracker(manifest.Attempts)
 
 	emitter := agent.NewJobEmitter(s.sinkRef(), scope)
 	confirmBeforeStart := settings.TranslationConfirmBeforeStart && manifest.ConstraintVersion == 0
@@ -842,17 +821,3 @@ func saturatingUint32(value int) uint32 {
 	}
 	return uint32(value)
 }
-
-// appendUnique 追加不在列表中的字符串（保持首次出现顺序）。
-func appendUnique(values []string, value string) []string {
-	for _, existing := range values {
-		if existing == value {
-			return values
-		}
-	}
-	return append(values, value)
-}
-
-// 编译期断言：控制方法依赖的字段名（重命名即编译失败）。
-var _ = sync.Mutex{}
-var _ = unicode.IsControl

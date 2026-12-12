@@ -5,9 +5,12 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -116,6 +119,14 @@ func nextDataHTML(stateJSON string) string {
 }
 
 func TestParseNextDataToken(t *testing.T) {
+	for _, value := range []string{"x", "a0123456", "unit-test-42"} {
+		state := `{"api":{"token":"` + value + `"},"ads":{}}`
+		for _, raw := range []string{state, strconv.Quote(state)} {
+			if got, ok := ParseNextDataToken(nextDataHTML(raw)); !ok || got != value {
+				t.Fatal("对象和字符串包装态的解析结果应一致")
+			}
+		}
+	}
 	if token, ok := ParseNextDataToken(nextDataHTML(`{"api":{"token":"abc123def"}}`)); !ok || token != "abc123def" {
 		t.Errorf("token = %q,%v", token, ok)
 	}
@@ -186,30 +197,33 @@ func TestIsPixivCookieDomain(t *testing.T) {
 
 func TestSessionCacheUIDAndInvalidate(t *testing.T) {
 	fastTiming(t)
-	var hits atomic.Int32
-	rt := roundTripFunc(func(*http.Request) (*http.Response, error) {
-		hits.Add(1)
-		return jsonResponse(200, `{"error":false,"token":"t","userData":{"id":"7"}}`), nil
+	synctest.Test(t, func(t *testing.T) {
+		for _, ttl := range []time.Duration{-1, 0, time.Second, time.Hour} {
+			var hits atomic.Int32
+			rt := roundTripFunc(func(*http.Request) (*http.Response, error) {
+				hits.Add(1)
+				return jsonResponse(200, `{"error":false,"token":"t","userData":{"id":"7"}}`), nil
+			})
+			c := newTestClient(t, rt, nil)
+			cache := NewSessionCache(ttl)
+			read := func(want int32) {
+				t.Helper()
+				uid, err := cache.SelfUID(t.Context(), c)
+				if err != nil || uid != 7 || hits.Load() != want {
+					t.Fatalf("TTL %v，期望 %d 次探测，实际 %d，uid %d，%v", ttl, want, hits.Load(), uid, err)
+				}
+			}
+			read(1)
+			if ttl > 0 {
+				time.Sleep(ttl - time.Nanosecond)
+				read(1)
+				time.Sleep(time.Nanosecond)
+			}
+			read(2)
+			cache.Invalidate()
+			read(3)
+		}
 	})
-	c := newTestClient(t, rt, nil)
-	cache := NewSessionCache(50 * time.Millisecond)
-	ctx := context.Background()
-
-	uid, err := cache.SelfUID(ctx, c)
-	if err != nil || uid != 7 {
-		t.Fatalf("SelfUID = %d,%v", uid, err)
-	}
-	if _, err := cache.SelfUID(ctx, c); err != nil || hits.Load() != 1 {
-		t.Fatalf("缓存未命中: hits=%d err=%v", hits.Load(), err)
-	}
-	time.Sleep(60 * time.Millisecond)
-	if _, err := cache.SelfUID(ctx, c); err != nil || hits.Load() != 2 {
-		t.Fatalf("TTL 过期后应重新探测: hits=%d err=%v", hits.Load(), err)
-	}
-	cache.Invalidate()
-	if _, err := cache.SelfUID(ctx, c); err != nil || hits.Load() != 3 {
-		t.Fatalf("Invalidate 后应重新探测: hits=%d err=%v", hits.Load(), err)
-	}
 }
 
 func TestSessionCacheClassifiesProbeErrors(t *testing.T) {
@@ -268,3 +282,101 @@ func (b *stringBody) Read(p []byte) (int, error) {
 	return n, nil
 }
 func (b *stringBody) Close() error { return nil }
+
+// 同一个缓存实例服务于多个 API 实例。旧请求晚于失效和新读取完成，不能覆盖新结果。
+func TestSessionCacheLateResponse(t *testing.T) {
+	fastTiming(t)
+	for _, web := range []bool{false, true} {
+		for _, resets := range []int{1, 2, 5} {
+			cache := NewSessionCache(time.Hour)
+			started, release := make(chan struct{}), make(chan struct{})
+			var hits atomic.Int32
+			client := newTestClient(t, roundTripFunc(func(*http.Request) (*http.Response, error) {
+				n := hits.Add(1)
+				if n == 1 {
+					close(started)
+					<-release
+				}
+				id := strconv.Itoa(int(n))
+				if web {
+					return jsonResponse(200, nextDataHTML(`{"api":{"token":"`+id+`"}}`)), nil
+				}
+				return jsonResponse(200, `{"error":false,"token":"stub","userData":{"id":"`+id+`"}}`), nil
+			}), nil)
+			read := func() (int64, error) {
+				if !web {
+					return cache.SelfUID(t.Context(), client)
+				}
+				value, err := cache.WebContext(t.Context(), client)
+				if err != nil {
+					return 0, err
+				}
+				return strconv.ParseInt(value.CSRFToken, 10, 64)
+			}
+			done := make(chan error, 1)
+			go func() { _, err := read(); done <- err }()
+			<-started
+			for range resets {
+				cache.Invalidate()
+			}
+			fresh, err := read()
+			close(release)
+			if e := <-done; e != nil {
+				t.Fatal(e)
+			}
+			if err != nil || fresh != 2 {
+				t.Fatal("失效后没有独立刷新会话")
+			}
+			if again, e := read(); e != nil || again != fresh || hits.Load() != 2 {
+				t.Errorf("web=%t，失效 %d 次后旧响应覆盖新会话", web, resets)
+			}
+		}
+	}
+}
+
+func TestSessionCacheSharesOnlyCurrentIdentity(t *testing.T) {
+	fastTiming(t)
+	for _, workers := range []int{1, 2, 8, 32} {
+		synctest.Test(t, func(t *testing.T) {
+			var hits atomic.Int32
+			cache := NewSessionCache(time.Minute)
+			for _, identity := range []string{"1", "2", "1"} {
+				want := hits.Load() + 1
+				body := `{"error":false,"token":"stub","userData":{"id":"` + identity + `"}}`
+				transport := roundTripFunc(func(*http.Request) (*http.Response, error) {
+					hits.Add(1)
+					return jsonResponse(200, body), nil
+				})
+				var group sync.WaitGroup
+				for range workers {
+					client := newTestClient(t, transport, map[string]string{"synthetic": identity})
+					group.Go(func() {
+						uid, err := cache.SelfUID(t.Context(), client)
+						if err != nil || strconv.FormatInt(uid, 10) != identity {
+							t.Error("身份切换后命中了旧缓存")
+						}
+					})
+				}
+				group.Wait()
+				if hits.Load() != want {
+					t.Fatalf("%d 个并发访问应当只发出一次同会话请求", workers)
+				}
+			}
+		})
+	}
+}
+
+func TestSessionCacheReturnsIndependentContext(t *testing.T) {
+	fastTiming(t)
+	cache := NewSessionCache(time.Minute)
+	body := nextDataHTML(`{"api":{"token":"stub"},"test":{"ab":{"recaptcha_follow_user":true}}}`)
+	c := newTestClient(t, roundTripFunc(func(*http.Request) (*http.Response, error) { return jsonResponse(200, body), nil }), nil)
+	for range 3 {
+		web, err := cache.WebContext(t.Context(), c)
+		flag := web.Recaptcha.FollowRequiresToken
+		if err != nil || flag == nil || !*flag {
+			t.Fatal("调用方改写了缓存中的可选字段")
+		}
+		*flag = false
+	}
+}

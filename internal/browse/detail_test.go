@@ -134,39 +134,29 @@ func TestParseDetailSeriesRequiresPositiveID(t *testing.T) {
 }
 
 func TestParseDetailSeriesOrderUsesOrderField(t *testing.T) {
-	nav := `{"seriesId":55,"title":"系列","order":5}`
 	for name, parse := range map[string]func(any) (BrowseWorkItem, *BrowseSeriesRef){
-		"illust": parseIllustDetail,
-		"novel":  parseNovelDetail,
+		"illust": parseIllustDetail, "novel": parseNovelDetail,
 	} {
-		_, series := parse(bwTestJSON(t, `{"seriesNavData":`+nav+`}`))
-		if series == nil || series.Order != 5 {
-			t.Fatalf("%s 取 order: %+v", name, series)
+		for _, id := range []string{"55", `"55"`} {
+			for _, legacy := range []struct {
+				key   string
+				order int64
+			}{{"", 1}, {`,"orderNumber":3`, 3}, {`,"orderNumber":"9"`, 9}} {
+				for _, current := range []struct {
+					key   string
+					order int64
+				}{
+					{"", legacy.order}, {`,"order":5`, 5}, {`,"order":7`, 7}, {`,"order":"18"`, 18},
+					{`,"order":null`, 1}, {`,"order":"x"`, 1},
+				} {
+					raw := `{"seriesNavData":{"seriesId":` + id + `,"title":"系列"` + legacy.key + current.key + `}}`
+					_, got := parse(bwTestJSON(t, raw))
+					if got == nil || got.ID != 55 || got.Order != current.order || got.Title != "系列" {
+						t.Errorf("%s %s，话序应为 %d，实际 %+v", name, raw, current.order, got)
+					}
+				}
+			}
 		}
-	}
-	for name, parse := range map[string]func(any) (BrowseWorkItem, *BrowseSeriesRef){
-		"illust": parseIllustDetail,
-		"novel":  parseNovelDetail,
-	} {
-		_, series := parse(bwTestJSON(t, `{"seriesNavData":{"seriesId":55,"title":"系列","order":"18"}}`))
-		if series == nil || series.Order != 18 {
-			t.Fatalf("%s 数字串 order: %+v", name, series)
-		}
-	}
-	// order 优先于 orderNumber。
-	if _, series := parseIllustDetail(bwTestJSON(t, `{"seriesNavData":{"seriesId":55,"order":7,"orderNumber":2}}`)); series == nil || series.Order != 7 {
-		t.Fatalf("order 应优先: %+v", series)
-	}
-	// 仅旧名兜底。
-	if _, series := parseIllustDetail(bwTestJSON(t, `{"seriesNavData":{"seriesId":55,"orderNumber":3}}`)); series == nil || series.Order != 3 {
-		t.Fatalf("orderNumber 兜底: %+v", series)
-	}
-	// 缺话序 → 1；order 键存在但不可解析 → 1（不回退 orderNumber）。
-	if _, series := parseIllustDetail(bwTestJSON(t, `{"seriesNavData":{"seriesId":55}}`)); series == nil || series.Order != 1 {
-		t.Fatalf("缺序回退 1: %+v", series)
-	}
-	if _, series := parseIllustDetail(bwTestJSON(t, `{"seriesNavData":{"seriesId":55,"order":"x","orderNumber":9}}`)); series == nil || series.Order != 1 {
-		t.Fatalf("order 不可解析应回退 1 而非 orderNumber: %+v", series)
 	}
 }
 

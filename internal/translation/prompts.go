@@ -13,6 +13,7 @@ import (
 
 	"github.com/gbandszxc/pyxidanthera/internal/agent"
 	"github.com/gbandszxc/pyxidanthera/internal/config"
+	"github.com/gbandszxc/pyxidanthera/internal/textutil"
 )
 
 // awaitingNotificationTexts 返回「术语与风格待确认」的系统通知文案（跟随界面
@@ -30,7 +31,7 @@ func awaitingNotificationTexts(language string, novelTitle *string, novelID int6
 	if novelTitle != nil && strings.TrimSpace(*novelTitle) != "" {
 		raw = *novelTitle
 	}
-	title := string([]rune(raw)[:min(len([]rune(raw)), 80)])
+	title := textutil.Head(raw, 80)
 	switch language {
 	case "en-US":
 		return "Terminology and style need confirmation",
@@ -84,12 +85,8 @@ func turnLimitExhaustedMessage(maxTurns, continuations uint32) string {
 // continuationNudge 生成续跑指令：一轮正常结束但完成校验未通过、或可重试的
 // 模型请求失败后注入。待办清单直接取自磁盘产物，与 job_status 的待办字段一致；
 // emptyTurn 表示上一轮完全没有发起工具调用，需要更强的格式要求。
-func continuationNudge(ctx *JobContext, reason string, emptyTurn bool) string {
-	pending := pendingState(ctx)
-	phase := agent.PhasePrepareSource.String()
-	if manifest, err := ctx.readManifest(); err == nil && manifest != nil {
-		phase = manifest.Phase.String()
-	}
+func (pending PendingState) continuationNudge(ctx *JobContext, reason string, emptyTurn bool) string {
+	phase := pending.phase.String()
 	lines := []string{
 		fmt.Sprintf("续跑指令（运行层生成，优先于此前所有说明）：任务停在「%s」阶段，%s。", phase, reason),
 		"只输出计划、总结或扫描/译文正文都不算完成，本轮回复必须包含工具调用；下面的待办清单直接取自磁盘产物，与 job_status 的待办字段一致。",
@@ -153,29 +150,16 @@ func continuationNudge(ctx *JobContext, reason string, emptyTurn bool) string {
 
 // mainPrompt 是主 Agent 的用户提示：只含 Job 摘要（页 / 块计数、语言、阶段、
 // 产物摘要），不携带原文或译文。
-func mainPrompt(ctx *JobContext) string {
+func mainPrompt(ctx *JobContext, pending PendingState, counts agent.JobCounts) string {
 	var manifest *agent.Manifest
 	if read, err := ctx.readManifest(); err == nil && read != nil {
 		manifest = read
 	} else {
 		manifest = agent.NewManifest(ctx.scope)
 	}
-	artifacts := ctx.artifacts()
-	chunks, _ := artifacts.ListChunks()
-	drafts := 0
-	reviews := 0
-	for _, chunkID := range chunks {
-		if _, found, err := artifacts.ReadDraft(chunkID); err == nil && found {
-			drafts++
-		}
-		if _, found, err := artifacts.ReadReview(chunkID); err == nil && found {
-			reviews++
-		}
-	}
-	constraints, hasConstraints, _ := artifacts.ReadConstraints()
 	constraintText := "尚未冻结"
-	if hasConstraints && constraints.Frozen {
-		constraintText = fmt.Sprintf("已冻结版本 %d（%d 条术语）", constraints.Version, len(constraints.Terms))
+	if pending.ConstraintsFrozen {
+		constraintText = fmt.Sprintf("已冻结版本 %d（%d 条术语）", pending.constraintVersion, counts.Terms)
 	}
 	resumed := false
 	switch manifest.State {
@@ -186,7 +170,7 @@ func mainPrompt(ctx *JobContext) string {
 	if resumed {
 		resumedLine = "本次为恢复运行：已完成且有效的块不会重复请求。"
 	}
-	total := len(chunks)
+	total := len(pending.ChunkIDs)
 	return fmt.Sprintf(
 		"任务：整篇小说翻译（%d 页 · %d 块）\n"+
 			"目标语言：%s（%s）\n"+
@@ -202,8 +186,8 @@ func mainPrompt(ctx *JobContext) string {
 		ctx.targetLanguageName,
 		manifest.Phase.String(),
 		constraintText,
-		drafts, total,
-		reviews, total,
+		counts.Translated, total,
+		counts.Reviewed, total,
 		total,
 		resumedLine,
 	)
@@ -255,9 +239,3 @@ func settingsSnapshotJSON(settings *config.Settings, target string, model ModelC
 	}
 	return jsontext.Value(encoded)
 }
-
-// 编译期断言：续跑提示必须引用工具契约里的真实工具名（改名即编译失败）。
-var (
-	_ = strings.Contains(CoordinatorToolContract, "dispatch_translation")
-	_ = strings.Contains(CoordinatorToolContract, "revise_draft")
-)

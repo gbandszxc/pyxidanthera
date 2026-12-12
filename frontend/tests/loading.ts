@@ -45,6 +45,15 @@ async function run() {
   useAuthStore(pinia).userId = userId;
   useAuthStore(pinia).isLoggedIn = true;
   useSettingsStore(pinia).settings.thumb_quality_grid = "medium";
+  for (const page_count of [1, 2, 100]) {
+    for (const x_restrict of [0, 1, 2]) {
+      const card = mount(WorkCard, { item: { ...item, page_count, x_restrict } });
+      const badges = [...card.el.querySelectorAll(".badges .badge")].map(el => el.textContent?.trim());
+      const expected = [page_count > 1 ? `${page_count}P` : "", ["", "R-18", "R-18G"][x_restrict]].filter(Boolean);
+      assert(badges.join() === expected.join(), "页数和分级徽标独立显示，互不覆盖");
+      card.dispose();
+    }
+  }
   saveHomeCache(userId, [item]);
   assert(readHomeCache(userId)[0]?.title === item.title, "同账号恢复缓存");
   assert(!readHomeCache(userId + "-other").length && !readHomeCache("").length, "其他账号与未登录不读缓存");

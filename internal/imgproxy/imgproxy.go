@@ -32,6 +32,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/gbandszxc/pyxidanthera/internal/atomicfile"
 	"github.com/gbandszxc/pyxidanthera/internal/config"
 	"github.com/gbandszxc/pyxidanthera/internal/pixiv"
 )
@@ -333,27 +334,7 @@ func (p *ImageProxy) tryAcquirePending() bool {
 
 // writeCacheFile 先写同目录临时文件再 rename，避免读到半张图片。
 func writeCacheFile(path string, data []byte) error {
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(dir, ".img-*.tmp")
-	if err != nil {
-		return err
-	}
-	tmpPath := tmp.Name()
-	_, werr := tmp.Write(data)
-	cerr := tmp.Close()
-	if werr == nil {
-		werr = cerr
-	}
-	if werr == nil {
-		werr = os.Rename(tmpPath, path)
-	}
-	if werr != nil {
-		_ = os.Remove(tmpPath)
-	}
-	return werr
+	return atomicfile.Write(path, data, atomicfile.Options{Pattern: ".img-*.tmp", CreateDir: true})
 }
 
 // maskURL 去掉查询串与片段，日志里不得出现可能带签名的 CDN 参数。

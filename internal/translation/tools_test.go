@@ -49,6 +49,24 @@ func TestCoordinatorContractNamesEveryDocumentedTool(t *testing.T) {
 	}
 }
 
+// 错误作用域必须在读取产物之前被拒绝，空上下文也应能返回参数错误。
+func TestBoundSubmissionScopes(t *testing.T) {
+	for _, id := range []string{"c0001", "c0099", "c10000"} {
+		for _, tool := range []agent.Tool{submitScanToolLocked(nil, id), submitTranslationTool(nil, id), submitReviewTool(nil, id)} {
+			for _, other := range []string{"c0002", " " + id, id + " ", "C0001", "x", ""} {
+				_, err := toolRun(t, tool, map[string]any{"chunk_id": other})
+				want := "out_of_scope"
+				if other == "" {
+					want = "invalid_args"
+				}
+				if code := toolErrorCode(t, err); code != want {
+					t.Errorf("%s 请求 %q，实际 %s", tool.Name, other, code)
+				}
+			}
+		}
+	}
+}
+
 // TestToolErrorPayloadsAreStructuredAndSideEffectFree 迁移自 Rust
 // `tool_error_payloads_are_structured_and_side_effect_free`。
 func TestToolErrorPayloadsAreStructuredAndSideEffectFree(t *testing.T) {

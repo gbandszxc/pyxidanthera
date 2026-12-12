@@ -4,8 +4,10 @@ package translation
 import (
 	"context"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/gbandszxc/pyxidanthera/internal/agent"
+	"github.com/gbandszxc/pyxidanthera/internal/textutil"
 	"github.com/gbandszxc/pyxidanthera/internal/translate"
 )
 
@@ -77,7 +79,6 @@ func submitScanTool(ctx *JobContext) agent.Tool {
 // submitScanToolLocked 构造扫描子 Agent 的 `submit_scan`：`chunk_id` 锁定为本次
 // 派发的块，越界提交在产生副作用之前拒绝。
 func submitScanToolLocked(ctx *JobContext, chunkID string) agent.Tool {
-	bound := chunkID
 	return agent.Tool{
 		Name: "submit_scan",
 		Description: "提交本块扫描结果（术语、风格、说明与置信度）；同块重复提交为幂等替换。" +
@@ -85,26 +86,18 @@ func submitScanToolLocked(ctx *JobContext, chunkID string) agent.Tool {
 			"日译任务的锁定译名不得为假名原文；风格不得要求保留拟声词/假名。",
 		Parameters: scanToolParameters(),
 		Run: func(_ context.Context, raw string) (string, error) {
-			args, err := decodeArgs(raw)
+			args, err := boundArgs(raw, chunkID)
 			if err != nil {
 				return "", err
 			}
-			requested, err := argStr(args, "chunk_id")
-			if err != nil {
-				return "", err
-			}
-			if requested != bound {
-				return "", toolErrorWith("out_of_scope", "只能提交本次派发的分块",
-					map[string]any{"expected": bound, "actual": requested})
-			}
-			return submitScanImpl(ctx, requested, args)
+			return submitScanImpl(ctx, chunkID, args)
 		},
 	}
 }
 
 // submitScanImpl 是扫描提交的共享实现：校验、策略审计、落盘、打版。
 func submitScanImpl(ctx *JobContext, chunkID string, args map[string]any) (string, error) {
-	chunk, found, err := readChunk(ctx, chunkID)
+	chunk, found, err := ctx.artifacts.ReadChunk(chunkID)
 	if err != nil {
 		return "", toolError("invalid_chunk", err.Error())
 	}
@@ -152,14 +145,12 @@ func submitScanImpl(ctx *JobContext, chunkID string, args map[string]any) (strin
 		ChunkID:    chunk.ID,
 		Terms:      prepared,
 		Style:      style,
-		Notes:      truncateRunes(notes, 4_000),
+		Notes:      textutil.Head(notes, 4_000),
 		Confidence: confidence,
 	}
-	if err := writeScan(ctx, &note); err != nil {
+	if err := writeStamped(ctx, "scan", chunkID, phaseVersions(ctx).PrepareConstraints, ctx.artifacts.WriteScan, &note); err != nil {
 		return "", storageError(err)
 	}
-	versions := phaseVersions(ctx)
-	stamp(ctx, "scan", chunkID, versions.PrepareConstraints)
 	_ = ctx.touchCheckpoint(agent.PhasePrepareConstraints)
 	_ = ctx.refreshCounts()
 	return toolResult(map[string]any{
@@ -194,7 +185,7 @@ func prepareScanTerms(terms []scanTermArg) ([]translate.AgentTerm, error) {
 			return nil, toolErrorWith("empty_translation", "术语缺少锁定译名",
 				map[string]any{"source_term": source})
 		}
-		if len([]rune(term.TermType)) > 64 || len([]rune(term.Notes)) > 1_000 {
+		if utf8.RuneCountInString(term.TermType) > 64 || utf8.RuneCountInString(term.Notes) > 1_000 {
 			return nil, toolError("invalid_args", "术语字段超长")
 		}
 		termType := strings.TrimSpace(term.TermType)
@@ -238,7 +229,7 @@ func scanStyle(args map[string]any) (string, error) {
 		}
 		style = trimmed
 	case map[string]any:
-		encoded, err := marshalToolJSON(typed)
+		encoded, err := marshalCompact(typed)
 		if err != nil {
 			return "", toolError("invalid_args", "style 结构无效："+err.Error())
 		}
@@ -246,7 +237,7 @@ func scanStyle(args map[string]any) (string, error) {
 	default:
 		return "", toolError("invalid_args", "缺少参数 style")
 	}
-	if len([]rune(style)) > 4_000 {
+	if utf8.RuneCountInString(style) > 4_000 {
 		return "", toolError("invalid_args", "style 超过 4000 字符")
 	}
 	return style, nil

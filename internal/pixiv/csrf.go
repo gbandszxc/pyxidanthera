@@ -2,6 +2,7 @@ package pixiv
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"io"
 	"log/slog"
@@ -319,32 +320,85 @@ func FetchWebSessionContext(ctx context.Context, client *Client) (WebSessionCont
 type SessionCache struct {
 	mu  sync.Mutex
 	ttl time.Duration
-	now func() time.Time
-
-	uid    int64
-	uidAt  time.Time
-	hasUID bool
-
-	web    WebSessionContext
-	webAt  time.Time
-	hasWeb bool
+	uid *sessionEntry[int64]
+	web *sessionEntry[WebSessionContext]
 }
 
-// NewSessionCache 构造缓存；ttl <= 0 表示禁用缓存（每次重新探测）。
+// 同一来源和登录态只共享一个在途探测。摘要只留在内存，不记录或持久化。
+type sessionEntry[T any] struct {
+	origin  string
+	key     [sha256.Size]byte
+	ready   chan struct{}
+	cancel  context.CancelFunc
+	waiters int
+	until   time.Time
+	value   T
+	err     error
+}
+
 func NewSessionCache(ttl time.Duration) *SessionCache {
-	return &SessionCache{ttl: ttl, now: time.Now}
+	return &SessionCache{ttl: ttl}
 }
 
-// SelfUID 返回当前登录用户 uid：缓存命中直接用，否则 GET /ajax/user/self。
-func (s *SessionCache) SelfUID(ctx context.Context, client *Client) (int64, error) {
-	s.mu.Lock()
-	if s.hasUID && s.ttl > 0 && s.clock().Sub(s.uidAt) < s.ttl {
-		uid := s.uid
-		s.mu.Unlock()
-		return uid, nil
+func sessionRead[T any](ctx context.Context, s *SessionCache, c *Client, slot **sessionEntry[T], fetch func(context.Context, *Client) (T, error)) (T, error) {
+	var zero T
+	if err := ctx.Err(); err != nil {
+		return zero, err
 	}
+	if s.ttl <= 0 {
+		return fetch(ctx, c)
+	}
+	key := sha256.Sum256([]byte(c.cookieHeader))
+	s.mu.Lock()
+	entry := *slot
+	if entry == nil || entry.origin != c.baseURL || entry.key != key || (!entry.until.IsZero() && !time.Now().Before(entry.until)) {
+		// 每位调用者独立等待，最后一位取消时才中断底层请求。
+		request, cancel := context.WithCancel(context.WithoutCancel(ctx))
+		entry = &sessionEntry[T]{origin: c.baseURL, key: key, ready: make(chan struct{}), cancel: cancel}
+		*slot = entry
+		go func() {
+			defer cancel()
+			value, err := fetch(request, c)
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			// 只完成自己持有的条目。失效后即使旧请求更晚返回，也不能覆盖新条目。
+			entry.value, entry.err = value, err
+			entry.until = time.Now().Add(s.ttl)
+			entry.cancel = nil
+			if err != nil && *slot == entry {
+				*slot = nil
+			}
+			close(entry.ready)
+		}()
+	} else if entry.cancel == nil {
+		s.mu.Unlock()
+		return entry.value, nil
+	}
+	entry.waiters++
 	s.mu.Unlock()
+	select {
+	case <-entry.ready:
+		return entry.value, entry.err
+	case <-ctx.Done():
+		s.mu.Lock()
+		entry.waiters--
+		if entry.waiters == 0 && entry.cancel != nil {
+			if *slot == entry {
+				*slot = nil
+			}
+			entry.cancel()
+		}
+		s.mu.Unlock()
+		return zero, ctx.Err()
+	}
+}
 
+// SelfUID 返回当前登录用户 uid，缓存未命中时探测 /ajax/user/self。
+func (s *SessionCache) SelfUID(ctx context.Context, client *Client) (int64, error) {
+	return sessionRead(ctx, s, client, &s.uid, fetchSelfUID)
+}
+
+func fetchSelfUID(ctx context.Context, client *Client) (int64, error) {
 	body, err := client.GetJSON(ctx, SELFPath)
 	if err != nil {
 		return 0, err
@@ -352,7 +406,7 @@ func (s *SessionCache) SelfUID(ctx context.Context, client *Client) (int64, erro
 	probe, err := ParseSelfResponse(200, body)
 	if err != nil {
 		var pe *ProbeError
-		if isProbeError(err, &pe) && pe.Kind == ProbeInvalid {
+		if errors.As(err, &pe) && pe.Kind == ProbeInvalid {
 			return 0, ErrAuth
 		}
 		return 0, &PixivError{Kind: KindClient, Detail: err.Error()}
@@ -364,56 +418,22 @@ func (s *SessionCache) SelfUID(ctx context.Context, client *Client) (int64, erro
 	if err != nil {
 		return 0, &PixivError{Kind: KindClient, Detail: "自 uid 解析失败"}
 	}
-	s.mu.Lock()
-	s.uid = uid
-	s.uidAt = s.clock()
-	s.hasUID = true
-	s.mu.Unlock()
 	return uid, nil
 }
 
-// WebContext 返回主站会话上下文（csrf token + recaptcha 配置）。
+// WebContext 返回主站会话上下文的独立快照。
 func (s *SessionCache) WebContext(ctx context.Context, client *Client) (WebSessionContext, error) {
-	s.mu.Lock()
-	if s.hasWeb && s.ttl > 0 && s.clock().Sub(s.webAt) < s.ttl {
-		cached := s.web
-		s.mu.Unlock()
-		return cached, nil
+	web, err := sessionRead(ctx, s, client, &s.web, FetchWebSessionContext)
+	if flag := web.Recaptcha.FollowRequiresToken; flag != nil {
+		web.Recaptcha.FollowRequiresToken = new(*flag)
 	}
-	s.mu.Unlock()
-
-	web, err := FetchWebSessionContext(ctx, client)
-	if err != nil {
-		return WebSessionContext{}, err
-	}
-	s.mu.Lock()
-	s.web = web
-	s.webAt = s.clock()
-	s.hasWeb = true
-	s.mu.Unlock()
-	return web, nil
+	return web, err
 }
 
-// clock 返回当前时间；零值 SessionCache 也能使用。
-func (s *SessionCache) clock() time.Time {
-	if s.now != nil {
-		return s.now()
-	}
-	return time.Now()
-}
-
-// Invalidate 清空两个缓存（登录 / 切号 / 登出成功路径必须调用）。
+// Invalidate 让下次查询独立探测。已经在等待的调用者仍可收到对应会话的响应。
 func (s *SessionCache) Invalidate() {
 	s.mu.Lock()
-	s.hasUID = false
-	s.uid = 0
-	s.uidAt = time.Time{}
-	s.hasWeb = false
-	s.web = WebSessionContext{}
-	s.webAt = time.Time{}
+	s.uid = nil
+	s.web = nil
 	s.mu.Unlock()
-}
-
-func isProbeError(err error, target **ProbeError) bool {
-	return errors.As(err, target)
 }

@@ -8,6 +8,7 @@ package translation
 
 import (
 	"errors"
+	"maps"
 	"sync"
 
 	"github.com/gbandszxc/pyxidanthera/internal/agent"
@@ -51,10 +52,12 @@ type JobContext struct {
 	manifestMu sync.Mutex
 	// journal 是 `sessions/journal.jsonl` 的内存缓冲。
 	journal *journalBuffer
+	// phaseMu 串行化阶段版本的初始化与读改写。
+	phaseMu sync.Mutex
 	// planLock 串行化分块计划的读计划 → 派生 ID → 写计划组合操作。
 	planLock sync.Mutex
-	// planCache 是分块计划块 ID 缓存（按计划顺序）。
-	planCache *planCache
+	// cachedIDs 由 planLock 保护，nil 表示尚未读取计划。
+	cachedIDs []string
 	// usageMu 保护 usage。
 	usageMu sync.Mutex
 	// usage 是本 Job 跨多次运行的累计用量。
@@ -67,8 +70,8 @@ type JobContext struct {
 	refusedMu sync.Mutex
 	// refusedBlocked 是被内容政策拒绝的块（块 ID → 原因码）。
 	refusedBlocked map[string]string
-	// io 是产物访问器（持有同一个 Job 存储）。
-	io *StoreIo
+	// artifacts 仅持有本 Job 的 I/O，不跨调用缓存产物内容。
+	artifacts *translate.JobArtifacts
 }
 
 // newJobContext 组装 Job 上下文；所有共享可变状态在此初始化（零值不可用）。
@@ -92,12 +95,13 @@ func newJobContext(options jobContextOptions) *JobContext {
 		emitter:            options.Emitter,
 		control:            control,
 		confirmBeforeStart: options.ConfirmBeforeStart,
-		planCache:          &planCache{},
 		unknownBlocked:     make(map[string]struct{}),
 		refusedBlocked:     make(map[string]string),
 	}
 	if options.Store != nil {
-		ctx.io = NewStoreIo(options.Store)
+		ctx.artifacts = translate.NewJobArtifacts(NewStoreIo(options.Store))
+	} else {
+		ctx.artifacts = translate.NewJobArtifacts(translate.NewMemoryIO())
 	}
 	if options.JournalFromDisk {
 		ctx.journal = loadJournalBuffer(options.Store)
@@ -141,39 +145,13 @@ type jobContextOptions struct {
 	JournalFromDisk bool
 }
 
-// scopeRef 返回 Job 身份。
-func (c *JobContext) scopeRef() agent.JobScope { return c.scope }
-
-// artifacts 返回绑定到本 Job 存储的产物访问器。
-//
-// `translate.JobArtifacts` 只借用 IO，不做缓存；每次调用构造成本可忽略。
-func (c *JobContext) artifacts() *translate.JobArtifacts {
-	store, err := requireStore(c)
-	if err != nil {
-		return translate.NewJobArtifacts(translate.NewMemoryIO())
-	}
-	return translate.NewJobArtifacts(NewStoreIo(store))
-}
-
 // chunkConfig 由设置构造切块参数；与 Rust 一致只做下限保护（上限由设置校验
 // 负责，读取路径不再二次收敛，避免把手工编辑的越界值静默改小）。
 func (c *JobContext) chunkConfig() translate.ChunkConfig {
-	target := c.settings.TranslationAgentChunkTargetChars
-	if target < 1 {
-		target = 1
-	}
-	maxChars := c.settings.TranslationAgentChunkMaxChars
-	if maxChars < 1 {
-		maxChars = 1
-	}
-	contextChars := c.settings.TranslationAgentContextChars
-	if contextChars < 0 {
-		contextChars = 0
-	}
 	return translate.ChunkConfig{
-		TargetChars:  int(target),
-		MaxChars:     int(maxChars),
-		ContextChars: int(contextChars),
+		TargetChars:  int(max(1, c.settings.TranslationAgentChunkTargetChars)),
+		MaxChars:     int(max(1, c.settings.TranslationAgentChunkMaxChars)),
+		ContextChars: int(max(0, c.settings.TranslationAgentContextChars)),
 	}
 }
 
@@ -247,8 +225,8 @@ func (c *JobContext) isRefused(chunkID string) bool {
 // `manifest.refused_chunks`。落盘失败只影响重启后的还原，内存标记仍然生效。
 func (c *JobContext) blockRefused(chunkID, reason string) {
 	c.refusedMu.Lock()
+	defer c.refusedMu.Unlock()
 	c.refusedBlocked[chunkID] = reason
-	c.refusedMu.Unlock()
 	_ = c.updateManifest(func(manifest *agent.Manifest) {
 		if manifest.RefusedChunks == nil {
 			manifest.RefusedChunks = map[string]string{}
@@ -261,33 +239,38 @@ func (c *JobContext) blockRefused(chunkID, reason string) {
 func (c *JobContext) refusedMap() map[string]string {
 	c.refusedMu.Lock()
 	defer c.refusedMu.Unlock()
-	clone := make(map[string]string, len(c.refusedBlocked))
-	for chunkID, reason := range c.refusedBlocked {
-		clone[chunkID] = reason
-	}
-	return clone
+	return maps.Clone(c.refusedBlocked)
 }
 
 // restoreRefused 从磁盘清单还原被拒块镜像（恢复路径调用）。
 func (c *JobContext) restoreRefused(refused map[string]string) {
 	c.refusedMu.Lock()
 	defer c.refusedMu.Unlock()
-	restored := make(map[string]string, len(refused))
-	for chunkID, reason := range refused {
-		restored[chunkID] = reason
-	}
-	c.refusedBlocked = restored
+	clear(c.refusedBlocked)
+	maps.Copy(c.refusedBlocked, refused)
 }
 
-// unblockRefused 解除拒绝标记（用户显式跳过该块，移入 skipped_chunks 由调用方
-// 落盘）。
-func (c *JobContext) unblockRefused(chunkID string) {
+// skipRefused 在一次清单提交中将整批拒绝标记移入跳过集合。失败不改内存，允许原样重试。
+func (c *JobContext) skipRefused(ids []string) error {
 	c.refusedMu.Lock()
-	delete(c.refusedBlocked, chunkID)
-	c.refusedMu.Unlock()
-	_ = c.updateManifest(func(manifest *agent.Manifest) {
-		delete(manifest.RefusedChunks, chunkID)
-	})
+	defer c.refusedMu.Unlock()
+	for _, id := range ids {
+		if _, refused := c.refusedBlocked[id]; !refused {
+			return errors.New("该块不在被拒清单中，不能跳过")
+		}
+	}
+	if err := c.updateManifest(func(m *agent.Manifest) {
+		m.SkippedChunks = append(m.SkippedChunks, ids...)
+		for _, id := range ids {
+			delete(m.RefusedChunks, id)
+		}
+	}); err != nil {
+		return err
+	}
+	for _, id := range ids {
+		delete(c.refusedBlocked, id)
+	}
+	return nil
 }
 
 // runSink 返回运行层（主会话与子任务）的事件出口：统一归一化为预览，不推进
@@ -314,7 +297,13 @@ func (c *JobContext) readManifest() (*agent.Manifest, error) {
 func (c *JobContext) updateManifest(update func(*agent.Manifest)) error {
 	c.manifestMu.Lock()
 	defer c.manifestMu.Unlock()
-	return c.store.UpdateManifest(update)
+	return c.store.UpdateManifest(func(m *agent.Manifest) {
+		update(m)
+		// 主、子 Agent 共用计数。写入时取最新值，避免早先的快照回退调用次数。
+		if c.budget != nil {
+			m.Attempts.ModelCalls = max(m.Attempts.ModelCalls, c.budget.Snapshot().Used)
+		}
+	})
 }
 
 // touchCheckpoint 更新 manifest 阶段并写检查点。
@@ -373,11 +362,6 @@ func (c *JobContext) refreshCounts() agent.JobCounts {
 		c.emitter.Emit(agent.WorkEvent(c.scope, agent.JobStateRunning, phase, counts, nil, usage, "progress"))
 	}
 	return counts
-}
-
-// planIDs 返回计划块 ID（缓存优先，未命中读盘回填）。
-func (c *JobContext) planIDs() ([]string, error) {
-	return planIDsCached(c)
 }
 
 // errJobContextUnavailable 是上下文缺少必要依赖时的统一错误。

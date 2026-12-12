@@ -321,29 +321,22 @@ func parseCookies(payload string) (map[string]string, error) {
 
 // chunkPayload 按字节上限切分，不拆 Unicode 字符（非 BMP 字符按完整码点计）。
 func chunkPayload(payload string, limit int) []string {
-	var parts []string
-	var current strings.Builder
-	count := 0
-	for _, r := range payload {
-		size := utf8.RuneLen(r)
-		if size < 0 {
-			size = len(string(r))
-		}
-		if count+size > limit && current.Len() > 0 {
-			parts = append(parts, current.String())
-			current.Reset()
-			count = 0
-		}
-		current.WriteRune(r)
-		count += size
-		if count == limit {
-			parts = append(parts, current.String())
-			current.Reset()
-			count = 0
-		}
+	if payload == "" {
+		return nil
 	}
-	if current.Len() > 0 {
-		parts = append(parts, current.String())
+	// 输入是已序列化的 UTF-8 JSON。每次只需在字节上限处向前找码点起点。
+	limit = max(1, limit)
+	parts := make([]string, 0, 1+(len(payload)-1)/limit)
+	for len(payload) > 0 {
+		end := min(limit, len(payload))
+		for end < len(payload) && end > 0 && !utf8.RuneStart(payload[end]) {
+			end--
+		}
+		if end == 0 { // 仅在调用方给出的上限小于一个码点时发生。
+			_, end = utf8.DecodeRuneInString(payload)
+		}
+		parts = append(parts, payload[:end])
+		payload = payload[end:]
 	}
 	return parts
 }

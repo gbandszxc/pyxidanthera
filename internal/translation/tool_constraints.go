@@ -9,6 +9,28 @@ import (
 	"github.com/gbandszxc/pyxidanthera/internal/translate"
 )
 
+// 旧任务的初始冻结文件没有阶段戳。重置扫描后旧值只用于合并译名，
+// 重新冻结才能解锁派发，避免旧 Frozen 标记同时阻止重扫和允许翻译。
+func frozenInPhase(ctx *JobContext, constraints translate.Constraints, version uint64) bool {
+	return constraints.Frozen && (version == 1 || stamped(ctx, "constraints", "frozen", version))
+}
+
+// activeConstraints 供模型读取和工具预算估算共用，旧术语只在重新冻结时参与冲突合并。
+func activeConstraints(ctx *JobContext) *translate.Constraints {
+	c, found, err := ctx.artifacts.ReadConstraints()
+	if err != nil || !found || !frozenInPhase(ctx, c, phaseVersions(ctx).PrepareConstraints) {
+		return nil
+	}
+	return &c
+}
+
+func writeFrozen(ctx *JobContext, constraints *translate.Constraints, version uint64) error {
+	if version == 1 {
+		return ctx.artifacts.WriteConstraints(constraints)
+	}
+	return writeStamped(ctx, "constraints", "frozen", version, ctx.artifacts.WriteConstraints, constraints)
+}
+
 // freezeConstraintsTool 构造 `freeze_constraints`：汇总全部块的扫描结果并冻结
 // 术语与风格，生成新的约束版本。
 func freezeConstraintsTool(ctx *JobContext) agent.Tool {
@@ -38,7 +60,7 @@ func freezeConstraintsImpl(ctx *JobContext) (string, error) {
 	scans := make([]translate.ScanNote, 0, len(chunks))
 	missing := make([]string, 0)
 	for _, chunk := range chunks {
-		scan, found, err := readScan(ctx, chunk.ID)
+		scan, found, err := ctx.artifacts.ReadScan(chunk.ID)
 		if err != nil {
 			return "", storageError(err)
 		}
@@ -53,7 +75,7 @@ func freezeConstraintsImpl(ctx *JobContext) (string, error) {
 			map[string]any{"missing": missing})
 	}
 
-	previous, hasPrevious, err := readConstraints(ctx)
+	previous, hasPrevious, err := ctx.artifacts.ReadConstraints()
 	if err != nil {
 		return "", storageError(err)
 	}
@@ -108,9 +130,9 @@ func freezeConstraintsImpl(ctx *JobContext) (string, error) {
 			map[string]any{"conflicts": policyConflicts})
 	}
 
-	version := uint64(1)
-	if hasPrevious {
-		version = previous.Version + 1
+	version, err := nextArtifactVersion(previous.Version)
+	if err != nil {
+		return "", storageError(err)
 	}
 	constraints := translate.Constraints{
 		Version:   version,
@@ -119,7 +141,7 @@ func freezeConstraintsImpl(ctx *JobContext) (string, error) {
 		Conflicts: conflicts,
 		Frozen:    true,
 	}
-	if err := writeConstraints(ctx, &constraints); err != nil {
+	if err := writeFrozen(ctx, &constraints, versions.PrepareConstraints); err != nil {
 		return "", storageError(err)
 	}
 	_ = ctx.touchCheckpoint(agent.PhasePrepareConstraints)

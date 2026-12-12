@@ -16,7 +16,7 @@ package translate
 
 import (
 	"regexp"
-	"sort"
+	"slices"
 	"strings"
 )
 
@@ -218,14 +218,7 @@ func PublishStatusWithPolicy(chunks []Chunk, drafts []Draft, reviews []Review, g
 		return PublishStatusNeedsAttention
 	}
 
-	draftByChunk := make(map[string]*Draft, len(drafts))
-	for index := range drafts {
-		draftByChunk[drafts[index].ChunkID] = &drafts[index]
-	}
-	reviewByChunk := make(map[string]*Review, len(reviews))
-	for index := range reviews {
-		reviewByChunk[reviews[index].ChunkID] = &reviews[index]
-	}
+	draftByChunk, reviewByChunk := indexDrafts(drafts), indexReviews(reviews)
 
 	complete := true
 	for index := range chunks {
@@ -251,18 +244,10 @@ func PublishStatusWithPolicy(chunks []Chunk, drafts []Draft, reviews []Review, g
 			complete = false
 			continue
 		}
-		switch review.Verdict {
-		case ReviewVerdictPass:
-			// 通过结论可以携带 minor 建议（展示 / 可选修订），只有 critical /
-			// major 阻断发布。submit_review 已在入口拒绝 pass + blocking，这里
-			// 再做一次确定性兜底（ADR 0038）。
-			if hasBlockingIssue(review.Issues) {
-				return PublishStatusNeedsAttention
-			}
-		case ReviewVerdictNeedsFix:
-			if hasBlockingIssue(review.Issues) {
-				return PublishStatusNeedsAttention
-			}
+		if hasBlockingIssue(review.Issues) {
+			return PublishStatusNeedsAttention
+		}
+		if review.Verdict != ReviewVerdictPass {
 			complete = false
 		}
 	}
@@ -308,78 +293,47 @@ func ReviewedPagesWithLanguage(chunks []Chunk, drafts []Draft, reviews []Review,
 // 一页就绪的条件：该页涉及的所有块都有 reviewed、非 needs_repair 的草稿，草稿
 // 通过结构校验，且有版本匹配、verdict=pass 且无阻断问题的审查。
 func ReviewedPagesWithPolicy(chunks []Chunk, drafts []Draft, reviews []Review, targetLanguage *string, exemptTerms []string) ReviewedPages {
-	draftByChunk := make(map[string]*Draft, len(drafts))
-	for index := range drafts {
-		draftByChunk[drafts[index].ChunkID] = &drafts[index]
-	}
-	reviewByChunk := make(map[string]*Review, len(reviews))
-	for index := range reviews {
-		reviewByChunk[reviews[index].ChunkID] = &reviews[index]
-	}
-	chunkByID := make(map[string]*Chunk, len(chunks))
-	for index := range chunks {
-		chunkByID[chunks[index].ID] = &chunks[index]
-	}
-
-	pageChunks := make(map[uint32]map[string]bool)
-	for index := range chunks {
-		for _, segment := range chunks[index].Segments {
-			page, _, _, ok := ParseSegmentID(segment.ID)
-			if !ok {
-				continue
-			}
-			set, ok := pageChunks[page]
-			if !ok {
-				set = make(map[string]bool)
-				pageChunks[page] = set
-			}
-			set[chunks[index].ID] = true
-		}
-	}
-
-	pages := make([]uint32, 0, len(pageChunks))
-	for page := range pageChunks {
-		pages = append(pages, page)
-	}
-	sort.Slice(pages, func(i, j int) bool { return pages[i] < pages[j] })
-
-	result := ReviewedPages{Ready: make([]uint32, 0), Pending: make([]uint32, 0)}
-	for _, page := range pages {
-		ready := true
-		for chunkID := range pageChunks[page] {
-			chunk, ok := chunkByID[chunkID]
-			if !ok {
-				ready = false
-				break
-			}
-			if !reviewedChunkReady(chunk, draftByChunk[chunkID], reviewByChunk[chunkID], targetLanguage, exemptTerms) {
-				ready = false
-				break
+	draftByChunk, reviewByChunk := indexDrafts(drafts), indexReviews(reviews)
+	// 每块只校验一次。页面就绪等价于该页所有片段所属块均就绪。
+	pending := make(map[uint32]bool)
+	for i := range chunks {
+		chunk := &chunks[i]
+		draft := draftByChunk[chunk.ID]
+		ready := draft != nil && draft.Reviewed && GateFrom(chunk, draft, true, reviewByChunk[chunk.ID], true, targetLanguage, exemptTerms).ReviewPass
+		for _, seg := range chunk.Segments {
+			if page, _, _, ok := ParseSegmentID(seg.ID); ok {
+				pending[page] = pending[page] || !ready
 			}
 		}
-		if ready {
-			result.Ready = append(result.Ready, page)
-		} else {
+	}
+	result := ReviewedPages{Ready: []uint32{}, Pending: []uint32{}}
+	for page, blocked := range pending {
+		if blocked {
 			result.Pending = append(result.Pending, page)
+		} else {
+			result.Ready = append(result.Ready, page)
 		}
 	}
+	slices.Sort(result.Ready)
+	slices.Sort(result.Pending)
 	return result
 }
 
-// reviewedChunkReady 判定单块是否满足早发布条件。
-func reviewedChunkReady(chunk *Chunk, draft *Draft, review *Review, targetLanguage *string, exemptTerms []string) bool {
-	if draft == nil || !draft.Reviewed || draft.NeedsRepair {
-		return false
+// 同一块出现多次时，以最后一条为准。
+func indexDrafts(drafts []Draft) map[string]*Draft {
+	byID := make(map[string]*Draft, len(drafts))
+	for i := range drafts {
+		byID[drafts[i].ChunkID] = &drafts[i]
 	}
-	if ValidateDraftWithPolicy(chunk, draft, targetLanguage, exemptTerms) != nil {
-		return false
+	return byID
+}
+
+func indexReviews(reviews []Review) map[string]*Review {
+	byID := make(map[string]*Review, len(reviews))
+	for i := range reviews {
+		byID[reviews[i].ChunkID] = &reviews[i]
 	}
-	if review == nil {
-		return false
-	}
-	return review.DraftVersion == draft.Version &&
-		review.Verdict == ReviewVerdictPass &&
-		!hasBlockingIssue(review.Issues)
+	return byID
 }
 
 // publishRBRE 匹配行内注音标记 `[rb:A>B]`；与 exporter 一致要求 A / B 均非空

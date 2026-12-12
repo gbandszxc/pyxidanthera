@@ -12,6 +12,7 @@ package crawl
 
 import (
 	"context"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -21,6 +22,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/gbandszxc/pyxidanthera/internal/filename"
 	"github.com/gbandszxc/pyxidanthera/internal/paths"
@@ -153,9 +155,9 @@ type savedPair struct {
 // savedPairs 把既有记录解析为 (页码, 路径) 对；坏 JSON 视为空。
 func savedPairs(savedPaths, savedPages string) []savedPair {
 	var paths []string
-	_ = jsonUnmarshal([]byte(savedPaths), &paths)
+	_ = json.Unmarshal([]byte(savedPaths), &paths)
 	var pages []int64
-	_ = jsonUnmarshal([]byte(savedPages), &pages)
+	_ = json.Unmarshal([]byte(savedPages), &pages)
 	// Rust `pages.filter(>=0).zip(paths)`：先过滤负数，再从头与路径对齐。
 	valid := make([]int64, 0, len(pages))
 	for _, page := range pages {
@@ -301,8 +303,8 @@ func SaveIllustPage(ctx context.Context, db *store.DB, api *pixiv.API, artworkID
 // 预取（retry_failed 复用：逐 id 单作品语义、增量计数）。
 func runIllustItems(ctx context.Context, args IllustCrawlArgs, presetIDs []int64) {
 	counters := &taskCounters{}
-	started := timeNow()
-	var pausedTotal timeDuration
+	started := time.Now()
+	var pausedTotal time.Duration
 	timedOut := false
 
 	// 输出目录：单作品 {output}/pic/；用户全集 {output}/pic/users/{作者}_{uid}/。
@@ -355,13 +357,9 @@ func runIllustItems(ctx context.Context, args IllustCrawlArgs, presetIDs []int64
 	}
 	if resolveErr != nil {
 		// 解析失败走外层异常语义：先记 running 再转 failed。
-		if err := args.DB.UpdateTaskFields(ctx, args.TaskID, []store.TaskField{{Name: "status", Value: "running"}}); err != nil {
-			slog.Warn("任务状态置 running 失败", "task_id", args.TaskID, "error", err)
-		}
+		startTask(ctx, args.DB, args.TaskID, args.Controls, counters.Total)
 		emitProgress(args.Sink, args.TaskID, counters, nil, nil)
-		slog.Error("任务异常", "task_id", args.TaskID, "error", resolveErr)
-		markTaskFailed(ctx, args.DB, args.TaskID, resolveErr.Error())
-		emitDone(args.Sink, args.TaskID, "failed", counters)
+		finishTask(ctx, args.DB, args.Sink, args.TaskID, args.Controls, counters, false, args.MaxWaitSeconds, resolveErr)
 		return
 	}
 	if preTotal != nil {
@@ -371,12 +369,7 @@ func runIllustItems(ctx context.Context, args IllustCrawlArgs, presetIDs []int64
 	perPage := presetIDs == nil && args.Source.Kind == IllustSingle
 
 	// 开始：状态 running + 预置分母，进度 0。
-	if err := args.DB.UpdateTaskFields(ctx, args.TaskID, []store.TaskField{
-		{Name: "status", Value: "running"},
-		{Name: "total", Value: counters.Total},
-	}); err != nil {
-		slog.Warn("任务状态置 running 失败", "task_id", args.TaskID, "error", err)
-	}
+	startTask(ctx, args.DB, args.TaskID, args.Controls, counters.Total)
 	emitProgress(args.Sink, args.TaskID, counters, nil, nil)
 
 	outcome := func() error {
@@ -389,7 +382,12 @@ func runIllustItems(ctx context.Context, args IllustCrawlArgs, presetIDs []int64
 			var existingSaved []savedPair
 			if args.Pages == nil {
 				if existing != nil {
-					counters.Skipped++
+					// 整件跳过时沿用分母单位，单作品按页，全集和重试按件。
+					if perPage && preTotal != nil {
+						counters.Skipped += *preTotal
+					} else {
+						counters.Skipped++
+					}
 					if preTotal == nil {
 						counters.Total++
 					}
@@ -438,7 +436,7 @@ func runIllustItems(ctx context.Context, args IllustCrawlArgs, presetIDs []int64
 			if args.Controls.IsCancelled() {
 				break
 			}
-			if timeoutExceeded(timeSince(started), pausedTotal, args.MaxWaitSeconds) {
+			if timeoutExceeded(time.Since(started), pausedTotal, args.MaxWaitSeconds) {
 				timedOut = true
 				break
 			}
@@ -605,8 +603,8 @@ func crawlOneIllust(
 		AuthorName: &userName,
 		IllustType: data.IllustType,
 		PageCount:  data.PageCount,
-		SavedPaths: marshalStringArray(savedPaths),
-		SavedPages: marshalInt64Array(savedPages),
+		SavedPaths: marshalArray(savedPaths),
+		SavedPages: marshalArray(savedPages),
 		CapturedAt: store.NowISO(),
 		Status:     "ok",
 	}); err != nil {

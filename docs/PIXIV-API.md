@@ -360,7 +360,7 @@
 **GET `/ajax/user/{id}/profile/all?sensitiveFilterMode=userSetting&lang=zh`** · 实现
 `internal/browse/profile.go` `UserWorks` 第一步 / `parseProfileAllIDs`；抓取
 `internal/pixiv/api.go` `GetUserProfileAll` · 离线 `profile_test.go::TestParseProfileAllIDs`、
-`internal/pixiv/api_test.go::TestParseProfileAll`
+`internal/pixiv/api_test.go::TestParseProfileAll`、`TestProfileAndNestedSeriesIDs`
 - 消费字段：`illusts{}` / `manga{}` / `novels{}`（键即 id，非法键跳过）、
   `novelSeries[].{id,title}`（抓取用）。
 - 分页：无（一次拿全 id）。**本地排序**：`Browse.UserWorks` 的 `order` 参数（asc/desc，
@@ -390,7 +390,7 @@
 `internal/browse/series.go` `NovelSeries` / `parseSeriesContents`；抓取
 `internal/pixiv/api.go` `GetSeriesContent`（单批）与 `GetSeriesContentAll`（游标循环取全部话）
 · 离线 `series_test.go::TestParseNovelSeriesDetailCursorSemantics`、
-`internal/pixiv/api_test.go::TestParseSeriesContent`、`TestMergeSeriesBatches`
+`internal/pixiv/api_test.go::TestParseSeriesContent`、`TestMergeSeriesBatches`、`TestSeriesPageBoundaries`
 - 参数：`limit=30`（写死）、`last_order` 缺省 0（`max(0)`）、`order_by=asc`。
 - 消费字段：`page.seriesContents[].{id,title,series.contentOrder,textLength,uploadTimestamp,xRestrict}`。
 - 分页：游标 `next_last_order` = 末条 `contentOrder`；空批或条数 < limit 或已覆盖 total → null。
@@ -497,6 +497,11 @@ book_id[]={bookmarkId}&del=1`，**不加** csrf 头） · 实现 `internal/brows
 - 分页：服务端 `p` + `maxPage`，后端一次聚合。
 
 ### 4.7 自身信息 / 会话
+
+`SessionCache` 的自 uid 和主站上下文分别保留 30 分钟。缓存按来源与会话区分，
+同一会话的并发探测共享结果，等待者独立取消。失效即断开当前条目，迟到响应不能回填，
+失败不缓存。仅在进程内比较会话摘要。请求路径、参数、响应解析与上游限速保持不变。
+离线回归见 `internal/pixiv/csrf_test.go` 的 `TestSessionCache*` 与 `internal/browse` 的会话用例。
 
 **GET `/ajax/user/self?lang=zh`** · 实现 `internal/pixiv/csrf.go` `FetchSessionProbe` /
 `SessionCache.SelfUID`；`internal/pixiv/api.go` `GetUserSelf` · 离线
@@ -607,7 +612,7 @@ SPEC §6.4。
 
 - 入口 `(*ImageProxy).ServeHTTP`；前端由 `protocolUrl("pixiv-img", url)` 生成
   `pixiv-img` 协议 URL。
-- 白名单 `isAllowedPximgURL`：仅 `https` 且 host 以 `.pximg.net` 结尾，拒绝用户信息、
+- 白名单 `pixiv.IsAllowedPximgURL`：仅 `https` 且 host 以 `.pximg.net` 结尾，拒绝用户信息、
   authority 的 percent 编码与非 443 端口；路径兼容 percent-encoded 与未编码。白名单外 → 403；
   抓取下载同样复用此校验。
 - 缓存：键 = `SHA-256(完整 URL)` + 原扩展名（`cacheKey`）；目录 `<data>/cache/img/`；上限由
@@ -692,10 +697,10 @@ SPEC §6.4。
 | `/ajax/novel/{id}` | `detail.go` `WorkDetailNovel`；`pixiv/api.go` `GetNovel` | `detail_test.go::TestParseNovelDetailFields` / `TestParseNovelEmbeddedImagesPrefersDisplayTier` | `browse.ts` `browseWorkDetail`；`internal/crawl` |
 | `/ajax/illust / novel/{id}/recommend/init` | `detail.go` `Related` / `parseRelated` | `detail_test.go::TestParseRelatedAcceptsIllustsAndNovelsKeys` | `browse.ts` `browseRelated` |
 | `/ajax/user/{id}?full=1` | `profile.go` `UserProfile` / `parseUserProfile` | `profile_test.go::TestParseUserProfileFields` | `browse.ts` `browseUserProfile` |
-| `/ajax/user/{id}/profile/all` | `profile.go` `UserWorks`；`pixiv/api.go` `GetUserProfileAll` | `profile_test.go::TestParseProfileAllIDs` / `pixiv/api_test.go::TestParseProfileAll` | `browse.ts` `browseUserWorks`；`internal/crawl` |
+| `/ajax/user/{id}/profile/all` | `profile.go` `UserWorks`；`pixiv/api.go` `GetUserProfileAll` | `profile_test.go::TestParseProfileAllIDs` / `pixiv/api_test.go::TestParseProfileAll` / `TestProfileAndNestedSeriesIDs` | `browse.ts` `browseUserWorks`；`internal/crawl` |
 | `/ajax/user/{id}/illusts / novels?ids[]=` | `profile.go` `UserWorks` / `parseUserWorksBatch` | `profile_test.go::TestParseUserWorksBatchShapes` / `TestOrderUserWorksBatch` / `TestUserWorksPagesSortedBeforeSlicing` | `browse.ts` `browseUserWorks`；本地 `order` 只影响排序/切片 |
 | `/ajax/novel/series/{id}` | `series.go` `NovelSeries` / `parseNovelSeriesDetail`；`pixiv/api.go` `GetSeriesContentAll` | `series_test.go::TestParseNovelSeriesDetailCursorSemantics` / `pixiv/api_test.go::TestParseSeriesCover` | `browse.ts` `browseNovelSeries`；`internal/crawl` |
-| `/ajax/novel/series_content/{id}` | `series.go` `NovelSeries` / `parseSeriesContents`；`pixiv/api.go` `GetSeriesContent` / `GetSeriesContentAll` | `series_test.go::TestParseNovelSeriesDetailCursorSemantics` / `pixiv/api_test.go::TestParseSeriesContent` / `TestMergeSeriesBatches` | `browse.ts` `browseNovelSeries`；`internal/crawl` |
+| `/ajax/novel/series_content/{id}` | `series.go` `NovelSeries` / `parseSeriesContents`；`pixiv/api.go` `GetSeriesContent` / `GetSeriesContentAll` | `series_test.go::TestParseNovelSeriesDetailCursorSemantics` / `pixiv/api_test.go::TestParseSeriesContent` / `TestMergeSeriesBatches` / `TestSeriesPageBoundaries` | `browse.ts` `browseNovelSeries`；`internal/crawl` |
 | `/ajax/illusts / novels/comments/roots` | `comments.go` `WorkComments` / `parseCommentsRoots` | `comments_test.go::TestParseCommentsNextCursorSemantics` / `TestCommentsClosedEnvelopeAndBadRequestGate` | `browse.ts` `browseWorkComments` / `CommentsSection` |
 | `/ajax/illusts / novels/comments/replies` | `comments.go` `CommentReplies` / `parseCommentsReplies` | `comments_test.go::TestParseCommentsNextCursorSemantics` | `browse.ts` `browseCommentReplies` |
 | `/rpc/post_comment.php` · `/novel/rpc/post_comment.php` | `comments.go` `PostComment` / `PostStampComment` / `parsePublishedComment`；绑定 `Browse.CommentAdd` | `comments_test.go::TestCommentAddRequestShapesAndEncoding` / `TestCommentStampRequestShapesAndReply` / `TestParsePublishedCommentReadsBodyAndRequiresID` | `browse.ts` `browseCommentAdd` / `CommentsSection` / `CommentEmojiPicker`；`/tests/comments.html` |

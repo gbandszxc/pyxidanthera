@@ -7,9 +7,6 @@ package translation
 
 import (
 	"errors"
-	"os"
-	"path/filepath"
-	"sort"
 
 	"github.com/gbandszxc/pyxidanthera/internal/agent"
 	"github.com/gbandszxc/pyxidanthera/internal/translate"
@@ -70,30 +67,7 @@ func (s *StoreIo) List(dir string) ([]string, error) {
 	if s == nil || s.store == nil {
 		return nil, errStoreUnavailable
 	}
-	root := s.store.Root()
-	if root == "" {
-		return nil, errStoreUnavailable
-	}
-	target := filepath.Join(root, filepath.FromSlash(dir))
-	entries, err := os.ReadDir(target)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return nil, nil
-		}
-		return nil, err
-	}
-	names := make([]string, 0, len(entries))
-	for _, entry := range entries {
-		if entry.IsDir() {
-			continue
-		}
-		if info, statErr := entry.Info(); statErr == nil && !info.Mode().IsRegular() {
-			continue
-		}
-		names = append(names, entry.Name())
-	}
-	sort.Strings(names)
-	return names, nil
+	return s.store.List(dir)
 }
 
 // errStoreUnavailable 是未装配 Job 存储时的统一错误。

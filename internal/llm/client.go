@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/json/jsontext"
 	"io"
-	"sync"
+	"sync/atomic"
 )
 
 // Complete 发送一次非流式请求并解码完整响应。
@@ -17,7 +17,6 @@ func (c *Client) Complete(ctx context.Context, req Request) (*Response, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer cancel()
 	watchdog := NewIdleReader(response.Body, c.idleTimeout, cancel)
 	defer watchdog.Close()
 	data, err := io.ReadAll(watchdog)
@@ -45,7 +44,6 @@ func (c *Client) Stream(ctx context.Context, req Request) (*Stream, error) {
 		sse:      newSSEReader(watchdog),
 		decoder:  decoder,
 		key:      c.apiKey,
-		cancel:   cancel,
 	}, nil
 }
 
@@ -58,63 +56,40 @@ type Stream struct {
 	sse      *sseReader
 	decoder  wireDecoder
 	key      string
-	cancel   context.CancelFunc
 
 	pending []Event
 	err     error
-	done    bool
-	release sync.Once
+	done    atomic.Bool
 }
 
 // Next 返回下一个事件；io.EOF 表示正常结束。
 func (s *Stream) Next() (Event, error) {
-	for {
-		if len(s.pending) > 0 {
-			event := s.pending[0]
-			s.pending = s.pending[1:]
-			return event, nil
-		}
-		if s.done {
+	for len(s.pending) == 0 {
+		if s.done.Load() {
 			if s.err != nil {
 				return Event{}, s.err
 			}
 			return Event{}, io.EOF
 		}
 		frame, err := s.sse.next()
-		if err != nil {
-			if err == io.EOF {
-				events, finalErr := s.decoder.finalize()
-				s.pending = append(s.pending, events...)
-				s.done = true
-				if finalErr != nil {
-					s.err = finalErr
-				}
-				s.releaseOnce()
+		if err != nil && err != io.EOF {
+			s.err = readError(s.ctx, err, s.key)
+		} else if err == nil {
+			s.pending, s.err = s.decoder.decode(frame)
+			if s.err == nil && !s.decoder.terminal() {
 				continue
 			}
-			s.err = readError(s.ctx, err, s.key)
-			s.done = true
-			s.releaseOnce()
-			continue
 		}
-		events, decodeErr := s.decoder.decode(frame)
-		s.pending = append(s.pending, events...)
-		if decodeErr != nil {
-			s.err = decodeErr
-			s.done = true
-			s.releaseOnce()
-			continue
+		if s.err == nil {
+			tail, finalErr := s.decoder.finalize()
+			s.pending = append(s.pending, tail...)
+			s.err = finalErr
 		}
-		if s.decoder.terminal() {
-			events, finalErr := s.decoder.finalize()
-			s.pending = append(s.pending, events...)
-			s.done = true
-			if finalErr != nil {
-				s.err = finalErr
-			}
-			s.releaseOnce()
-		}
+		_ = s.Close()
 	}
+	event := s.pending[0]
+	s.pending = s.pending[1:]
+	return event, nil
 }
 
 // OutputItems 返回本轮原始输出项（仅 Responses 协议；流正常结束后可用）。
@@ -125,14 +100,6 @@ func (s *Stream) OutputItems() []jsontext.Value {
 
 // Close 关闭响应体、取消请求并释放连接；可重复调用。
 func (s *Stream) Close() error {
-	s.done = true
-	return s.releaseOnce()
-}
-
-func (s *Stream) releaseOnce() error {
-	var err error
-	s.release.Do(func() {
-		err = s.watchdog.Close()
-	})
-	return err
+	s.done.Store(true)
+	return s.watchdog.Close()
 }

@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -128,7 +129,7 @@ func (m *TaskManager) CreateTask(ctx context.Context, p CreateTaskParams) (strin
 	}
 	pagesJSON := "[]"
 	if pages != nil {
-		pagesJSON = marshalIntArray(pages)
+		pagesJSON = marshalArray(pages)
 	}
 
 	taskID := newTaskID()
@@ -159,10 +160,10 @@ func (m *TaskManager) CreateTask(ctx context.Context, p CreateTaskParams) (strin
 	cookies := p.Cookies
 	sink := p.Sink
 	go func() {
+		defer m.removeControls(taskID)
 		api, err := m.apiFactory(cookies)
 		if err != nil {
-			failFast(bgCtx, db, sink, taskID, err.Error())
-			m.removeControls(taskID)
+			finishTask(bgCtx, db, sink, taskID, controls, &taskCounters{}, false, 0, err)
 			return
 		}
 		if category == "novel" {
@@ -211,40 +212,44 @@ func (m *TaskManager) CreateTask(ctx context.Context, p CreateTaskParams) (strin
 				Sink:                   sink,
 			})
 		}
-		m.removeControls(taskID)
 	}()
 	return taskID, nil
 }
 
-// Pause 暂停：闸门置 true + 状态写 paused。
+// Pause 暂停当前任务。
 func (m *TaskManager) Pause(ctx context.Context, taskID string) error {
-	controls, err := m.controlsOf(taskID)
-	if err != nil {
-		return err
-	}
-	controls.SetPaused(true)
-	return m.db.UpdateTaskFields(ctx, taskID, []store.TaskField{{Name: "status", Value: "paused"}})
+	return m.changeStatus(ctx, taskID, "paused")
 }
 
-// Resume 继续：闸门置 false + 状态写 running。
+// Resume 恢复当前任务。
 func (m *TaskManager) Resume(ctx context.Context, taskID string) error {
-	controls, err := m.controlsOf(taskID)
-	if err != nil {
-		return err
-	}
-	controls.SetPaused(false)
-	return m.db.UpdateTaskFields(ctx, taskID, []store.TaskField{{Name: "status", Value: "running"}})
+	return m.changeStatus(ctx, taskID, "running")
 }
 
-// Cancel 取消：cancel 标志 + 解除暂停 + 状态写 canceled（终态由爬虫侧确认：
-// 正在下载的当前项会下完）。
+// Cancel 取消当前任务，解除暂停，正在下载的当前项会下完。
 func (m *TaskManager) Cancel(ctx context.Context, taskID string) error {
-	controls, err := m.controlsOf(taskID)
-	if err != nil {
-		return err
+	return m.changeStatus(ctx, taskID, "canceled")
+}
+
+// 按任务串行更新控制状态和数据库，不持有整个任务表的锁。收尾开始后忽略迟到的命令。
+func (m *TaskManager) changeStatus(ctx context.Context, taskID, status string) error {
+	m.mu.Lock()
+	controls := m.tasks[taskID]
+	m.mu.Unlock()
+	if controls == nil {
+		return ErrTaskNotFound
 	}
-	controls.Cancel()
-	return m.db.UpdateTaskFields(ctx, taskID, []store.TaskField{{Name: "status", Value: "canceled"}})
+	controls.mu.Lock()
+	defer controls.mu.Unlock()
+	if controls.finished || controls.IsCancelled() {
+		return nil
+	}
+	if status == "canceled" {
+		controls.cancelLocked()
+	} else {
+		controls.setPausedLocked(status == "paused")
+	}
+	return m.db.UpdateTaskFields(ctx, taskID, []store.TaskField{{Name: "status", Value: status}})
 }
 
 // RetryFailed 重试任务失败项并返回新任务 id。
@@ -278,7 +283,7 @@ func (m *TaskManager) RetryFailed(ctx context.Context, taskID string, cookies ma
 	}
 	retryPagesJSON := "[]"
 	if retryPages != nil {
-		retryPagesJSON = marshalIntArray(retryPages)
+		retryPagesJSON = marshalArray(retryPages)
 	}
 	if err := m.db.InsertTask(ctx, &store.TaskInsert{
 		TaskID: retryID,
@@ -303,10 +308,10 @@ func (m *TaskManager) RetryFailed(ctx context.Context, taskID string, cookies ma
 	formats := settings.OutputFormats
 	retryTaskID := retryID
 	go func() {
+		defer m.removeControls(retryTaskID)
 		api, err := m.apiFactory(cookies)
 		if err != nil {
-			failFast(bgCtx, db, sink, retryTaskID, err.Error())
-			m.removeControls(retryTaskID)
+			finishTask(bgCtx, db, sink, retryTaskID, controls, &taskCounters{}, false, 0, err)
 			return
 		}
 		if category == "novel" {
@@ -347,7 +352,6 @@ func (m *TaskManager) RetryFailed(ctx context.Context, taskID string, cookies ma
 				Sink:                   sink,
 			}, failedIDs)
 		}
-		m.removeControls(retryTaskID)
 	}()
 	return retryID, nil
 }
@@ -411,34 +415,11 @@ func (m *TaskManager) register(taskID string, controls *TaskControls) {
 	m.tasks[taskID] = controls
 }
 
-// controlsOf 取任务控制句柄；任务不存在 / 已终态移除 → ErrTaskNotFound。
-func (m *TaskManager) controlsOf(taskID string) (*TaskControls, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	controls, ok := m.tasks[taskID]
-	if !ok {
-		return nil, ErrTaskNotFound
-	}
-	return controls, nil
-}
-
 // removeControls 后台任务结束时移除运行句柄（防泄漏）。
 func (m *TaskManager) removeControls(taskID string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	delete(m.tasks, taskID)
-}
-
-// failFast 是 spawn 前置失败（HTTP 客户端构造失败）：直接标记 failed 并发终态事件。
-func failFast(ctx context.Context, db *store.DB, sink Sink, taskID, errorMessage string) {
-	slog.Error("任务启动失败", "task_id", taskID, "error", errorMessage)
-	if err := db.UpdateTaskFields(ctx, taskID, []store.TaskField{
-		{Name: "status", Value: "failed"},
-		{Name: "error", Value: errorMessage},
-	}); err != nil {
-		slog.Error("任务写失败状态出错", "task_id", taskID, "error", err)
-	}
-	emitDone(sink, taskID, "failed", &taskCounters{})
 }
 
 // normalizePages 是页码校验与归一（纯函数）：nil → nil（全部页）；空数组 /
@@ -450,21 +431,15 @@ func normalizePages(pages []int64) ([]int, error) {
 	if len(pages) == 0 {
 		return nil, errors.New("页码必须是非负整数")
 	}
-	normalized := make([]int, 0, len(pages))
-	seen := make(map[int]struct{}, len(pages))
-	for _, p := range pages {
-		if p < 0 {
+	normalized := make([]int, len(pages))
+	for i, p := range pages {
+		if p < 0 || int64(int(p)) != p {
 			return nil, errors.New("页码必须是非负整数")
 		}
-		idx := int(p)
-		if _, ok := seen[idx]; ok {
-			continue
-		}
-		seen[idx] = struct{}{}
-		normalized = append(normalized, idx)
+		normalized[i] = int(p)
 	}
-	sortInts(normalized)
-	return normalized, nil
+	slices.Sort(normalized)
+	return slices.Compact(normalized), nil
 }
 
 // parsePositiveID 校验来源 id：先 trim 后解析，必须为正整数。

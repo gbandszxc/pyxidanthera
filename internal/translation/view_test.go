@@ -2,6 +2,7 @@ package translation
 
 import (
 	"encoding/json/v2"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -11,10 +12,10 @@ import (
 	"github.com/gbandszxc/pyxidanthera/internal/translate"
 )
 
-// TestSnapshotFromManifestMatchesRustShape 迁移自 Rust 快照构造（`snapshot_from_manifest`）：
-// 字段必须逐字段对应 serde 输出，预算取 attempts，消息取状态字符串，错误码取
+// TestSnapshotFromManifest 迁移自 Rust 快照构造（`snapshot_from_manifest`）：
+// 字段必须逐字段对应 serde 输出，余额包含手动追加，消息取状态字符串，错误码取
 // manifest 的安全错误码，块 ID 原样携带。
-func TestSnapshotFromManifestMatchesRustShape(t *testing.T) {
+func TestSnapshotFromManifest(t *testing.T) {
 	created := time.Now().UTC().Add(-2 * time.Second).Format(time.RFC3339Nano)
 	manifest := &agent.Manifest{
 		Schema:            agent.ManifestSchema,
@@ -58,8 +59,8 @@ func TestSnapshotFromManifestMatchesRustShape(t *testing.T) {
 	if snapshot.Seq != 0 || snapshot.Current != nil {
 		t.Fatal("磁盘快照不得携带 seq 或 current")
 	}
-	if snapshot.Budget.Used != 4 || snapshot.Budget.Limit != 10 ||
-		snapshot.Budget.Remaining != 6 || snapshot.Budget.ManualExtra != 2 {
+	if snapshot.Budget.Used != 4 || snapshot.Budget.Limit != 12 ||
+		snapshot.Budget.Remaining != 8 || snapshot.Budget.ManualExtra != 2 {
 		t.Fatalf("预算不符：%+v", snapshot.Budget)
 	}
 	if snapshot.ElapsedMS < 1900 {
@@ -300,13 +301,15 @@ func TestIssuesViewSortsBySeverityThenChunkOrder(t *testing.T) {
 		t.Fatalf("detail 应压平控制字符，实际 %q", got)
 	}
 
-	// 计划为空时退化为已落盘块。
-	fallback, err := IssuesViewOf(io, nil)
-	if err != nil {
-		t.Fatalf("退化路径失败: %v", err)
-	}
-	if fallback.Total != 3 {
-		t.Fatalf("退化路径总数应为 3，实际 %d", fallback.Total)
+	// 其余五种计划排列与直接枚举磁盘的诊断、排序和计数完全一致。
+	for _, plan := range [][]string{
+		nil, {"c0001", "c0010", "c0002"}, {"c0002", "c0001", "c0010"},
+		{"c0002", "c0010", "c0001"}, {"c0010", "c0001", "c0002"}, {"c0010", "c0002", "c0001"},
+	} {
+		got, err := IssuesViewOf(io, plan)
+		if err != nil || !reflect.DeepEqual(got, view) {
+			t.Fatalf("问题汇总随计划顺序改变：%v，错误 %v", plan, err)
+		}
 	}
 }
 

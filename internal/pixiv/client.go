@@ -269,7 +269,7 @@ func classifyResponse(resp *http.Response, rawURL string, c *Client) (*http.Resp
 
 // sendDownload 发下载 GET（只带 Referer，不带 pixiv 凭据），先做 pximg 白名单。
 func (c *Client) sendDownload(ctx context.Context, rawURL string) (*http.Response, error) {
-	if !isAllowedPximgURL(rawURL) {
+	if !IsAllowedPximgURL(rawURL) {
 		return nil, &PixivError{Kind: KindClient, Detail: "下载地址不在 pximg HTTPS 白名单"}
 	}
 	req, err := c.newDownloadRequest(ctx, rawURL)

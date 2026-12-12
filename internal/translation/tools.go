@@ -106,16 +106,11 @@ func marshalCompact(value any) (string, error) {
 	return string(data), nil
 }
 
-// marshalToolJSON 是工具载荷的统一 JSON 出口：紧凑文本、确定性键序。
-func marshalToolJSON(value any) (string, error) {
-	return marshalCompact(value)
-}
-
 // toolResult 是工具结果统一出口：JSON 文本 + token 上限。
 //
 // 超限时给摘要与引用而不是静默丢内容：模型据此缩小范围或改用摘要工具。
 func toolResult(value any) (string, error) {
-	text, err := marshalToolJSON(value)
+	text, err := marshalCompact(value)
 	if err != nil {
 		return "", toolError("internal", err.Error())
 	}
@@ -123,7 +118,7 @@ func toolResult(value any) (string, error) {
 	if tokens <= toolResultTokenLimit {
 		return text, nil
 	}
-	summary, err := marshalToolJSON(map[string]any{
+	summary, err := marshalCompact(map[string]any{
 		"truncated":      true,
 		"token_estimate": tokens,
 		"limit":          toolResultTokenLimit,
@@ -150,6 +145,22 @@ func decodeArgs(raw string) (map[string]any, error) {
 	}
 	if args == nil {
 		args = map[string]any{}
+	}
+	return args, nil
+}
+
+// boundArgs 在读取产物或消耗额度前，校验子任务只能提交派发给自己的块。
+func boundArgs(raw, chunkID string) (map[string]any, error) {
+	args, err := decodeArgs(raw)
+	if err != nil {
+		return nil, err
+	}
+	id, err := argStr(args, "chunk_id")
+	if err != nil {
+		return nil, err
+	}
+	if id != chunkID {
+		return nil, toolErrorWith("out_of_scope", "只能提交本次派发的分块", map[string]any{"expected": chunkID, "actual": id})
 	}
 	return args, nil
 }

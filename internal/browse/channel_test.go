@@ -151,10 +151,18 @@ func TestChannelPathSelectsServerR18Mode(t *testing.T) {
 			t.Errorf("channelPath(%q,r18) = %q,%v", tc.kind, r18Path, err)
 		}
 	}
-	if _, err := channelPath("video", nil); err == nil {
-		t.Error("非法频道类型应报错")
+	for _, mode := range []*string{nil, all, r18} {
+		for _, kind := range []string{"video", "", "unknown"} {
+			if _, err := channelPath(kind, mode); err == nil {
+				t.Errorf("非法频道 %q 应拒绝", kind)
+			}
+		}
 	}
-	if _, err := channelPath("illust", new("safe")); err == nil {
-		t.Error("非法频道模式应报错")
+	for _, kind := range []string{"illustration", "illust", "manga", "novel"} {
+		for _, mode := range []string{"safe", "R18", "", "all&r=1"} {
+			if _, err := channelPath(kind, &mode); err == nil {
+				t.Errorf("%s 接受了非法模式 %q", kind, mode)
+			}
+		}
 	}
 }

@@ -3,6 +3,8 @@ package imgproxy
 import (
 	"strings"
 	"unicode/utf8"
+
+	"github.com/gbandszxc/pyxidanthera/internal/pixiv"
 )
 
 // percentDecode 单次 percent-decode（`%XX` → 字节，不做表单 `+`→空格转换）。
@@ -60,48 +62,13 @@ func pathToPximgURL(path string) (string, bool) {
 	if raw == "" {
 		return "", false
 	}
-	if decoded, ok := percentDecode(raw); ok && isAllowedPximgURL(decoded) {
+	if decoded, ok := percentDecode(raw); ok && pixiv.IsAllowedPximgURL(decoded) {
 		return decoded, true
 	}
-	if isAllowedPximgURL(raw) {
+	if pixiv.IsAllowedPximgURL(raw) {
 		return raw, true
 	}
 	return "", false
-}
-
-// isAllowedPximgURL 是 pximg 白名单：仅 https，且 host 以 `.pximg.net` 结尾。
-// 手写解析只取 host，挡住非 https、裸域、后缀伪装、userinfo 诱导、非标准端口、
-// 反斜杠/空白/控制字符等形态（与 Rust 实现逐条一致）。
-func isAllowedPximgURL(raw string) bool {
-	if len(raw) < 8 {
-		return false
-	}
-	for i := 0; i < len(raw); i++ {
-		b := raw[i]
-		if b >= 0x80 || b < 0x21 || b == 0x7f || b == '\\' {
-			return false
-		}
-	}
-	if !strings.EqualFold(raw[:8], "https://") {
-		return false
-	}
-	rest := raw[8:]
-	authority := rest
-	if i := strings.IndexAny(rest, "/?#"); i >= 0 {
-		authority = rest[:i]
-	}
-	// 不接受 URL 内凭据、非标准端口及 percent-encoded authority。
-	if strings.ContainsAny(authority, "@%") {
-		return false
-	}
-	if i := strings.LastIndexByte(authority, ':'); i >= 0 && authority[i+1:] != "443" {
-		return false
-	}
-	host := authority
-	if i := strings.IndexByte(host, ':'); i >= 0 {
-		host = host[:i]
-	}
-	return strings.HasSuffix(strings.ToLower(host), ".pximg.net")
 }
 
 // urlExtension 取 URL 末段最后一个 `.` 之后的扩展名：1..=8 位字母数字才可信

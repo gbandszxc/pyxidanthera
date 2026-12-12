@@ -11,10 +11,10 @@ import (
 	"archive/zip"
 	"bytes"
 	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/gbandszxc/pyxidanthera/internal/atomicfile"
 )
 
 // Book 是一份待导出的书稿；章节 XHTMLBody 需已经 RenderXHTMLBody 渲染。
@@ -433,32 +433,5 @@ func escapeXML(s string) string {
 
 // writeFileAtomic 在同目录写临时文件后 rename 提交，避免半截产物。
 func writeFileAtomic(path string, data []byte) error {
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(dir, ".pixiv-tool-*")
-	if err != nil {
-		return err
-	}
-	tmpName := tmp.Name()
-	defer func() {
-		if tmpName != "" {
-			os.Remove(tmpName)
-		}
-	}()
-	if _, err := tmp.Write(data); err != nil {
-		tmp.Close()
-		return err
-	}
-	// Windows 仅支持只读位；尽力对齐 Unix 0644，失败不阻断导出。
-	_ = tmp.Chmod(0o644)
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	if err := os.Rename(tmpName, path); err != nil {
-		return err
-	}
-	tmpName = ""
-	return nil
+	return atomicfile.Write(path, data, atomicfile.Options{Pattern: ".pixiv-tool-*", CreateDir: true, Mode: 0o644})
 }

@@ -436,9 +436,8 @@ func TestTypedCapOverridesConfigDefault(t *testing.T) {
 		t.Fatalf("运行时 typed 上限应覆盖配置默认值：%v", body)
 	}
 	// 配置默认值（v1 规则）给出的其他上限字段不得与 typed 值同时下发。
-	delete(body, "max_tokens")
-	if value, present := body["max_completion_tokens"]; present && value != float64(1000) {
-		t.Fatalf("配置默认上限被意外改写：%v", value)
+	if _, present := body["max_completion_tokens"]; present {
+		t.Fatalf("请求包含两个上限：%v", body)
 	}
 }
 

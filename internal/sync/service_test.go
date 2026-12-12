@@ -319,6 +319,38 @@ func (f *fakeDAVStore) handler() http.Handler {
 	return mux
 }
 
+// 连接探测不受上传与下载范围的约束，也不能改写已存在的备份。
+func TestConnectionIndependentOfSyncScope(t *testing.T) {
+	ts := newTestService(t)
+	const stamp = "Tue, 03 Nov 2026 10:00:00 GMT"
+	for _, exists := range []bool{false, true} {
+		fake := &fakeDAVStore{}
+		if exists {
+			fake.object, fake.lastModified = []byte("original"), stamp
+		}
+		handler := fake.handler()
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != "MKCOL" && r.Method != http.MethodHead {
+				t.Errorf("连接探测意外发送了 %s", r.Method)
+			}
+			handler.ServeHTTP(w, r)
+		}))
+		t.Cleanup(server.Close)
+		for mask := range 8 {
+			ts.settings.mutate(func(settings *config.Settings) {
+				settings.WebdavURL = server.URL + "/dav"
+				settings.SyncScopeHistory = mask&1 != 0
+				settings.SyncScopeAuth = mask&2 != 0
+				settings.SyncScopeSaucenao = mask&4 != 0
+			})
+			out, err := ts.service.TestConnection(t.Context(), nil)
+			if err != nil || out.HTTPStatus != http.StatusCreated || (out.BackupTime != nil) != exists || (exists && *out.BackupTime != stamp) {
+				t.Fatalf("范围 %03b，有备份 %t，连接探测结果异常，错误 %v", mask, exists, err)
+			}
+		}
+	}
+}
+
 // 端到端：测试连接 → 上传 → 清空本地 → 下载恢复，浏览历史条数与内容复原。
 func TestTestConnectionUploadDownloadRestoresHistory(t *testing.T) {
 	ctx := context.Background()

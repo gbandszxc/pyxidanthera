@@ -20,7 +20,7 @@
 - 校验缓存世代、内置资源版本、任务未处于终态；
 - 重新打开 `JobStore`、读回原文记录与 journal、从 `settings_snapshot.json` 还原模型参数，凭据仍从系统凭据存储读取；
 - 预算用量、手动追加额度、约束版本、阶段与块计划全部来自 manifest 与产物；
-- 重建后的 `confirm` 与进程内行为一致：写回约束（版本 +1，用户值优先）、`mark_confirmed`、清空等待标志、转 `queued` 并拉起 supervisor。
+- 重建后的 `confirm` 与进程内行为一致。只有 `awaiting_confirmation` 可确认，迟到或重复确认不得修改约束或重新排队。通过检查后写回约束（版本 +1，用户值优先）、`mark_confirmed`、清空等待标志、转 `queued` 并拉起 supervisor。
 
 `confirm_before_start` 在重建时按 `translation_confirm_before_start && manifest.constraint_version == 0` 计算；即使用户在重启前关闭了开关，`mark_confirmed` 仍保证确认后不会再进入等待。
 
