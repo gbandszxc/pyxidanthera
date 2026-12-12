@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import HelpTooltip from "../../components/common/HelpTooltip.vue";
+import { useSearchHistory } from "../../composables/useSearchHistory";
 import { scrollContentToTop } from "../../utils/scroll";
 import PageBackButton from "../../components/navigation/PageBackButton.vue";
 import ListRefreshButton from "../../components/browse/ListRefreshButton.vue";
@@ -660,7 +661,7 @@ const typeTabs = computed(() => [
 
 // ===== 搜索历史下拉（后端在 browse_search 成功且第 1 页时权威记录，本页只读 + 删）=====
 
-const historyItems = ref<BrowseSearchHistoryItem[]>([]);
+const { historyItems, refreshHistory, deleteHistory } = useSearchHistory(listBrowseSearchHistory, deleteBrowseSearchHistory);
 const historyOpen = ref(false);
 /** 键盘导航高亮下标（-1 = 无高亮，仍在输入框）。 */
 const historyActive = ref(-1);
@@ -679,19 +680,13 @@ const HISTORY_KIND_LABEL_KEYS: Record<string, string> = {
   user: "browse.search.typeUser",
 };
 
-async function refreshHistory(): Promise<void> {
-  try {
-    historyItems.value = await listBrowseSearchHistory();
-  } catch {
-    // 历史是辅助信息，读取失败静默保留旧列表，不打断搜索主流程
-  }
-}
+// 刷新重排时按 id 保留键盘目标，避免回车选中原位置上的另一条历史。
+watch(historyItems, (items, previous) => {
+  const selected = previous[historyActive.value];
+  if (selected) historyActive.value = items.findIndex(entry => entry.id === selected.id);
+});
 
-/**
- * 展开下拉：每次展开都重拉一次（后端权威记录，「每次成功搜索后」的刷新时机
- * 由展开时重拉覆盖——搜索完成后再聚焦必经展开），无需在各搜索路径补挂刷新。
- */
-async function openHistory(): Promise<void> {
+function openHistory(): void {
   historyActive.value = -1;
   historyOpen.value = true;
   void refreshHistory();
@@ -705,13 +700,13 @@ function closeHistory(): void {
 /** 焦点进入搜索框时展开（focusin 可穿透 Material 组件的 shadow DOM 冒泡到宿主）。 */
 function onSearchFocusIn(event: FocusEvent): void {
   const field = searchFieldEl.value;
-  if (field && event.target instanceof Node && field.contains(event.target)) void openHistory();
+  if (field && event.target instanceof Node && field.contains(event.target)) openHistory();
 }
 
 /** 输入时也展开（「聚焦 / 输入时出历史下拉」）；已展开时不重复重拉，避免逐键 IPC。 */
 function onSearchInput(event: Event): void {
   word.value = (event.target as HTMLInputElement).value;
-  if (!historyOpen.value) void openHistory();
+  if (!historyOpen.value) openHistory();
 }
 
 /** 外部点击关闭：容器（输入框 + 下拉）之外按下指针即收起。 */
@@ -750,6 +745,7 @@ async function scrollActiveIntoView(): Promise<void> {
  * Esc 关闭（下拉关闭时 Esc 不拦截，交回默认行为）。仅在消费按键时 preventDefault。
  */
 function onSearchKeydown(event: KeyboardEvent): void {
+  if (event.isComposing || event.defaultPrevented) return;
   if (event.key === "Enter") {
     if (historyOpen.value && historyActive.value >= 0) {
       const item = historyItems.value[historyActive.value];
@@ -810,22 +806,9 @@ function selectHistory(item: BrowseSearchHistoryItem): void {
   void router.replace({ query });
 }
 
-/** 单条删除：不确认（对齐以图识图历史），失败 notify；删除后清键盘高亮。 */
-async function deleteHistory(item: BrowseSearchHistoryItem): Promise<void> {
-  if (loading.value) return;
-  try {
-    await deleteBrowseSearchHistory(item.id);
-    historyItems.value = historyItems.value.filter((entry) => entry.id !== item.id);
-    historyActive.value = -1;
-  } catch (err) {
-    notify(errorMessage(err));
-  }
-}
-
 onMounted(() => {
   measure();
   applyQuery();
-  void refreshHistory();
   document.addEventListener("pointerdown", onDocPointerDown);
 });
 
@@ -833,11 +816,8 @@ onBeforeUnmount(() => {
   document.removeEventListener("pointerdown", onDocPointerDown);
 });
 
-// 页面被 KeepAlive 缓存：回到本页时收起下拉（焦点已丢失）并重拉一次历史
-onActivated(() => {
-  closeHistory();
-  void refreshHistory();
-});
+// 每次展开再读取历史，避免首次挂载和激活各请求一次。
+onActivated(closeHistory);
 </script>
 
 <template>
@@ -894,7 +874,7 @@ onActivated(() => {
                 :aria-label="t('browse.searchHistory.delete')"
                 :title="t('browse.searchHistory.delete')"
                 :disabled="loading"
-                @click.stop="deleteHistory(item)"
+                @click.stop="!loading && deleteHistory(item)"
               >
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <!-- lucide x -->

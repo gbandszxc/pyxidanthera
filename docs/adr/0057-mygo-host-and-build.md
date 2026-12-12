@@ -145,3 +145,6 @@ MyGo 1.0 提供了本项目正好需要的宿主原语：网页窗口、绑定�
   `Tasks.List` 调用成功、四个协议图片加载、关闭确认事件到达。
 - 前端 `bun run build`（vue-tsc + vite）通过；Tauri 残留扫描为零。
 - 根目录开发脚本在启动新 Vite 服务或执行 `build`、`check`、`test-ui` 前补齐缺失的前端工具，安装仍使用 `bun install --frozen-lockfile`。
+- 2026-12-12 补充验证。开发与生产共用 `frontend/tests/run.mjs`，生产验收沿用主入口 CSP。
+  测试脚本改动仅通知相关验收页刷新，避免打断开发版的登录与对话框。Windows 交叉打包的
+  macOS 归档权限及临时签名边界见 `docs/PACKAGING.md` §2，正式发布仍由 macOS 作业处理。

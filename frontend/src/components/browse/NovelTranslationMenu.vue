@@ -27,7 +27,7 @@ import {
   type TranslationJobSnapshot,
   type TranslationMode,
 } from "../../api/translation";
-import { useTranslationStore } from "../../stores/translation";
+import { previewChanged, useTranslationStore } from "../../stores/translation";
 import { useSettingsStore } from "../../stores/settings";
 import { notify } from "../../ui/notify";
 import TranslationProgressBanner from "./TranslationProgressBanner.vue";
@@ -714,30 +714,33 @@ function chunkStatus(id: string): "translated" | "untranslated" | "repair" | "pe
 async function loadChunk(id: string): Promise<void> {
   const current = job.value;
   if (!current || previews.value.has(id) || failedPreviews.value.has(id) || loadingPreviews.value.has(id)) return;
-  const token = previewToken; // 快照：清空重取（flush）后此响应整体过期，写回与收尾都不得干扰新一轮
-  loadingPreviews.value = new Set(loadingPreviews.value).add(id);
+  const token = previewToken;
+  const stillCurrent = () => token === previewToken && job.value?.job_id === current.job_id;
+  // Vue 跟踪单个键，逐块更新无需复制整份已加载预览。
+  loadingPreviews.value.add(id);
   try {
     const data = await store.preview(current.job_id, id);
-    if (token !== previewToken || job.value?.job_id !== current.job_id) return;
-    previews.value = new Map(previews.value).set(id, data);
+    if (stillCurrent()) previews.value.set(id, data);
   } catch {
-    if (token === previewToken && job.value?.job_id === current.job_id) failedPreviews.value = new Set(failedPreviews.value).add(id);
+    if (stillCurrent()) failedPreviews.value.add(id);
   } finally {
-    if (token === previewToken && job.value?.job_id === current.job_id) {
-      const next = new Set(loadingPreviews.value);
-      next.delete(id);
-      loadingPreviews.value = next;
-    }
+    if (stillCurrent()) loadingPreviews.value.delete(id);
   }
 }
 
-/** 预取全部块（并发 3），列表状态点随到达逐步点亮；切 tab / 换 Job 时中止。 */
+/** 同一批最多并发三块。切回预览沿用在途批次，只有换 Job 或显式失效才换代。 */
 async function prefetchChunks(): Promise<void> {
-  const token = ++previewToken;
-  const ids = chunkIds.value;
-  if (!ids.length) { previewListLoading.value = false; return; }
+  const current = job.value;
+  if (!current || !current.counts.chunks || previewListLoading.value) return;
+  const token = previewToken;
   previewListLoading.value = true;
-  if (!selectedChunk.value) selectedChunk.value = ids[0];
+  if (!current.chunk_ids?.length) {
+    // 状态读取失败时沿用旧快照的序号回退，切换任务后不再派发这一批。
+    await store.ensureChunkPlan(current.job_id).catch(() => {});
+    if (token !== previewToken) return;
+  }
+  const ids = chunkIds.value;
+  if (!ids.includes(selectedChunk.value)) selectedChunk.value = ids[0] ?? "";
   let cursor = 0;
   const workers = Array.from({ length: Math.min(3, ids.length) }, async () => {
     while (cursor < ids.length && token === previewToken) {
@@ -890,16 +893,20 @@ function resetJobData(): void {
   constraintsLoading.value = false;
   draftTerms.value = [];
   draftStyle.value = "";
-  previews.value = new Map();
-  failedPreviews.value = new Set();
-  loadingPreviews.value = new Set();
-  previewListLoading.value = false;
+  clearPreviews();
   selectedChunk.value = "";
   issueData.value = null;
   issuesUnavailable.value = false;
   issuesLoading.value = false;
+}
+
+function clearPreviews(): void {
   cancelPreviewRefresh();
   previewToken += 1;
+  previews.value = new Map();
+  failedPreviews.value = new Set();
+  loadingPreviews.value = new Set();
+  previewListLoading.value = false;
 }
 
 watch(() => job.value?.job_id, (next, previous) => {
@@ -929,37 +936,22 @@ function cancelPreviewRefresh(): void {
 }
 
 function flushPreviewRefresh(): void {
-  cancelPreviewRefresh();
-  if (!previews.value.size) return;
-  previewToken += 1;
-  previews.value = new Map();
-  failedPreviews.value = new Set();
-  loadingPreviews.value = new Set(); // 同批清在途标记：旧响应已过期，新一轮须可重新发起
-  if (!chunkIds.value.includes(selectedChunk.value)) selectedChunk.value = chunkIds.value[0] ?? "";
-  if (open.value) void prefetchChunks();
+  clearPreviews();
+  if (open.value && tab.value === "preview") void prefetchChunks();
 }
 
-watch(
-  () => {
-    const counts = job.value?.counts;
-    return counts ? `${counts.translated}:${counts.reviewed}:${counts.needs_repair}` : "";
-  },
-  (next, previous) => {
-    if (next === previous || !previews.value.size) return;
+watch(job, (next, previous) => {
+  if (!next || !previous || next.job_id !== previous.job_id) return;
+  if (previewChanged(previous, next)) {
+    if (!open.value || tab.value !== "preview") {
+      if (previews.value.size || previewListLoading.value || failedPreviews.value.size) clearPreviews();
+      return;
+    }
     cancelPreviewRefresh();
-    previewRefreshTimer = setTimeout(() => { previewRefreshTimer = undefined; flushPreviewRefresh(); }, PREVIEW_REFRESH_DEBOUNCE_MS);
-  },
-);
-
-// 任务进入终态（completed / cancelled / interrupted / deleted）时不再有后续计数推送，
-// 立即执行挂着的重取，不等防抖窗口。注册在计数 watch 之后，同帧先排程再冲刷。
-watch(
-  () => job.value?.state,
-  (next, previous) => {
-    if (next === previous || !next || isActiveJobState(next)) return;
-    if (previewRefreshTimer !== undefined) flushPreviewRefresh();
-  },
-);
+    previewRefreshTimer = setTimeout(flushPreviewRefresh, PREVIEW_REFRESH_DEBOUNCE_MS);
+  }
+  if (previewRefreshTimer !== undefined && !isActiveJobState(next.state)) flushPreviewRefresh();
+});
 
 // 等待确认：已打开面板时切到术语 tab（用户关闭时不强制重开）。
 watch(awaiting, (value) => {
@@ -1009,8 +1001,8 @@ watch(open, (value) => {
   } else {
     window.removeEventListener("keydown", onKeydown);
     window.removeEventListener("resize", clampPanel);
-    // 关面板丢掉挂着的重取：下次打开预览 tab 会重新全量预取，语义不变。
-    cancelPreviewRefresh();
+    // 防抖期间关闭仍需失效旧内容，重开时再按需读取。
+    if (previewRefreshTimer !== undefined) clearPreviews();
     trigger.value?.focus();
   }
 });

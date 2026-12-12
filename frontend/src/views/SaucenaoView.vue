@@ -28,7 +28,7 @@ import PageBackButton from "../components/navigation/PageBackButton.vue";
  *   加载失败占位块；相似度用百分比显示，默认折叠不满一行的尾部结果；
  *   错误条文案 = 后端 Err 原样（errorMessage 归一化）。
  */
-import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref } from "vue";
+import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, reactive, ref } from "vue";
 import { useRouter } from "vue-router";
 import { useI18n } from "vue-i18n";
 import { onFileDrop } from "mygo-runtime";
@@ -46,6 +46,7 @@ import {
   type SaucenaoResult,
 } from "../api/saucenao";
 import { isMyGo, protocolUrl } from "../api/host";
+import { useSearchHistory } from "../composables/useSearchHistory";
 import { useSettingsStore } from "../stores/settings";
 import { alignPageSizeToColumns, useGridColumns } from "../composables/useGridColumns";
 import { openInBrowser } from "../utils/pixivHooks";
@@ -129,31 +130,25 @@ function onCardClick(): void {
 
 let unlistenDragDrop: (() => void) | undefined;
 let attachSeq = 0;
-let disposed = false;
 
-async function attachDrag(): Promise<void> {
+function attachDrag(): void {
   if (!isMyGo()) return;
   const seq = ++attachSeq;
   try {
     // MyGo 的 onFileDrop 只回报「落下」：拿到真实绝对路径，hover 态由原生壳自行绘制。
-    const unlisten = onFileDrop((drop) => {
-      if (disposed || seq !== attachSeq) return;
+    unlistenDragDrop = onFileDrop((drop) => {
+      if (seq !== attachSeq) return;
       dragHover.value = false;
       const path = drop.paths[0];
       if (path) adoptFile(path);
     });
-    if (disposed || seq !== attachSeq) {
-      unlisten();
-      return;
-    }
-    unlistenDragDrop = unlisten;
   } catch {
     // 拖拽事件不可用时静默降级（选择文件 / URL 通道不受影响）
   }
 }
 
 function detachDrag(): void {
-  attachSeq += 1; // 作废在途注册，避免异步回写竞态
+  attachSeq += 1; // 忽略解绑前已经排队的事件
   unlistenDragDrop?.();
   unlistenDragDrop = undefined;
   dragHover.value = false;
@@ -165,21 +160,20 @@ onMounted(() => {
 });
 
 onActivated(() => {
-  void attachDrag();
+  attachDrag();
   void refreshHistory();
 });
 
 onDeactivated(detachDrag);
 
-onBeforeUnmount(() => {
-  disposed = true;
-  detachDrag();
-});
+onBeforeUnmount(detachDrag);
 
 // ===== 搜索状态机 =====
 
 type Phase = "idle" | "loading" | "done" | "empty" | "error";
 const phase = ref<Phase>("idle");
+// 搜索期间仍可拖入另一张图。即便最后又换回同一路径，也只能显示新一轮的结果。
+let searchRevision = 0;
 const results = ref<SaucenaoResult[]>([]);
 const quota = ref<SaucenaoQuota | null>(null);
 const errorText = ref("");
@@ -201,6 +195,7 @@ const hasKey = computed(() => settingsStore.settings.saucenao_api_key.trim().len
 const canSearch = computed(() => hasKey.value && phase.value !== "loading" && (filePath.value != null || urlInput.value.trim().length > 0));
 
 function resetResult(): void {
+  searchRevision++;
   phase.value = "idle";
   results.value = [];
   quota.value = null;
@@ -210,8 +205,6 @@ function resetResult(): void {
 
 async function doSearch(): Promise<void> {
   if (!canSearch.value) return;
-  // key 为空不发生（按钮已禁用）；此处仅作防御，后端也有同款防御
-  if (!hasKey.value) return;
   let sourceType: "file" | "url";
   let source: string;
   if (filePath.value) {
@@ -228,10 +221,12 @@ async function doSearch(): Promise<void> {
     sourceType = "url";
     source = url;
   }
+  const revision = ++searchRevision;
   phase.value = "loading";
   errorText.value = "";
   try {
     const data = await searchSaucenao(sourceType, source);
+    if (revision !== searchRevision) return;
     results.value = [...data.results].sort((a, b) => b.similarity - a.similarity);
     resultsExpanded.value = false;
     quota.value = data.quota;
@@ -240,6 +235,7 @@ async function doSearch(): Promise<void> {
     // 本页搜索成功即刷新历史（后端在 saucenao_search 成功路径内已权威记录）
     void refreshHistory();
   } catch (err) {
+    if (revision !== searchRevision) return;
     errorText.value = errorMessage(err);
     phase.value = "error";
   }
@@ -247,27 +243,14 @@ async function doSearch(): Promise<void> {
 
 // ===== 搜索历史（后端权威记录，本页只读 + 删；空列表不渲染整个区块）=====
 
-const historyItems = ref<SaucenaoHistoryItem[]>([]);
-/** 缩略图加载失败的条目 id（file 路径被移动 / url 签名失效 → 占位块）。 */
-const brokenHistoryThumbs = ref<Set<number>>(new Set());
-
-async function refreshHistory(): Promise<void> {
-  try {
-    historyItems.value = await listSaucenaoHistory();
-    brokenHistoryThumbs.value = new Set();
-  } catch {
-    // 历史是辅助信息，读取失败静默保留旧列表，不打断搜索主流程
-  }
-}
+const { historyItems, refreshHistory, deleteHistory } = useSearchHistory(listSaucenaoHistory, deleteSaucenaoHistory);
+// 失败只属于本次列表中的条目。删除别条时沿用占位，重新读取列表后允许重试。
+const brokenHistoryThumbs = reactive(new WeakSet<SaucenaoHistoryItem>());
 
 /** file 条目经 pixiv-download 协议现场取（同本页预览），url 条目直连。 */
 function historyThumbSrc(item: SaucenaoHistoryItem): string {
   if (item.source_type === "file") return isMyGo() ? protocolUrl("pixiv-download", item.source) : "";
   return item.source;
-}
-
-function onHistoryThumbError(id: number): void {
-  brokenHistoryThumbs.value.add(id);
 }
 
 /** 元信息行：命中数 · 相对时间（分钟/小时/天，超 30 天回落短日期）。 */
@@ -299,15 +282,6 @@ async function adoptHistory(item: SaucenaoHistoryItem): Promise<void> {
     urlInput.value = item.source;
   }
   await doSearch();
-}
-
-async function deleteHistory(item: SaucenaoHistoryItem): Promise<void> {
-  try {
-    await deleteSaucenaoHistory(item.id);
-    historyItems.value = historyItems.value.filter((entry) => entry.id !== item.id);
-  } catch (err) {
-    notify(errorMessage(err));
-  }
 }
 
 // ===== 结果展示辅助 =====
@@ -414,7 +388,7 @@ function onThumbError(index: number): void {
             :aria-label="t('saucenao.urlLabel')"
             :disabled="phase === 'loading'"
             @input="urlInput = ($event.target as HTMLInputElement).value"
-            @keydown.enter="doSearch"
+            @keydown.enter="!$event.isComposing && !$event.defaultPrevented && doSearch()"
           />
           <md-filled-button class="search-btn" :disabled="!canSearch" @click="doSearch">
             {{ t("common.search") }}
@@ -470,13 +444,13 @@ function onThumbError(index: number): void {
           <button type="button" class="history-item" :disabled="phase === 'loading'" :title="item.label" @click="adoptHistory(item)">
             <span class="history-thumb" aria-hidden="true">
               <img
-                v-if="!brokenHistoryThumbs.has(item.id) && historyThumbSrc(item)"
+                v-if="!brokenHistoryThumbs.has(item) && historyThumbSrc(item)"
                 class="history-thumb-img"
                 :src="historyThumbSrc(item)"
                 loading="lazy"
                 referrerpolicy="no-referrer"
                 alt=""
-                @error="onHistoryThumbError(item.id)"
+                @error="brokenHistoryThumbs.add(item)"
               />
               <span v-else class="history-thumb-placeholder">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">

@@ -29,7 +29,7 @@
     <DownloadStatusBar />
     </section>
   </div>
-  <dialog ref="exitDialog" class="m3-dialog exit-dialog" aria-labelledby="exit-dialog-title" @close="showExitConfirm = false"><h2 id="exit-dialog-title">{{ t('app.exitConfirmTitle') }}</h2><p>{{ t('app.exitConfirmBody') }}</p><div class="m3-row dialog-actions"><md-text-button @click="showExitConfirm = false">{{ t('common.cancel') }}</md-text-button><md-filled-button @click="exitApp">{{ t('app.exit') }}</md-filled-button></div></dialog>
+  <dialog ref="exitDialog" class="m3-dialog exit-dialog" aria-labelledby="exit-dialog-title"><h2 id="exit-dialog-title">{{ t('app.exitConfirmTitle') }}</h2><p>{{ t('app.exitConfirmBody') }}</p><div class="m3-row dialog-actions"><md-text-button @click="exitDialog?.close()">{{ t('common.cancel') }}</md-text-button><md-filled-button @click="exitApp">{{ t('app.exit') }}</md-filled-button></div></dialog>
   <LoginDialog v-model:show="showLoginDialog" />
   <SettingsDialog v-model:show="showSettings" :initial-section="settingsSection" :focus-field="settingsFocusField" />
   <div v-if="notification" class="m3-snackbar" role="status">{{ notification }}</div>
@@ -184,7 +184,7 @@ function observeStickyHead(): void {
   headObserver.observe(head);
 }
 onBeforeUnmount(() => { removeBeforeEach(); removeAfterEach(); headObserver?.disconnect(); });
-const showLoginDialog = ref(false); const showSettings = ref(false); const showExitConfirm = ref(false); const exitDialog = ref<HTMLDialogElement>();
+const showLoginDialog = ref(false); const showSettings = ref(false); const exitDialog = ref<HTMLDialogElement>();
 /** 退出确认后调用宿主退出（App.Exit）；失败静默（窗口可能已销毁）。 */
 function exitApp() { void App.exit().catch(() => {}); }
 const siderCollapsed = ref(false); const notification = ref(""); let toastTimer: number | undefined; let unlistenExit: (() => void) | undefined;
@@ -210,7 +210,6 @@ function navItemLabel(item: MenuItem): string {
 watch([() => panel.visible, siderCollapsed], async () => { captureLayout(); await nextTick(); restoreLayout(); }, { flush: "pre" });
 let resizeObserver: ResizeObserver | undefined;
 let lastWidth = 0;
-watch(showExitConfirm, (show) => { if (!exitDialog.value) return; if (show) exitDialog.value.showModal(); else exitDialog.value.close(); });
 const systemDark = ref(window.matchMedia("(prefers-color-scheme: dark)").matches); const media = window.matchMedia("(prefers-color-scheme: dark)"); const onMediaChange = (e: MediaQueryListEvent) => systemDark.value = e.matches;
 const isDark = computed(() => settingsStore.settings.theme === "dark" || (settingsStore.settings.theme === "auto" && systemDark.value));
 watch(isDark, (dark) => { document.documentElement.classList.toggle("dark", dark); setWindowTheme(dark ? "dark" : "light").catch(() => {}); }, { immediate: true });
@@ -243,7 +242,7 @@ onMounted(() => {
   resizeObserver = new ResizeObserver(entries => { const width = entries[0]?.contentRect.width ?? 0; if (lastWidth && width !== lastWidth) restoreLayout(); lastWidth = width; captureLayout(); });
   if (workspaceEl.value) resizeObserver.observe(workspaceEl.value);
   contentEl.value?.addEventListener('scroll', onContentScroll, { passive: true });
-  media.addEventListener("change", onMediaChange); if (isMyGo()) { try { unlistenExit = events.appConfirmExit.on(() => { if (!disposed) showExitConfirm.value = true; }); } catch { unlistenExit = undefined; } } window.addEventListener("pyxi:notify", onNotification); window.addEventListener(OPEN_LOGIN_EVENT, onOpenLogin); window.addEventListener(OPEN_SETTINGS_EVENT, onOpenSettings); observeStickyHead(); });
+  media.addEventListener("change", onMediaChange); if (isMyGo()) { try { unlistenExit = events.appConfirmExit.on(() => { if (!disposed && !exitDialog.value?.open) exitDialog.value?.showModal(); }); } catch { unlistenExit = undefined; } } window.addEventListener("pyxi:notify", onNotification); window.addEventListener(OPEN_LOGIN_EVENT, onOpenLogin); window.addEventListener(OPEN_SETTINGS_EVENT, onOpenSettings); observeStickyHead(); });
 onBeforeUnmount(() => { disposed = true; clearTimeout(toastTimer); layoutAnchor = undefined; if (scrollFrame) cancelAnimationFrame(scrollFrame); scrollFrame = 0; stopTasks?.(); resizeObserver?.disconnect(); window.removeEventListener('keydown', onWorkspaceKey); window.removeEventListener('pyxi:image-fullscreen', onImageFullscreen); contentEl.value?.removeEventListener('scroll', onContentScroll); media.removeEventListener("change", onMediaChange); unlistenExit?.(); window.removeEventListener("pyxi:notify", onNotification); window.removeEventListener(OPEN_LOGIN_EVENT, onOpenLogin); window.removeEventListener(OPEN_SETTINGS_EVENT, onOpenSettings); });
 </script>
 

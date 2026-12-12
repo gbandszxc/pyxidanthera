@@ -158,7 +158,8 @@ const aspects = ref<{ w: number; h: number }[]>([]);
 function resetPages(): void {
   live.value = props.pages.map(() => false);
   states.value = props.pages.map(() => "loading");
-  ticks.value = props.pages.map(() => 0);
+  // 同一地址已解码的 img 不会重复触发 load。重置后连同重试一样更新挂载键。
+  ticks.value = props.pages.map((_, i) => (ticks.value[i] ?? -1) + 1);
   aspects.value = props.pages.map((p) =>
     p.width && p.height ? { w: p.width, h: p.height } : { w: 2, h: 3 }
   );
@@ -734,7 +735,7 @@ function onFsError(index: number, e: Event): void {
 /** 进入全屏：该页主图就绪且未处于 R-18 遮罩时才可用（遮罩不可被绕过）。 */
 function openFullscreen(index: number): void {
   if (props.restricted || !stageReady(index)) return;
-  fsPage.value = index;
+  fsPage.value = spreadStart(index);
   fsFallbackPages.value = [];
   fsStates.value = {};
   fullscreen.value = true;
@@ -937,11 +938,15 @@ function closeFullscreen(): void {
   scrollEl.value?.focus({ preventScroll: true });
 }
 
+/** 从舞台打开或点击胶卷，两种入口都从所属跨页的首张开始。 */
+function spreadStart(index: number): number {
+  return spreadOn.value ? index - index % 2 : index;
+}
+
 /** 双图模式按「跨页对」对齐（1-2 / 3-4 …）：点胶卷任意一页都落到所属跨页。
  *  竖屏固定单列：不改 fsPage 而是滚动到该页行首（每页自成一行）。 */
 function stepTo(index: number): void {
-  let next = Math.min(Math.max(index, 0), Math.max(props.pages.length - 1, 0));
-  if (spreadOn.value && next % 2 === 1) next -= 1;
+  const next = spreadStart(Math.min(Math.max(index, 0), Math.max(props.pages.length - 1, 0)));
   if (verticalOn.value) {
     scrollToFsRow(next);
     return;

@@ -1,4 +1,5 @@
 /** 真实表单与页面的说明验收；浏览器 mock，不读凭据或请求在线服务。 */
+import { assert } from "./assert";
 import { createApp, h, nextTick, ref } from "vue";
 import { createPinia } from "pinia";
 import { createI18n } from "vue-i18n";
@@ -21,7 +22,6 @@ createApp({ setup: () => () => [
   h(LoginDialog, { show: showLogin.value, "onUpdate:show": (value: boolean) => { showLogin.value = value; } }),
   h(RouterView),
 ] }).use(createPinia()).use(i18n).use(router).mount("#app");
-function assert(value: unknown, message: string): asserts value { if (!value) throw new Error(message); }
 const settle = async () => { await nextTick(); await new Promise(resolve => setTimeout(resolve, 40)); };
 
 async function checkHelp(container: Element) {

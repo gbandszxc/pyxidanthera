@@ -59,22 +59,15 @@ export const useAuthStore = defineStore("auth", () => {
     avatarUrl.value = data.avatarUrl || "";
   }
 
+  // 登录校验与账号列表独立刷新。更晚的请求和身份切换都使旧响应失效。
+  let statusRequest = 0;
+  let accountsRequest = 0;
+
   async function checkStatus() {
-    // 非 MyGo（浏览器视觉验收）：确定性样例登录态，见 api/devMock.ts。
-    if (!isMyGo()) {
-      const data = mockAuthStatus();
-      applyStatus({
-        isLoggedIn: data.is_logged_in,
-        userId: data.user_id || "",
-        pixivId: data.pixiv_id || "",
-        name: data.name || "",
-        profileImg: data.profile_img || "",
-        avatarUrl: data.avatar_url || "",
-      });
-      return;
-    }
+    const request = ++statusRequest;
     try {
-      const data = await Auth.status() as AuthStatusResponse;
+      const data = isMyGo() ? await Auth.status() as AuthStatusResponse : mockAuthStatus();
+      if (request !== statusRequest) return;
       applyStatus({
         isLoggedIn: data.is_logged_in,
         userId: data.user_id || "",
@@ -84,7 +77,7 @@ export const useAuthStore = defineStore("auth", () => {
         avatarUrl: data.avatar_url || "",
       });
     } catch {
-      isLoggedIn.value = false;
+      if (request === statusRequest) isLoggedIn.value = false;
     }
   }
 
@@ -139,19 +132,14 @@ export const useAuthStore = defineStore("auth", () => {
 
   /** 拉取已保存账号列表（登录 / 登出 / 切换后调用以刷新下拉）。 */
   async function fetchAccounts() {
-    // 非 MyGo（浏览器视觉验收）：样例账号列表，见 api/devMock.ts。
-    if (!isMyGo()) {
-      const data = mockAuthAccountsList();
-      accounts.value = data.accounts ?? [];
-      activeAccountId.value = data.active ?? "";
-      return;
-    }
+    const request = ++accountsRequest;
     try {
-      const data = await Auth.accountsList() as AuthAccountsResponse;
+      const data = isMyGo() ? await Auth.accountsList() as AuthAccountsResponse : mockAuthAccountsList();
+      if (request !== accountsRequest) return;
       accounts.value = data.accounts ?? [];
       activeAccountId.value = data.active ?? "";
     } catch {
-      // 索引读取失败不阻塞主流程：保留旧列表，下次操作再试
+      // 索引读取失败不阻塞主流程，保留旧列表，下次操作再试。
     }
   }
 
@@ -187,6 +175,8 @@ export const useAuthStore = defineStore("auth", () => {
   }
 
   function clearAuth() {
+    statusRequest++;
+    accountsRequest++;
     isLoggedIn.value = false;
     userId.value = "";
     pixivId.value = "";

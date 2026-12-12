@@ -1,3 +1,4 @@
+import { assert, check } from "./assert";
 import { createApp, createVNode, nextTick, ref } from "vue";
 import { createPinia } from "pinia";
 import { createI18n } from "vue-i18n";
@@ -9,7 +10,6 @@ import enUS from "../src/locales/en-US";
 import "../src/styles/main.css";
 import "../src/material";
 
-function assert(value: unknown, message: string): asserts value { if (!value) throw new Error(message); }
 const wait = (ms = 40) => new Promise(resolve => setTimeout(resolve, ms));
 const settle = async () => { await nextTick(); await wait(); };
 const until = async (check: () => boolean, message: string) => { const end = Date.now() + 5000; while (!check()) { assert(Date.now() < end, message); await wait(20); } };
@@ -24,8 +24,10 @@ const info = {
 let log = '[WARN] 翻译服务流内错误：{"code":"1301","message":"内容审核拒绝"}';
 let reads = 0, clears = 0, copies = "", fail = false, cacheBusy = false;
 let settingsReads = 0;
+let saveGate = Promise.resolve();
 const stub: MyGoStub = installMyGoStub(async (method, args) => {
-  if (method === "Settings.Get") { settingsReads++; return settings.settings; }
+  if (method === "Settings.Get") { settingsReads++; return { ...settings.settings, output_dir: "D:/mock" }; }
+  if (method === "Settings.Save") return saveGate;
   if (method === "Maintenance.Info") return structuredClone(info);
   if (method === "Maintenance.ReadLogs") { reads++; if (fail) throw "模拟日志读取失败"; return log; }
   if (method === "Maintenance.ClearCache") { if (cacheBusy) throw "小说翻译正在进行，请完成后再清理"; clears++; const kind = args[0] as "translation" | "images"; info[kind].bytes = 0; info[kind].files = 0; return {}; }
@@ -35,11 +37,57 @@ const stub: MyGoStub = installMyGoStub(async (method, args) => {
 Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async (path: string) => { copies = path; } } });
 const show = ref(false);
 createApp({ render: () => createVNode(Dialog, { show: show.value, "onUpdate:show": (value: boolean) => { show.value = value; } }) }).use(pinia).use(i18n).mount("#app");
+async function verifySaves() {
+  const dialog = document.querySelector<HTMLDialogElement>(".settings-dialog")!;
+  const save = dialog.querySelector<HTMLButtonElement>(".settings-dialog-footer md-filled-button")!;
+  const cancel = dialog.querySelector<HTMLButtonElement>(".settings-dialog-footer md-text-button")!;
+  const saves = () => stub.calls.filter(call => call.method === "Settings.Save");
+  const download = [...dialog.querySelectorAll<HTMLElement>(".settings-nav-item")].find(el => el.textContent === "下载")!;
+  download.click();
+  await nextTick();
+  const field = dialog.querySelector<HTMLElement & { value: string; error: boolean }>("#max-wait")!;
+  const edit = (value: string) => {
+    field.value = value;
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  };
+  for (const value of ["", "0", "29", "86401", "30.5"]) {
+    edit(value);
+    save.click();
+    await settle();
+    assert(field.error && dialog.open && !saves().length, `非法等待秒数 ${value} 应就地报错且不写入`);
+  }
+  const original = settings.settings.max_wait_seconds;
+  for (const [index, seconds] of [30, 86400].entries()) {
+    let finish!: () => void;
+    saveGate = new Promise((resolve, reject) => {
+      finish = () => index ? resolve() : reject(new Error("模拟保存失败"));
+    });
+    edit(String(seconds));
+    // 同步连点时 DOM 尚未来得及禁用，处理器也必须防重入。
+    save.click(); save.click(); cancel.click();
+    await nextTick();
+    dialog.dispatchEvent(new Event("cancel", { cancelable: true }));
+    dialog.querySelector<HTMLElement>(".settings-dialog-header md-icon-button")!.click();
+    dialog.click();
+    await settle();
+    assert(dialog.open && !document.querySelector(".unsaved-dialog[open]") && save.disabled && cancel.disabled, "在途保存阻止关闭、回滚与重复提交");
+    assert(saves().length === index + 1 && (saves()[index].args[0] as { max_wait_seconds: number }).max_wait_seconds === seconds,
+      `${seconds} 秒合法且仅提交一次`);
+    finish();
+    await settle();
+    if (!index) assert(dialog.open && !save.disabled && !cancel.disabled && field.value === String(seconds) && settings.settings.max_wait_seconds === original,
+      "失败保留草稿、不污染已保存值，并允许重试");
+    else assert(!dialog.open && settings.settings.max_wait_seconds === seconds, "重试成功关闭并提交新值");
+  }
+}
+
 async function run() {
   await settle();
   assert(settingsReads === 0, "设置弹窗未打开时不应读系统凭据");
   show.value = true; await settle();
   await until(() => settingsReads === 1, "打开设置后读取凭据状态");
+  await verifySaves();
+  show.value = true; await settle();
   [...document.querySelectorAll<HTMLElement>(".settings-nav-item")].find(el => el.textContent === "维护")!.click(); await settle();
   const panel = () => document.querySelector<HTMLElement>(".maintenance-storage")!;
   const click = async (root: Element, label: string) => { const button = [...root.querySelectorAll<HTMLElement>("md-text-button,md-filled-button")].find(el => el.textContent?.trim() === label); assert(button, `找到 ${label}`); button.click(); await settle(); };
@@ -82,10 +130,10 @@ async function run() {
     assert(confirm.open && confirm.textContent?.includes("共享设定集"), "迟到的关闭事件不得改变译文清理目标");
     await click(confirm, "取消");
     await until(() => !confirm.open, "取消后关闭确认框");
-    assert(clears === 0 && info.translation.bytes === 2048 && info.logs.bytes === 8192, "每次取消均保留所有缓存和日志");
+    check(clears === 0 && info.translation.bytes === 2048 && info.logs.bytes === 8192, "每次取消均保留所有缓存和日志");
   }
   cacheBusy = true; await askClear(translation); await confirmClear();
-  assert(clears === 0 && panel().textContent?.includes("2 KiB"), "进行中拒绝不丢失统计");
+  check(clears === 0 && panel().textContent?.includes("2 KiB"), "进行中拒绝不丢失统计");
   // 失败分支的 finally 会再刷新一次信息；等 busy 释放后按钮才能再次打开确认框。
   await until(() => !translation.querySelector("md-text-button")?.hasAttribute("disabled"), "清理失败后按钮恢复可用");
   cacheBusy = false; let cacheCleared = false;
@@ -102,7 +150,7 @@ async function run() {
   await until(() => document.querySelector(".maintenance-log")?.textContent === "暂无日志" && info.logs.bytes === 0, "清日志后显示空态");
   assert(document.querySelector<HTMLElement>(".maintenance-log")?.textContent === "暂无日志", "清日志后显示空态");
   assert(panel().textContent?.includes("0 B"), "清日志后大小归零");
-  assert(clears === 2 && info.images.bytes === 1048576, "两次明确确认只分别清理译文和日志");
+  check(clears === 2 && info.images.bytes === 1048576, "两次明确确认只分别清理译文和日志");
   show.value = false; await settle(); const stoppedReads = reads; await wait(2100); assert(reads === stoppedReads, "关闭弹窗停止轮询");
   // 重新打开时 SettingsDialog 会按打开方意图回到「通用」分区，需要再次点「维护」。
   show.value = true; await settle(); await settle();
@@ -112,6 +160,6 @@ async function run() {
   await until(() => document.querySelector(".copy-trigger")?.getAttribute("aria-label") === "Copy path", "英文文案齐全");
   i18n.global.locale.value = "zh-CN";
   Object.assign(window, { __maintenancePreview: (mode: string) => { document.documentElement.classList.toggle("dark", mode === "dark"); }, __maintenanceLoading: () => { show.value = false; } });
-  document.querySelector("#maintenance-result")!.textContent = "PASS：大小统计、三处路径复制、原始错误展示、轮询更新与关闭停止、读取失败及重试、取消/任务互斥/清缓存通知、清日志空态、中英文";
+  document.querySelector("#maintenance-result")!.textContent = "PASS：最大等待边界、保存防重与失败重试、大小统计、三处路径复制、原始错误展示、轮询更新与关闭停止、读取失败及重试、取消/任务互斥/清缓存通知、清日志空态、中英文";
 }
 run().catch(error => { document.querySelector("#maintenance-result")!.textContent = `FAIL: ${error instanceof Error ? error.stack : String(error)}`; console.error(error); }).finally(() => stub.uninstall());

@@ -6,8 +6,8 @@
 
 - 分别计算 `main.go` 和 `internal/` 下所有非 `_test.go` 的物理行，含空行和注释。生产 Go 从 50,053 行到 48,420 行，新增 2,308 行、删除 3,941 行，净减 1,633 行（3.26%）。主要合并了任务启停与收尾、版本戳和产物访问、文件替换、字符串窗口及流式处理的重复实现。测试和文档另计，整个仓库未减半。
 - 16 个基准中 5 个局部输入的中位数超过百倍。普通 5,000 行合并约 2.67 倍，完整模拟 Agent 流约 3.01 倍。未测整个应用的提速。
-- 前端 17 个验收页通过。跨平台验证为 `CGO_ENABLED=0` 下的 Windows amd64、Linux amd64、macOS arm64 与 amd64 主程序编译，未做签名、安装或异机运行。构建仍提示部分前端分块超过 500 kB。
-- 历史修复按下方短哈希逐项索引。迁移后的 20 条均至少覆盖一个相关行为。旧版本中只适用于 Tauri 等已移除技术栈的修复、部分视觉与系统交互仍有缺口。
+- Go 优化阶段的 17 个验收页通过。当时的跨平台验证为 `CGO_ENABLED=0` 下的 Windows amd64、Linux amd64、macOS arm64 与 amd64 主程序编译，未做签名、安装或异机运行。构建仍提示部分前端分块超过 500 kB。
+- 后续桌面回归覆盖 19 个验收页。历史索引保留 179 个提交来源，其中 134 条有可重复的行为检查，4 条保留为平台验证，41 条所属实现已退役。
 
 ## 复现
 
@@ -17,6 +17,10 @@
 .\dev.ps1 test
 .\dev.ps1 check
 .\dev.ps1 test-ui
+node frontend/tests/run.mjs
+Push-Location frontend
+bun --no-env-file x vue-tsc --noEmit -p tests
+Pop-Location
 bun --no-env-file test ./scripts/release.test.ts
 .\scripts\test-dev.ps1
 go mod tidy -diff
@@ -44,6 +48,22 @@ foreach ($pkg in 'agent','creds','llm','textutil','translate','translation') {
 ```
 
 这次对 12 个目标各运行 60 秒，累计 8,383,288 次执行。对协议分帧、推理历史、流式隐私和预算边界另跑一轮，累计 1,634,557 次执行。这些是运行次数，包含重复或变异输入。另用固定随机源对比基线原文准备和切块逻辑，1,500 个样本未发现差异。差分时通过临时 Go overlay 加入旧函数，未把两份实现同时保留在仓库中。
+
+## 桌面回归（2026-12-12）
+
+Windows x64 上的 19 个验收页在开发构建和带入口 CSP 的生产构建各通过 19/19。Go 离线测试、竞态检测各通过 28 个含测试的包。前端、验收页分别做类型检查。浏览器使用真实 Vue 组件、Material 控件、DOM 和 CSS，接口来自合成数据或可控的 MyGo 调用。只跑部分页面可在 `node frontend/tests/run.mjs` 后传入页面名，开发构建另加 `--dev`。验收页不进入发行包。
+
+| 被反例推翻的假设 | 回归判据 |
+|---|---|
+| 同一文件路径或记录下标代表同一次操作 | 搜图 A→B→A 只接受最后一次请求。历史重排保留所选记录，删除前的快照不能把它加回来。失败缩略图只在重读后重试。 |
+| 页签或进度事件会带回完整的翻译计划 | 进度事件只带计数。已有同块数计划沿用真实 ID，细分后打开预览按需补读计划。只改变跳过计数也要失效缓存，另一篇小说不回源。 |
+| 旧请求结束时可以无条件写结果和清忙碌状态 | 模拟账号并发刷新、跨作品评论迟到、预览强制刷新前后成功及失败。只有当前请求能更新对应界面，根评论与回复分开提交。 |
+| 重新显示同一图片一定会再收到加载事件 | 重置相同地址时验证图片重新完成解码。双页入口按所属跨页对齐，末页允许单张。 |
+| 原生关闭事件一定先于下一次打开 | 取消再打开时主动派发上一轮关闭事件，确认目标不丢失，重复确认只提交一次。 |
+
+- Windows MyGo 开发版用 WebView2 核对菜单唤出和收起、连续退出请求与取消、搜索快捷键及输入。修改验收页时该页重跑，桌面端打开的对话框保持。登录由本机使用者手动确认。在线测试验证指纹和公开接口的匿名对照，不能据此推断账号行为。
+- 浏览器还检查了不同窗口下的阅读器、系列底栏与翻译浮层。浮层在 884×625、1184×965 视口中高 500 像素，在 664×465 中高 369 像素。导航与搜索历史两页另连续运行四轮。
+- 已合并重复的生产设置测试入口，移除对固定表情总数的断言与无激活的重复挂载。对旧依赖、旧平台脚本和模板写法只保留历史索引。系统菜单、签名授权、安装升级的人工边界见 `TODO.md`。
 
 ## 性能测量
 
@@ -190,10 +210,9 @@ for i, obligation in enumerate([formula, *formula.children()]):
 git log 29dd10f --no-merges --format='%h%x09%s' | Where-Object { $_ -match '\tfix(\(.*?\))?:' }
 ```
 
-- **性质** 95 条。至少一个相关行为有参数组合、序列、变形或模糊测试。
-- **界面** 39 条。交互或视觉验收未逐条建模。
-- **平台** 4 条。依赖宿主、系统、打包或发布环境。
-- **替换** 41 条。实现路径已退出当前技术栈。
+- **性质** 134 条。原有 95 条加 39 条界面修复。每条至少有一项现行行为可通过参数组合、操作序列、变形或模糊测试复查。浏览器只覆盖所列样本，不代表所有像素和平台均已验证。
+- **平台** 4 条。另记真实系统或打包证据，Windows 结果不外推到 macOS。
+- **替换** 41 条。相关路径已退出当前技术栈，不再列为待补用例。
 
 ### MyGo 迁移后的 20 条修复
 
@@ -222,16 +241,23 @@ git log 29dd10f --no-merges --format='%h%x09%s' | Where-Object { $_ -match '\tfi
 
 | 修复提交 | 分类 | 保留语义和边界 |
 |---|---|---|
-| `4e7919b` `d7459f2` `901ba60` `5e070af` `073cb02` `1d702f2` `a96a1ea` `830aa83` `c84997c` `e962290` | 界面 | 搜图、作者页、侧栏、下拉、缓存和翻译浮窗。尺寸、位置与焦点需多窗口验收。 |
+| `4e7919b` `5e070af` | 性质 | `search-history.ts` 以真实 CSS 列数构造单项、整行、多一项、多行加尾项，核对降序前缀和全量展开。`navigation.ts` 在窄窗核对缩略图与顶栏。 |
+| `d7459f2` `901ba60` | 性质 | `author-follow.ts` 在两种宽度下展开多行简介，收起按钮与正文首行对齐且不相交，焦点往返。`navigation.ts` 跨来源比较相似度。 |
+| `073cb02` `1d702f2` | 性质 | `search-history.ts` 核对实际点击命中、长历史内部滚动、删除与刷新交错、搜索 A→B→A 后旧成功及旧失败、详情往返不重复搜索。 |
+| `a96a1ea` `61d2943` | 性质 | `account-settings.ts` 覆盖两个密钥字段的聚焦、不同账号下的菜单键盘循环与多种关闭方式。登录异常另见 `security-lifecycle.ts`。 |
+| `830aa83` | 性质 | `navigation.ts` 在 680×1000 与 1000×680 下分别挂载作品页，根容器始终占满视口，作品区仅在竖屏纵排。未模拟系统最大化。 |
+| `c84997c` `e962290` `b5c7e1f` `823a70a` | 性质 | `translation.ts` 对照视口高度、侧栏及左右偏移，反复切换四个页签检查顶部、高度与滚动位置。未测所有系统缩放比。 |
 | `aa0620d` `1bc3a8e` | 性质 | `navigation.ts` 覆盖深链、来路栈逆序返回及窄屏定位。作者资料的全部尺寸另需验收。 |
 | `ae0e2c0` `446e522` | 性质 | `search-counts.ts` 请求中从四列切到五列再到七列，搜索与排行旧响应倒序迟到。 |
-| `7edc75d` `c8aa5f9` `8724b8e` `61d2943` `94e661c` `391fe24` `232d52a` | 界面 | 禁用、焦点、键盘、重复提交、下载选择和路径。`workspace.ts`、`maintenance.ts` 等仅覆盖部分路径。 |
+| `7edc75d` `c8aa5f9` `391fe24` | 性质 | `workspace.ts` 变换译文状态和作品 ID，核对禁用与提示，覆盖三类任务删除的可达名、取消、迟到关闭与防重。`maintenance.ts` 验证设置保存失败与重试。未逐个核对历史五个弹窗。 |
+| `8724b8e` `94e661c` | 性质 | `detail.ts` 验证阅读器在正文、输入框、滑杆、弹窗与组字时的按键归属。`startup-viewer.ts` 验证重试、焦点返回、单页滚轮及全屏切换。 |
+| `232d52a` `7d0489f` | 性质 | `account-settings.ts` 在五种色板和明暗模式间切换，核对预览、取消恢复与前景背景对比度。 |
 | `c545ea3` | 性质 | `TestBrowseUserFollowOrchestration` 交叉验证关注与取消、配置、模拟失败和后续调用次数。真实第三方验证未运行。 |
 | `80065e2` | 性质 | `TestParseDetailSeriesOrderUsesOrderField` 交叉验证两种详情、两种 ID 表示、缺失和冲突的话序字段。 |
 | `dc3aea3` | 性质 | `TestConnectionIndependentOfSyncScope` 交叉验证八种同步范围与有无远端备份。`security-lifecycle.ts` 核对连接按钮和探测条件。 |
 | `a8aac99` | 性质 | `translation.ts` 改变等待确认时的计数，检查进度条隐藏。 |
 | `c667caf` `1abf237` | 性质 | `search-counts.ts` 对七种总数拼接真实组件的所有显示页，比较原始序列及接口页调用。 |
-| `c89baf6` | 界面 | 等待上限、预览守卫、评论互斥跨多个路径。`translation-tasks.ts`、`comments.ts` 仅部分覆盖。 |
+| `c89baf6` | 性质 | `maintenance.ts` 覆盖 30 到 86,400 秒的边界与小数；`translation.ts`、`translation-tasks.ts` 模拟预览失效和逆序返回；`comments.ts` 检查同一评论防重及不同评论并发。 |
 | `acf7db0` | 性质 | `search-counts.ts` 变换七种总数检查末页刷新，`security-lifecycle.ts` 另测列表迟到响应。 |
 | `9a82aef` | 性质 | `FuzzRubyConservation`、`TestBudgetGrantsConserveTotal`、`TestBudgetCommitFailureAndCheckpoint`。另有 `TestJobE2EContentRefusalFailsFastThenSkipCompletes`。 |
 | `5c906fc` `40a7738` `7965599` | 替换 | 旧更新器已由 ADR 0059 取代。`update.ts` 覆盖现行交互，旧网络回退细节不再适用。 |
@@ -240,30 +266,39 @@ git log 29dd10f --no-merges --format='%h%x09%s' | Where-Object { $_ -match '\tfi
 | `7d9a7b1` `6ec930b` | 性质 | `FuzzDispatchIDs`、`TestConcurrentSplitKeepsAllDerivedChunks`、`TestReviewNeverEnablesDisabledThinking`。 |
 | `6574c92` `b368a73` | 性质 | `TestCancellationAcrossStates` 与 `TestJobCommandIsolation` 检查内存、磁盘、终态、重复取消和跨任务隔离。排队退出和 panic 另有固定用例。 |
 | `4009575` `010416a` `74a4f34` | 性质 | `TestConcurrentEventDelivery`、`FuzzWindows` 及 `translation-tasks.ts` 分别覆盖发送顺序、尾窗和过期事件。 |
-| `49526f7` `4c912ce` | 性质 | `translation-tasks.ts` 覆盖两个 Job 的预览缓存、四种计数变化和完成或取消后的计时。 |
+| `49526f7` `4c912ce` | 性质 | `translation-tasks.ts` 覆盖两个 Job 的预览缓存、五种计数变化和完成或取消后的计时。 |
 | `3d32553` `35a3558` `4dda6ef` `b6970fe` `e9176de` | 性质 | `TestTurnLimitContinuationGateAndMessage`、`TestContinuationStopSequences`、`TestContinuationActionPriority`、`TestProgressSnapshotCountsArtifacts` 覆盖主子轮次、空转、动作优先级与重置后的计数。 |
 | `c438bc8` `d12573c` | 性质 | `TestReviewStateSpace`、`TestConcurrentReworkQuotas`、`TestReadyPageIntersection` 覆盖放行、返工、收尾。 |
 | `7853a45` `d667975` `7b98c83` | 性质 | `TestBudgetRestartConservation`、`FuzzBudgetBounds`、`FuzzTokenWindows`、`TestEmergencyTruncateBelowInitialCap` 覆盖旧任务上限升级、饱和、删减和截断。 |
 | `3dc80df` | 性质 | `TestNextDelayRetryAfterWinsAndOverMaxMeansPause` 穷举重试上限前后与服务等待时间边界，另测 `TestFailureClassRetryability`。未验证底栏未知页码。 |
 | `e54e1e7` | 性质 | `search-counts.ts` 遍历三项结果的七个非空缺失子集，比较计数补齐前后的排序及请求批数。 |
 | `b340ac7` | 性质 | `TestIncompleteStageLocalizesStuckPhase` 穷举 3 块的 8 种拒绝集合，只有待译块全部被拒才报告内容拒绝。启动合并还有固定测试。 |
-| `b5c7e1f` `6faf3af` `823a70a` | 界面 | 预览缓存、计时和窄窗。`translation-tasks.ts`、`translation.ts` 有示例，未做长时间内存及全尺寸验证。 |
+| `6faf3af` | 性质 | `translation-tasks.ts` 交叉设置 640、820、1280 像素与短标题、长中文和连续拉丁字符，底栏任务与取消入口不重叠。 |
 | `f395832` | 性质 | `TestIssuesViewSortsBySeverityThenChunkOrder` 对比三块的 6 种计划顺序及无计划回退，严重度、诊断内容与未解决集合不变。 |
 | `3ca071c` `0365349` `138b012` `7658e1b` `2b83996` `776659b` | 性质 | `TestOutputCapPowerSet`、`FuzzStreamPartitions`、`TestStreamPrefixes` 覆盖输出上限、混合流、完成信号。上游服务超时和文案仍需单独验收。 |
 | `b5e5ac4` | 性质 | `workspace.ts` 往返作者与相关推荐，核对插画详情复用。 |
 | `36d5889` | 性质 | `loading.ts` 在三种页数和三种分级的组合中检查两类徽标并存。 |
-| `19a7615` `4a19c47` `74a6b28` `8bfb594` `332355b` `4421364` `021a96b` `aef26bb` `0d8c623` `c772ef7` `f929b36` `c2e2dbf` | 界面 | 列表、导航、历史、阅读器、设置和图片交互。现行验收页包含 `navigation.ts`、`detail.ts`、`startup-viewer.ts`，未逐条还原旧故障。 |
+| `19a7615` `caa73a7` `16078f6` | 性质 | `account-settings.ts` 改变账号、头像成败、显示名长度及侧栏开合次序，旧重试不覆盖新头像，头像维持正方形。 |
+| `4a19c47` `8bfb594` `c772ef7` | 性质 | `detail.ts` 组合插画与小说系列的空、单条、多条目录和滚动位置，检查阅读器及系列页的底栏与正文交界。 |
+| `74a6b28` | 性质 | `detail.ts` 覆盖明暗两种模式 × 五种色板 × 五种纸色，原文和译文均达到 4.5∶1 的最低对比度。 |
+| `332355b` | 性质 | `comments.ts` 交叉检查根评论、回复及临界长度时的字数计数、文本表情、贴图与草稿归属。 |
+| `4421364` | 性质 | `account-settings.ts` 用三种界面语言展开翻译设置并解析示例。`translation.ts` 与 `maintenance.ts` 均在生产 CSP 下重跑。 |
+| `021a96b` | 性质 | `navigation-context.ts` 在页面注入的路由实例和模块实例不同时，验证多层导航与详情加载失败后的返回。 |
+| `aef26bb` `0d8c623` | 性质 | `search-history.ts` 在三组分级数据间往返切换全局过滤，检查可见子序列、总量、请求次数和分页与搜索按钮的边界。 |
+| `f929b36` `c2e2dbf` `9f5c21b` | 性质 | `startup-viewer.ts` 覆盖明暗占位、同地址重建、加载失败重试、单双页与奇偶尾页、全屏回落和连按导航。 |
 | `a4a7b52` | 性质 | `TestSessionCacheLateResponse`、`TestSessionCacheUIDAndInvalidate`、`TestSharedSessionCancellation` 覆盖失效、超时和共享请求的独立取消。 |
 | `d5e9938` `c514db4` | 性质 | `TestResponseErrorsNeverBecomeUnsent`、`TestHTTPRetryStatusRange`、`TestSessionHeaderDependsOnlyOnHost` 覆盖错误阶段与地址变换。 |
 | `d9b69e4` | 性质 | `TestConstraintResetAllowsRescanAndKeepsTerms`、`TestFreezeConstraintsRequiresCompleteScansAndKeepsExistingTerms` 覆盖多轮重扫与候选译名冲突。 |
-| `9be7b84` | 性质 | `security-lifecycle.ts` 验证外链输入与两组件反复挂载卸载，未复现历史依赖版本。 |
+| `9be7b84` | 性质 | `security-lifecycle.ts` 核对外链调用次数和 KeepAlive 激活、停用、重新激活及卸载时的监听数，未复现历史依赖版本。 |
 | `f98f311` `9dcd640` | 性质 | `detail.ts` 跨三种作品验证标签与计数，`search-counts.ts` 交叉验证四类纯数字直达。 |
 | `5776fa8` `e10bd22` | 性质 | `TestChannelPathSelectsServerR18Mode`、`TestCommentsClosedEnvelopeAndBadRequestGate` 覆盖服务端频道模式与错误种类、状态码的组合。 |
 | `3ea60f2` | 性质 | `search-counts.ts` 检查取消排序后恢复原始顺序。控件位置仍需视觉验收。 |
 | `9ecd2d4` `4fc8f8b` `4ef25e3` `f81a22e` `95c7bfd` `f4f5272` `0e07514` `5b05744` `68ff2cb` `cd30a03` | 替换 | 旧 AppImage、Tauri、MSVC、BoringSSL、插件和打包脚本。 |
-| `534b4c8` `db545c1` `5ae9393` `b4c672b` | 平台 | 发布资产名、快捷键、系统退出及图标。需发行构建和多平台实机。 |
+| `534b4c8` `b4c672b` | 平台 | 在本机发行产物中核对两个安装文件名与工作流、源图跟踪和两端图标，未发布到 GitHub。 |
+| `db545c1` `5ae9393` | 平台 | Windows 开发版实际操作 Alt、Esc、Ctrl+Q。退出确认另用合成事件覆盖，macOS 的 Cmd+Q 和系统退出仍需实机。 |
 | `aca051f` | 性质 | `startup-viewer.ts` 双图方向切换的 24 步按键序列，检查布局和当前页。 |
-| `7d0489f` `9f5c21b` `caa73a7` `0a01efb` `16078f6` `5892079` | 界面 | 主题、图片占位、退出确认、侧栏头像与旧历史模板。生产构建只能覆盖其中的编译问题。 |
+| `0a01efb` | 性质 | `account-settings.ts` 在 1、3、6 次退出请求、取消重开和迟到关闭后，只让明确确认触发宿主退出。 |
+| `5892079` | 性质 | `security-lifecycle.ts` 让小说和插画共用数字 ID，在宫格与列表中反转顺序，勾选跟随类别与 ID。旧模板的编译细节不单独固化。 |
 | `9063b46` `6202aeb` | 性质 | `TestPathToPximgURLHandlesEncodedAndRaw`、`TestParseNextDataToken` 检查编码层数和状态包装。街卡封面、CDN 重试仍需单独验收。 |
 | `78a7565` | 性质 | `TestLogoutFallsBackToFirstRemainingAccount` 在 1、2、3、5 个模拟账号间选择起点并逐次退出，核对默认账号、剩余列表与缓存失效。未使用系统凭据。 |
 | `696a8b0` `d4a90e6` `20d1dcb` `99d5928` `eb66c1a` `9f1b023` `f1c7f55` `81e8948` `936522d` `94bc98f` `c6d23b1` `b8ed9d7` `415882f` `307a0ac` `68b33e7` | 替换 | 旧内嵌浏览页的注入、布局、跨窗口同步及深色补丁已退出当前架构。 |

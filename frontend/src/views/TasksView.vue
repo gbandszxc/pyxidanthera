@@ -49,7 +49,7 @@
       </section>
       <AppPagination class="pagination" v-model:current-page="page" :total="filteredTasks.length" :page-size="pageSize" :page-size-options="pageSizes" @change="onPagerChange" />
     </template>
-    <dialog ref="confirmDialog" class="m3-dialog" :aria-label="confirmText" @close="pendingAction = null"><p>{{ confirmText }}</p><div class="m3-row dialog-actions"><md-text-button @click='confirmDialog?.close()'>{{ t("common.cancel") }}</md-text-button><md-filled-button @click="runPendingAction">{{ t("common.delete") }}</md-filled-button></div></dialog>
+    <dialog ref="confirmDialog" class="m3-dialog" :aria-label="confirmText" @close="onConfirmClosed"><p>{{ confirmText }}</p><div class="m3-row dialog-actions"><md-text-button @click='confirmDialog?.close()'>{{ t("common.cancel") }}</md-text-button><md-filled-button @click="runPendingAction">{{ t("common.delete") }}</md-filled-button></div></dialog>
   </div>
 </template>
 
@@ -100,7 +100,18 @@ function openConfirm(action: string) { pendingAction.value = action; confirmDial
 async function deleteOne(id: string) { deletingTaskIds.value = new Set(deletingTaskIds.value).add(id); try { const { deleted } = await taskStore.deleteTask(id); notify(t("tasks.deleted", { count: deleted })); await refreshTasks(); } catch { notify(t("common.deleteFailed")); } finally { const next = new Set(deletingTaskIds.value); next.delete(id); deletingTaskIds.value = next; } }
 async function deleteBatch() { batchDeleting.value = true; try { const { deleted } = await taskStore.deleteTasks(selectedTaskIds.value); notify(t("tasks.batchDeleted", { count: deleted })); selectedTaskIds.value = []; await refreshTasks(); } catch { notify(t("common.deleteFailed")); } finally { batchDeleting.value = false; } }
 async function clearCompleted() { clearingCompleted.value = true; try { const { deleted } = await taskStore.deleteCompletedTasks(); notify(t("tasks.completedCleared", { count: deleted })); await refreshTasks(); } catch { notify(t("common.deleteFailed")); } finally { clearingCompleted.value = false; } }
-async function runPendingAction() { const action = pendingAction.value; confirmDialog.value?.close(); if (action === "clear") await clearCompleted(); else if (action === "batch") await deleteBatch(); else if (action) await deleteOne(action); }
+function onConfirmClosed() {
+  // 原生 close 事件可能迟于下一次 showModal，不能清除新目标。
+  if (!confirmDialog.value?.open) pendingAction.value = null;
+}
+async function runPendingAction() {
+  if (!confirmDialog.value?.open) return;
+  const action = pendingAction.value;
+  confirmDialog.value.close();
+  if (action === "clear") await clearCompleted();
+  else if (action === "batch") await deleteBatch();
+  else if (action) await deleteOne(action);
+}
 watch(() => taskStore.tasks, () => {
   const ids = new Set(filteredTasks.value.map(task => task.task_id));
   selectedTaskIds.value = selectedTaskIds.value.filter(id => ids.has(id));

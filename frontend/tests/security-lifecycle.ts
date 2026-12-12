@@ -1,4 +1,5 @@
 /** 使用合成凭据与可控 IPC，验证迟到响应及监听器生命周期；不访问真实账号。 */
+import { assert, check } from "./assert";
 import { createApp, effectScope, h, KeepAlive, nextTick, ref, type Component } from "vue";
 import { createPinia } from "pinia";
 import { createI18n } from "vue-i18n";
@@ -19,7 +20,6 @@ import { installMyGoStub, type MyGoStub } from "./mygo-stub";
 import zhCN from "../src/locales/zh-CN";
 import "../src/material";
 
-function assert(value: unknown, message: string): asserts value { if (!value) throw new Error(message); }
 const settle = async () => { await nextTick(); await new Promise(resolve => setTimeout(resolve, 0)); };
 const pinia = createPinia();
 const settings = useSettingsStore(pinia);
@@ -27,7 +27,6 @@ const i18n = createI18n({ legacy: false, locale: "zh-CN", messages: { "zh-CN": z
 const router = createRouter({ history: createMemoryHistory(), routes: [{ path: "/", component: { render: () => h("div") } }] });
 let pendingStatus: Promise<unknown> | undefined;
 let pendingLogin: Promise<unknown> | undefined;
-let openerCalls = 0;
 let discoverCalls = 0;
 let resolveDiscover: (data: unknown) => void = () => {};
 const stub: MyGoStub = installMyGoStub(async (method) => {
@@ -118,12 +117,12 @@ async function run() {
     try { await openInBrowser(url); } catch { rejected = true; }
     assert(rejected, "危险 scheme 与 URL 凭据在 opener 前被拒绝");
   }
-  assert(openerCalls === 0, "被拒绝的地址不调用系统 opener");
+  const openerCalls = () => stub.calls.filter(call => call.method === "App.OpenExternal").length;
+  assert(openerCalls() === 0, "被拒绝的地址不调用系统 opener");
   await openInBrowser("https://www.pixiv.net/artworks/42");
   await openInBrowser("http://example.com/work");
   // 外链走 App.OpenExternal 绑定方法（宿主再做一次 http/https + userinfo 校验）。
-  openerCalls = stub.calls.filter(call => call.method === "App.OpenExternal").length;
-  assert(openerCalls === 2, "正常 HTTPS/HTTP 外链仍可打开");
+  assert(openerCalls() === 2, "正常 HTTPS/HTTP 外链仍可打开");
 
   const show = ref(false);
   const login = mount({ setup: () => () => h(LoginDialog, { show: show.value, "onUpdate:show": (value: boolean) => { show.value = value; } }) });
@@ -195,6 +194,24 @@ async function run() {
   await settle();
   assert(history.items[0]?.title === "已有历史" && historyError === "合成历史读取失败", "历史读取失败保留快照并显示可读错误");
   assert(!historyPage.el.querySelector(".m3-loading"), "失败后历史列表退出 loading");
+  // 插画与小说可以同号。换列表模式、重排后，勾选不能跟着下标跑或选中另一种作品。
+  history.items.push({ ...history.items[0], category: "illustration", title: "同号插画" });
+  await settle();
+  const rows = () => [...historyPage.el.querySelectorAll<HTMLElement & { checked: boolean }>("tbody md-checkbox, .history-card md-checkbox")];
+  for (const mode of historyPage.el.querySelectorAll<HTMLElement>(".view-switch-btn")) {
+    mode.click();
+    await settle();
+    const [selected, other] = rows();
+    selected.checked = true;
+    selected.dispatchEvent(new Event("change", { bubbles: true }));
+    history.items.reverse();
+    await settle();
+    const [first, second] = rows();
+    assert(first === other && !first.checked && second === selected && second.checked, "列表和宫格都应按类别与 ID 保留勾选");
+    second.checked = false;
+    second.dispatchEvent(new Event("change", { bubbles: true }));
+    await settle();
+  }
   historyPage.dispose();
   window.removeEventListener("pyxi:notify", onNotify);
 
@@ -206,10 +223,10 @@ async function run() {
   await settle();
   resolveDiscover({ items: Array.from({ length: 10 }, (_, index) => ({ id: index + 1, kind: "illust", title: "合成插画", author_id: 1, author_name: "作者", page_count: 1, x_restrict: 0 })) });
   await settle();
-  assert(discoverCalls === 1, "停用的发现页不得为当前筛选后台连续补拉");
+  check(discoverCalls === 1, "停用的发现页不得为当前筛选后台连续补拉");
   visible.value = true;
   await settle();
-  assert(discoverCalls === 2, "恢复激活后继续补拉筛选结果");
+  check(discoverCalls === 2, "恢复激活后继续补拉筛选结果");
   resolveDiscover({ items: [] });
   await settle();
   cached.dispose();
@@ -226,6 +243,7 @@ async function run() {
     const mounted = mount(App);
     await settle();
     assert(accountReads() === before, "校验结束前不能读取账号索引");
+    assert(stub.listenerCount("app:confirm-exit") === 1, "App 只订阅一次退出确认");
     finish();
     await settle();
     assert(accountReads() === before + 1, "校验结束后只刷新一次账号索引");
@@ -236,30 +254,26 @@ async function run() {
     mounted.dispose();
     pendingStatus = undefined;
     await settle();
+    assert(stub.listenerCount("app:confirm-exit") === 0, "App 卸载时应退订退出确认");
   }
 
-  // 20 次挂载卸载：App 的退出确认订阅与以图识图的拖拽订阅都必须随卸载退订、不累积。
-  for (let n = 0; n < 10; n++) {
-    for (const [component, event] of [[App, "app:confirm-exit"], [SaucenaoView, "mygo:file-drop"]] as const) {
-      const mounted = mount(component);
+  // 拖放只在以图识图页激活时订阅。分别从激活和缓存状态直接销毁。
+  for (const stopActive of [false, true]) {
+    const active = ref(false);
+    const cachedSearch = mount({ setup: () => () => h(KeepAlive, null, { default: () => active.value ? h(SaucenaoView) : null }) });
+    for (const show of [true, false, true, false, stopActive]) {
+      active.value = show;
       await settle();
-      if (event === "mygo:file-drop") {
-        // SaucenaoView 只在 onActivated（KeepAlive）时挂拖拽；直接挂载走 onMounted 分支不订阅，
-        // 这里只断言「不累积」与卸载后为 0。
-        const before = stub.listenerCount(event);
-        assert(before === 0, "非 KeepAlive 挂载不订阅拖拽");
-      } else {
-        assert(stub.listenerCount(event) === 1, `挂载后订阅 ${event}`);
-      }
-      mounted.dispose();
-      await settle();
-      assert(stub.listenerCount(event) === 0, `卸载后 ${event} 无残留`);
+      assert(stub.listenerCount("mygo:file-drop") === Number(show), "仅激活中的以图识图页应有一份拖放订阅");
     }
+    cachedSearch.dispose();
+    await settle();
+    assert(stub.listenerCount("mygo:file-drop") === 0, "以图识图页卸载后无拖放订阅");
   }
 }
 
 run().then(() => {
-  document.querySelector("#security-result")!.textContent = "PASS：账号校验顺序、列表/游标竞态、敏感输入、外链边界、历史失败快照、停用页面停止补拉、20 次挂载卸载订阅零积累";
+  document.querySelector("#security-result")!.textContent = "PASS：账号校验顺序、列表竞态、敏感输入、外链边界、历史快照、停用补拉与拖放订阅生命周期";
 }).catch(error => {
   document.querySelector("#security-result")!.textContent = `FAIL：${String(error)}`;
   console.error(error);

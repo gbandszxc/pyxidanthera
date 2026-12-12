@@ -222,6 +222,8 @@ Pyxidanthera/
 登录窗回退（ADR 0009）。本机没有 Chrome / Edge / Chromium 时回退 webview 登录窗；
 `PIXIV_TOOL_FORCE_WEBVIEW_LOGIN=1` 强制走回退路径（测试钩子）。
 登录态序列化后的 UTF-8 字节按完整码点划分，分片边界和旧布局迁移见 §5.3。
+前端分别跟踪登录状态和账号列表的最近一次读取。切换账号或退出成功后清除旧身份时，
+两路在途结果一并失效。旧请求的失败也不能覆盖后续确认的登录状态。
 
 **CDP 登录流程**（`internal/auth/browser.go`）：
 
@@ -1104,16 +1106,23 @@ CREATE INDEX IF NOT EXISTS idx_browse_search_history_searched
 添加账号 / 设置 / 检查更新 / 版本回显 / GitHub 入口 / 退出登录）。设置弹窗 `SettingsDialog` 为 M3 原生 dialog，分组：通用 / 外观 /
 下载 / 浏览与图片 / 小说翻译 / 高级 / 维护；底部常驻取消 / 保存；脏检查、错误字段定位、
 「恢复本组推荐值」等行为不变。设置入口、更新入口、检查更新菜单由宿主 `internal/app/menu.go`
-与前端 `pyxi:open-settings` 事件协作。
+与前端 `pyxi:open-settings` 事件协作。翻译最大等待时间只接受 30 至 86,400 的整数秒。
+连续触发退出时只展示一个原生确认框。取消后重开，上一轮的关闭事件不影响当前确认。
 
 **下载页**：页签壳 `ToolsView`（默认 `/tools/tasks`）；任务卡片两行紧凑布局。下载面板在
 覆盖手动编辑的来源前弹出确认框。取消保留原草稿，前一次关闭事件即使晚到也不影响新的确认。
+任务删除确认只允许在当前弹窗打开时执行一次，旧关闭事件不清除新目标。
 下载历史支持列表 / 宫格双模式，本地已下载图片经 `pixiv-download` 协议回显，小说呈现立体书本封面；
 本地文件被移走时显示「图片已被移除」空态。偏好经 localStorage 持久化。
 `pixiv-download` 仅向主窗口回显本次会话已登记的图片。路径来自下载历史封面、以图识图历史、
 原生文件选择或拖放。回显时核对文件身份，响应不缓存（ADR 0061）。
 底部 32px 状态栏常驻，展示活跃任务与代表进度；共享 `task:progress` / `task:done` 订阅，
 保留 2s 轮询兜底。
+
+**搜索与以图识图**共用历史刷新和单条删除逻辑。只接收最后一次读取，删除成功后
+丢弃更早的读取结果。键盘高亮按记录 ID 跟随重排，输入法组字或控件已消费的按键不触发搜索。
+搜图中途换图立即作废旧请求，即使之后又选回同一文件，旧结果与错误也不回显。切回缓存页面
+保留输入和结果，不自动重搜。历史缩略图失败时保持占位，删除其他行不触发重试。
 
 **返回堆栈**：跨页面跳转使用 `router.push`，按实际来路逐层返回，保留 query/hash；
 筛选同步、表单预填与旧路径重定向使用 `replace`。返回控件统一 40×40 `md-icon-button`，
@@ -1169,6 +1178,8 @@ fail-closed（仅在「全部」档可见）。详情页仍可访问，仅在关
   全屏浮层支持单页 / 双图 / 方向切换 / 竖屏模式、胶卷缩略图、键盘与 PgUp/PgDn；
   Ctrl / Command 加滚轮交由 WebView 处理缩放。
   右键菜单保存单张 / 复制地址；R-18 遮罩。
+  查看器重置即重新挂载同地址图片，避免沿用已解码节点而收不到加载事件。双页全屏从舞台
+  或胶卷进入都对齐到所属跨页的第一张，奇数末页单独显示。
 - **ugoira 播放**：`Browse.UgoiraFrames` 取帧（`src` 600×600 优先，回退 `originalSrc`、
   `zip_urls.original`），白名单解包到 `<data>/cache/img/ugoira/<id>/`，返回
   `pixiv-ugoira` 协议 URL（Windows `http://pixiv-ugoira.localhost/...`，其它平台
@@ -1176,10 +1187,12 @@ fail-closed（仅在「全部」档可见）。详情页仍可访问，仅在关
   逐帧预载、按 delay 递归调度（下限 20ms），提供播放/暂停与帧计数；失败退回封面帧。
 - **小说阅读器**：整页固定 100vh 三行 flex；正文 16px × `novel_font_scale`；内嵌图
   `[uploadedimage:id]` 经 `pixiv-img` 显示，取不到 URL 渲染占位块；底栏字号、背景色块、
-  阅读进度条；←/→ 翻页。
+  阅读进度条；←/→ 翻页。输入框、可编辑区、滑杆、输入法组字、模态窗和已处理的按键优先，
+  包括 Shadow DOM 内的控件。
 - **详情信息**：点赞 / 收藏 / 浏览计数、发布时间（JST）、标签、系列胶囊、简介纯文本、
   pid 复制。描述与评论中的链接经 `utils/pixivLinks.ts` 统一识别；站内页面走路由跳转，
-  外部链接走 `App.OpenExternal`。
+  外部链接走 `App.OpenExternal`。根评论与回复各自拥有文本、表情、贴图和发送状态。
+  回复发送期间锁定目标，切换作品即作废旧提交的结果与收尾，避免误清当前草稿。
 - **多 P 按页下载选择器**：下载侧栏按 350ms 防抖拉详情；默认全选，任务侧按页差集只下缺页；
   已下载页来自 `Library.IllustSavedPages`；提交 `Tasks.Create` 带 0 起 `pages`。
 - **写操作边界**：支持作品收藏、作者关注、评论 / 回复 / 官方表情；无点赞。浏览端点全部
@@ -1384,6 +1397,12 @@ Broadcast 会把翻译预览、任务标题与错误码泄露给第三方页面 
 同一轮的正文与推理各自累积。运行层仅在发预览事件时截取各自末尾至多 240 个字符，
 普通增量间隔至少 120 ms。新请求和工具派发前清空预览，事件字段与归属规则不变。
 
+块预览按 Job 和块 ID 共享在途读取，缓存最多 120 项。事件未携带计划时保留同块数的
+`chunk_ids`，打开预览时如缺少计划则按需用 `Translation.Status` 补齐，保持细分后的实际顺序。
+块计划、约束版本、已译、已审、待修、跳过计数变化或进入发布和定稿状态时，只失效对应
+Job 的缓存。浮层批量预取最多三个并发，同一批切换页签不重启，进度密集时尾随合并 2 秒，
+终态立即处理挂起的刷新。面板关闭或离开预览时按需失效，旧响应不能覆盖下一批。
+
 ### 7.4 应用内更新
 
 启动 3s 后静默检查一次，仅新版弹确认；手动检查沿用账号菜单。用户确认后进入
@@ -1421,7 +1440,10 @@ bash ./dev.sh dev start  # 后台 Vite + go tool mygo dev + 窗口
 - `./dev.sh test` → `go test -count=1 ./...`（离线单测 + 集成测试）。
 - `./dev.sh test-live` → `PIXIV_LIVE_FP=1 PIXIV_LIVE_PIXIV=1 go test -count=1 -p 1 -parallel 1
   -timeout 30m -v -run '^TestLive' ./...`：实机指纹反射 + pixiv 匿名对照；默认跳过。
-- `./dev.sh test-ui` → 前端验收页批跑（Vite dev + headless Chrome）。
+- `./dev.sh test-ui` → 前端验收页批跑（独立的 Vite dev + 无头 Chrome）。开发期改动验收页
+  TypeScript 只重载对应测试页面，不打断桌面登录。测试进程可以使用空闲端口，宿主开发端口仍固定。
+- `node frontend/tests/run.mjs` 以生产构建和入口 CSP 批跑相同页面，两种模式均可按页名筛选。
+  验收页使用独立的 `tests/tsconfig.json`，构建配置的类型检查目标与前端同为 ES2020。
 - `./dev.sh check` → 前端 `bun run build`（vue-tsc + vite）+ `go tool mygo doctor` +
   `go tool mygo vet`。
 - 服务状态 `.dev/pids/`、日志 `.dev/logs/<命令>.log`；应用日志见 §9。完整用法见

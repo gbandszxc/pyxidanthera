@@ -1,4 +1,5 @@
 /** 真实更新弹窗 + 绑定调用桩；不联网、不写更新包、不启动安装器。 */
+import { assert, check } from "./assert";
 import { createApp, h, nextTick, ref } from "vue";
 import { createPinia } from "pinia";
 import { createI18n } from "vue-i18n";
@@ -51,7 +52,6 @@ const pinia = createPinia();
 createApp({ render:() => h(UpdateDialog, { ref:dialog }) }).use(pinia).use(i18n).mount("#app");
 const tasks = useTaskStore(pinia);
 const translations = useTranslationStore(pinia);
-function assert(value: unknown, message: string): asserts value { if (!value) throw new Error(message); }
 const pause = (time = 30) => new Promise(resolve => setTimeout(resolve, time));
 async function wait(check: () => boolean) { const deadline = Date.now()+2500; while (!check()) { assert(Date.now()<deadline,"等待状态超时"); await pause(); } await nextTick(); }
 function maybe(text: string) { return [...document.querySelectorAll<HTMLElement>("dialog[open] md-text-button, dialog[open] md-filled-button, dialog[open] md-outlined-button")].find(el => el.textContent?.trim()===text); }
@@ -72,7 +72,7 @@ async function run() {
   mode="success"; button("重新下载").click(); await nextTick(); button("后台下载").click();
   await pause(400); assert(!document.querySelector("dialog")!.open,"下载完成强行重开弹窗");
   await open(); await wait(() => text().includes("更新已下载"));
-  assert(installs===0,"下载完成自动启动安装");
+  check(installs===0,"下载完成自动启动安装");
   const completedDownloads=downloads;
   await close(); await open(); assert(downloads===completedDownloads && button("退出并安装更新"),"稍后安装后丢失完成包");
   await pause(100); assert(text().includes("更新已下载"),"迟到进度覆盖了完成状态");
@@ -81,18 +81,18 @@ async function run() {
   assert(button("退出并安装更新") && text().includes("无法启动安装程序"),"启动失败保留重试入口并显示错误");
   tasks.syncFailed=true;
   button("退出并安装更新").click(); await wait(() => !!maybe("仍然退出并安装"));
-  assert(button("仍然退出并安装") && installs===1,"任务状态未知时未确认或提前安装");
+  check(button("仍然退出并安装") && installs===1,"任务状态未知时未确认或提前安装");
   await close(); tasks.syncFailed=false;
   const job={ job_id:"update-test", novel_id:123, state:"running" } as TranslationJobSnapshot;
   translations.jobs.set(job.job_id,job); translations.activeByNovel.set(job.novel_id,job.job_id);
   await open(); button("退出并安装更新").click(); await wait(() => !!maybe("仍然退出并安装"));
-  assert(button("仍然退出并安装") && installs===1,"翻译任务未触发确认");
+  check(button("仍然退出并安装") && installs===1,"翻译任务未触发确认");
   button("仍然退出并安装").click(); await wait(() => installs===2 && !!maybe("退出并安装更新"));
   translations.jobs.clear(); translations.activeByNovel.clear();
   for (const snapshotMode of ["active", "error"]) {
     await close(); translationMode=snapshotMode; await open();
     button("退出并安装更新").click(); await wait(() => !!maybe("仍然退出并安装"));
-    assert(installs===2,"远端活跃任务或列表失败时提前安装");
+    check(installs===2,"远端活跃任务或列表失败时提前安装");
   }
   translationMode="empty";
   await close(); info.platform="macos"; info.package_type="dmg"; info.latest_version="1.3.1";
@@ -102,7 +102,7 @@ async function run() {
   await open(); button("下载更新").click(); await wait(() => !!maybe("退出并安装更新"));
   assert(text().includes("deb/rpm"),"Linux 指引缺失");
   installMode="hold"; button("退出并安装更新").click(); await wait(() => installs===3);
-  assert(installs===3 && !button("退出并安装更新"),"安装未锁定重复操作");
+  check(installs===3 && !button("退出并安装更新"),"安装未锁定重复操作");
   document.querySelector("dialog")!.dispatchEvent(new Event("cancel",{cancelable:true}));
   assert(document.querySelector("dialog")!.open,"启动时 Esc 关闭弹窗");
   finishInstall?.();

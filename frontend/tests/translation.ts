@@ -1,4 +1,5 @@
 /** 整篇翻译 Job 的离线验收：真实阅读器 + 真实浮层 + 设置面板；只使用 mock IPC，不访问模型服务。 */
+import { assert, check } from "./assert";
 import { createApp, nextTick } from "vue";
 import { createPinia } from "pinia";
 import { createI18n } from "vue-i18n";
@@ -14,7 +15,6 @@ import "../src/styles/main.css";
 import "../src/material";
 import enUS from "../src/locales/en-US";
 
-function assert(value: unknown, message: string): asserts value { if (!value) throw new Error(message); }
 const settle = async () => { await nextTick(); await new Promise(resolve => setTimeout(resolve, 30)); };
 const pinia = createPinia();
 const settings = useSettingsStore(pinia);
@@ -23,7 +23,7 @@ const router = createRouter({ history: createMemoryHistory(), routes: [{ path: "
 
 // ===== mock 绑定调用：Job 快照 + translation:job 事件 =====
 
-const EMPTY_COUNTS = { pages: 2, chunks: 0, translated: 0, reviewed: 0, needs_repair: 0, terms: 0 };
+const EMPTY_COUNTS = { pages: 2, chunks: 0, translated: 0, reviewed: 0, needs_repair: 0, skipped: 0, terms: 0 };
 const EMPTY_USAGE = { input: 0, output: 0, total: 0 };
 let jobSeq = 0;
 let job: TranslationJobSnapshot | null = null;
@@ -38,6 +38,8 @@ let cancelCalls = 0;
 let confirmCalls = 0;
 // 缓存行为计数:命中 store 缓存不产生后端调用,用于断言失效 / 淘汰真的回源。
 let previewCalls = 0;
+let previewGate = Promise.resolve();
+let translatedChunks = 1;
 let resultCalls = 0;
 let lastConfirmed: { terms: any[]; style: string } | null = null;
 let constraintsAwaiting = true;
@@ -105,7 +107,7 @@ function constraints(): TranslationConstraints {
 
 function previewFor(chunkId: string) {
   const order = Number.parseInt(chunkId.slice(1), 10) || 1;
-  const translated = order === 1;
+  const translated = order <= translatedChunks;
   const segmentId = `p001-l00${order}-s0`;
   return {
     chunk_id: chunkId, order,
@@ -166,7 +168,12 @@ const stub = installMyGoStub(async (method, args) => {
     if (job) job = { ...job, state: "running", message: "confirmed" };
     return null;
   }
-  if (method === "Translation.Preview") { previewCalls++; return previewFor(args[1] as string); }
+  if (method === "Translation.Preview") {
+    previewCalls++;
+    const snapshot = previewFor(args[1] as string);
+    await previewGate;
+    return snapshot;
+  }
   if (method === "Translation.Constraints") {
     if (missingConstraints) throw new Error("Command novel_translation_constraints not found");
     return constraints();
@@ -216,7 +223,17 @@ async function run() {
   const button = (label: string) => [...host.querySelectorAll<HTMLElement>(".panel-actions md-filled-button, .panel-actions md-outlined-button, .panel-actions md-text-button, .translation-mode, .panel-body md-filled-button, .panel-body md-outlined-button, .panel-body md-text-button")]
     .find(el => el.textContent?.trim() === label);
   const click = async (label: string) => { const el = button(label); assert(el, `找到按钮 ${label}（现有：${[...host.querySelectorAll(".panel-actions button, md-filled-button, md-outlined-button, md-text-button")].map(el => el.textContent?.trim()).join("/")}）`); el.click(); await settle(); };
-  const tab = async (label: string) => { const el = [...host.querySelectorAll<HTMLElement>(".panel-tab")].find(node => node.textContent?.trim() === label); assert(el, `找到 tab ${label}`); el.click(); await settle(); };
+  const tab = async (label: string) => {
+    const el = [...host.querySelectorAll<HTMLElement>(".panel-tab")].find(node => node.textContent?.trim() === label);
+    assert(el, `找到 tab ${label}`);
+    const before = popover()!.getBoundingClientRect();
+    const body = popover()!.querySelector<HTMLElement>(".panel-body")!;
+    body.scrollTop = body.scrollHeight;
+    el.click(); await settle();
+    const after = popover()!.getBoundingClientRect();
+    assert(Math.abs(before.height - after.height) < 1 && Math.abs(before.top - after.top) < 1, `切到${label}时浮窗不跳动`);
+    assert(popover()!.querySelector(".panel-body")?.scrollTop === 0, `${label}不继承上一页滚动位置`);
+  };
   const selectPage = async (page: number) => { const select = host.querySelector<HTMLSelectElement>(".page-select"); assert(select, "分页存在"); select.value = String(page); select.dispatchEvent(new Event("change", { bubbles: true })); await settle(); };
   let openDiag = "";
   const openPanel = async () => {
@@ -231,16 +248,37 @@ async function run() {
 
   // ===== 入口与浮层骨架 =====
   const trigger = host.querySelector<HTMLElement>(".translation-trigger");
-  assert(trigger?.querySelector("svg") && !popover(), "底栏 SVG 入口，初始不展开面板");
+  assert(trigger && trigger.querySelector("svg") && !popover(), "底栏 SVG 入口，初始不展开面板");
   await openPanel();
   assert(document.activeElement === popover(), `打开后焦点进入浮层（active=${document.activeElement?.tagName}.${(document.activeElement as HTMLElement | null)?.className ?? ""}，${openDiag}）`);
   assert(popover()!.textContent?.includes("整篇作品 · 2 页 · 0 块"), "头部显示整篇范围、页数与块数");
   assert(host.querySelectorAll(".panel-tab").length === 4, "浮层提供四个 tab");
   assert([...host.querySelectorAll(".panel-tab")].map(el => el.textContent?.trim()).join("/") === "状态/术语与风格/预览/问题", "tab 文案与顺序");
   assert(status().includes("尚未翻译"), "未译状态可读");
+  // 同一浮层可反复跨过左右边界，前一轮的偏移不能累积。
+  const sidebar = document.createElement("aside");
+  sidebar.className = "sidebar";
+  sidebar.style.cssText = "position:fixed;left:0;top:0;width:15vw";
+  document.body.append(sidebar);
+  const anchor = trigger.closest<HTMLElement>(".translation-menu")!;
+  for (const offset of [-70, 65, 0, -70]) {
+    anchor.style.transform = `translateX(${offset}vw)`;
+    window.dispatchEvent(new Event("resize"));
+    const rect = popover()!.getBoundingClientRect();
+    assert(rect.left >= sidebar.getBoundingClientRect().right && rect.right <= document.documentElement.clientWidth + 1,
+      `浮层避开侧栏与右边界（锚点偏移 ${offset}vw）`);
+  }
+  sidebar.remove();
+  anchor.style.transform = "";
+  window.dispatchEvent(new Event("resize"));
   // tab 键盘：右方向键切换并把焦点移到新 tab。
   const firstTab = host.querySelector<HTMLElement>(".panel-tab")!;
   const initialPanelHeight = popover()!.getBoundingClientRect().height;
+  // 常规窗口保持固定高度，低于面板与上下间距之和时才收缩。
+  Object.assign(document.querySelector<HTMLElement>("#translation-result")!.dataset, {
+    viewport: `${window.innerWidth}x${window.innerHeight}`, panelHeight: String(initialPanelHeight),
+  });
+  assert(Math.abs(initialPanelHeight - Math.min(500, window.innerHeight - 96)) < 1, "浮层仅在矮窗口收缩，普通窗口保持固定高度");
   firstTab.focus();
   firstTab.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true })); await settle();
   assert(host.querySelector('[role="tab"][aria-selected="true"]')?.textContent?.trim() === "术语与风格", "方向键切换 tab");
@@ -258,7 +296,7 @@ async function run() {
   // ===== 启动整篇翻译 =====
   await openPanel();
   await click("开始翻译");
-  assert(startCalls === 1 && lastStartForce === false, "首次启动不带 force");
+  check(startCalls === 1 && lastStartForce === false, "首次启动不带 force");
   assert(lastStartNovel?.tags?.includes("同人") && lastStartNovel?.description === "星空下的重逢。", "整篇请求包含元信息与纯文本简介");
   assert(String(lastStartNovel?.content).includes("[chapter:序章]") && String(lastStartNovel?.content).includes("[newpage]"), "整篇原文一次提交");
   assert(status().includes("排队等待中"), "启动后显示排队状态");
@@ -268,7 +306,7 @@ async function run() {
   // 事件：进入 translate 阶段（计数、当前页块、摘要、用量）。
   emitJob({
     state: "running", phase: "translate", elapsed_ms: 72000,
-    counts: { pages: 2, chunks: 3, translated: 1, reviewed: 0, needs_repair: 0, terms: 4 },
+    counts: { pages: 2, chunks: 3, translated: 1, reviewed: 0, needs_repair: 0, skipped: 0, terms: 4 },
     current: { page: 2, chunk_id: "c0002", role: "translator" },
     usage: { input: 8213, output: 1764, total: 9977 },
     preview: { summary: "星光洒落在回家的路上，她的脚步很轻。", reasoning: "", owner: { page: 2, chunk_id: "c0002", role: "translator" } },
@@ -309,14 +347,14 @@ async function run() {
   // ===== 状态页的待确认引导 =====
   // 关闭面板后任务进入待确认：重开浮层应停在状态页并给出一步到确认位置的入口。
   window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })); await settle();
-  emitJob({ state: "awaiting_confirmation", phase: "prepare_constraints", message: "awaiting confirmation", counts: { pages: 2, chunks: 3, translated: 1, reviewed: 0, needs_repair: 0, terms: 4 } });
+  emitJob({ state: "awaiting_confirmation", phase: "prepare_constraints", message: "awaiting confirmation", counts: { pages: 2, chunks: 3, translated: 1, reviewed: 0, needs_repair: 0, skipped: 0, terms: 4 } });
   await settle();
   await openPanel();
   assert(host.querySelector('[role="tab"][aria-selected="true"]')?.textContent?.trim() === "状态", "待确认重开浮层停在状态页");
   const guide = popover()!.querySelector<HTMLElement>(".confirm-guide");
   assert(guide?.textContent?.includes("术语与风格待确认"), "状态页显示待确认引导");
   for (const translated of [0, 1, 3, 1]) {
-    emitJob({ counts: { pages: 2, chunks: 3, translated, reviewed: 0, needs_repair: 0, terms: 4 } });
+    emitJob({ counts: { pages: 2, chunks: 3, translated, reviewed: 0, needs_repair: 0, skipped: 0, terms: 4 } });
     await settle();
     assert(popover()!.querySelector(".confirm-guide") && !popover()!.querySelector("md-linear-progress"), "等待确认时仅显示引导，不显示进度条");
   }
@@ -349,9 +387,14 @@ async function run() {
   assert(!popover()!.querySelector(".term-input"), "冻结后术语不可编辑");
   assert(popover()!.querySelector("md-linear-progress"), "确认后恢复进度条");
 
-  // ===== 预览 =====
-  await tab("预览");
-  await settle(); await settle();
+  // 连续切换不能让上一轮在途标记永久挡住同一块，也不能重复发出 IPC。
+  let releasePreviews!: () => void;
+  previewGate = new Promise(resolve => { releasePreviews = resolve; });
+  const beforeLoading = previewCalls;
+  for (const label of ["预览", "状态", "预览", "问题", "预览"]) await tab(label);
+  assert(previewCalls - beforeLoading === 3, "三个在途块只读取一次");
+  releasePreviews();
+  await settle();
   const chunks = [...popover()!.querySelectorAll<HTMLElement>(".chunk-item")];
   assert(chunks.length === 3, "按分块数生成块列表");
   assert(popover()!.textContent?.includes("已译") && popover()!.textContent?.includes("未译"), "块列表区分已译与未译");
@@ -370,11 +413,46 @@ async function run() {
   const previewsBefore = previewCalls;
   await store.preview(job!.job_id, "c0002");
   assert(previewCalls === previewsBefore, "counts 不变时同块重读命中缓存不回源");
-  // counts 前进（有块译完）：store 失效该 Job 的旧预览，浮层 watch 清空重取，全部回源。
-  emitJob({ counts: { ...job!.counts, translated: job!.counts.translated + 1 } });
-  // 浮层对计数跳变有 2s 尾随防抖（98e5c76），要跨过窗口才真正重取。
-  await settle(); await new Promise(resolve => setTimeout(resolve, 2100)); await settle(); await settle();
-  assert(previewCalls > previewsBefore, `counts 前进后预览缓存失效并重取（before=${previewsBefore}，after=${previewCalls}）`);
+  // 合并同一防抖窗口内的计数变化。整批仍在途中时再前进，也必须重新读取。
+  const waitRefresh = () => new Promise(resolve => setTimeout(resolve, 2100));
+  previewGate = new Promise(resolve => { releasePreviews = resolve; });
+  for (const reviewed of [0, 1, 2]) emitJob({ counts: { ...job!.counts, reviewed } });
+  await waitRefresh();
+  assert(previewCalls === previewsBefore + 3, "连续进度事件只启动一批预取");
+  translatedChunks = 2;
+  previewGate = Promise.resolve();
+  emitJob({ counts: { ...job!.counts, translated: 2 } });
+  await waitRefresh();
+  assert(previewCalls === previewsBefore + 6, "全部预览在途时新进度仍会触发重取");
+  releasePreviews();
+  await settle();
+  popover()!.querySelectorAll<HTMLElement>(".chunk-item")[1].click();
+  await settle();
+  assert(popover()!.textContent?.includes("第 2 块译文"), "旧批次迟到不覆盖新译文");
+
+  // 关闭可取消定时器，但不能保留已失效的视图缓存。
+  translatedChunks = 3;
+  emitJob({ counts: { ...job!.counts, translated: 3 } });
+  await nextTick();
+  window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+  await settle();
+  await openPanel();
+  popover()!.querySelectorAll<HTMLElement>(".chunk-item")[2].click();
+  await settle();
+  assert(popover()!.textContent?.includes("第 3 块译文"), "在防抖期间关闭重开也能显示新内容");
+
+  // 进度事件只有块数。细分第一块后，计划中的前两项从末尾取新 ID。
+  await tab("状态");
+  const split = ["c0004", "c0005", "c0002", "c0003"];
+  const previousCounts = job!.counts;
+  emitJob({ counts: { ...previousCounts, chunks: split.length }, chunk_ids: split });
+  await settle();
+  const calls = stub.calls.length;
+  for (const label of ["预览", "状态", "预览"]) await tab(label);
+  const ids = [...popover()!.querySelectorAll(".chunk-name")].map(el => el.textContent);
+  assert(ids.join() === split.join(), "细分后须按真实计划展示，不能按序号猜块 ID");
+  assert(stub.calls.slice(calls).filter(c => c.method === "Translation.Status").length === 1, "已有计划时切页签不重复读取状态");
+  emitJob({ counts: previousCounts, chunk_ids: ["c0001", "c0002", "c0003"] });
 
   // ===== 问题 =====
   await tab("问题");
@@ -411,7 +489,7 @@ async function run() {
   await openPanel();
   emitJob({
     state: "completed", phase: "publish", elapsed_ms: 300000,
-    counts: { pages: 2, chunks: 3, translated: 3, reviewed: 3, needs_repair: 0, terms: 4 },
+    counts: { pages: 2, chunks: 3, translated: 3, reviewed: 3, needs_repair: 0, skipped: 0, terms: 4 },
     current: null,
     usage: { input: 20000, output: 5000, total: 25000 },
     preview: { summary: "", reasoning: "" },
@@ -438,7 +516,7 @@ async function run() {
   assert(host.querySelectorAll(".translated-text").length === 2, "双语同时显示原文与译文");
 
   // ===== 需要处理：部分完成不冒充通过 =====
-  emitJob({ state: "needs_attention", phase: "review", counts: { pages: 2, chunks: 3, translated: 3, reviewed: 2, needs_repair: 1, terms: 4 }, error_code: "review_issues" });
+  emitJob({ state: "needs_attention", phase: "review", counts: { pages: 2, chunks: 3, translated: 3, reviewed: 2, needs_repair: 1, skipped: 0, terms: 4 }, error_code: "review_issues" });
   result = { novel_id: 42, job_id: "20261024000000-abcdef", target_language: "zh-CN", status: "needs_attention", unresolved: 1, pages: result!.pages };
   await settle(); await settle();
   assert(status().includes("需要处理"), "需要处理状态可读");
@@ -457,11 +535,11 @@ async function run() {
   startMode = "already";
   const startsBefore = startCalls;
   await click("重新翻译");
-  assert(startCalls === startsBefore + 1, "重新翻译走 store.start");
+  check(startCalls === startsBefore + 1, "重新翻译走 store.start");
   assert(status().includes("无需翻译"), "目标语言一致时提示无需翻译");
   assert(button("仍然翻译"), "无需翻译时按钮变为仍然翻译");
   await click("仍然翻译");
-  assert(lastStartForce === true, "仍然翻译显式 force");
+  check(lastStartForce === true, "仍然翻译显式 force");
   startMode = "ok";
 
   // ===== 启动失败可见，且不破坏已有译文 =====
@@ -576,13 +654,13 @@ async function run() {
   const savedOk = await panel.save();
   assert(savedOk, `合法配置保存（notify=${JSON.stringify(saveNotice)} extra=${panelHost.querySelector("#translation-agent-extra")?.hasAttribute("error")}）`);
   assert(!advancedPage() && panelHost.querySelector(".translation-advanced-entry"), "保存成功后回到一级");
-  assert(capturedSettings.translation_api_key === "test-only-key", "Key 仅通过单次写入参数发送");
+  check(capturedSettings.translation_api_key === "test-only-key", "Key 仅通过单次写入参数发送");
   assert(!(settings.settings as unknown as Record<string, unknown>).translation_api_key && !(panelHost.querySelector("#translation-key") as any).value, "Store 和保存后字段不留 Key");
   assert(!panel.hasUnsaved(), "保存后清除脏状态");
   await panel.save(); assert(!("translation_api_key" in capturedSettings), "空白字段不覆盖已存 Key");
   [...panelHost.querySelectorAll<HTMLElement>("md-text-button")].find(el => el.textContent?.trim() === "清除已保存的 Key")?.click(); await settle();
   assert(panelHost.querySelector(".translation-key-chip")?.textContent?.trim() === "保存时清除 Key", "清除动作在胶囊上回显待清除状态");
-  assert(panel.hasUnsaved() && await panel.save() && capturedSettings.translation_api_key === "", "显式清除凭据");
+  check(panel.hasUnsaved() && await panel.save() && capturedSettings.translation_api_key === "", "显式清除凭据");
   await input("translation-key", "discard-only"); panel.reset(); await settle(); assert(!panel.hasUnsaved(), "取消清空敏感草稿");
 
   // ===== 设置分层（验收 8）：草稿跨级保留、分组 / 全部恢复、隐藏项错误定位 =====
@@ -630,7 +708,7 @@ async function run() {
   assert(diagnosticsToggle, "诊断分类有详细诊断开关");
   assert(diagnosticsToggle!.checked === false, "打开设置时按后端状态回显（默认关闭）");
   diagnosticsToggle!.checked = true; diagnosticsToggle!.dispatchEvent(new Event("change", { bubbles: true })); await settle();
-  assert(diagnosticWrites === 1 && diagnosticEnabled, "切换开关立即写后端");
+  check(diagnosticWrites === 1 && diagnosticEnabled, "切换开关立即写后端");
   await toService();
   assert(entryMeta() === metaBeforeDiagnostics, "诊断开关不计入「已修改 N 项」");
   assert(!panel.hasUnsaved(), "诊断开关不进入设置脏检查");
@@ -638,8 +716,8 @@ async function run() {
   diagnosticFail = true;
   const toggleAgain = panelHost.querySelector<HTMLElement & { checked: boolean }>("#translation-agent-detailed-diagnostics")!;
   toggleAgain.checked = false; toggleAgain.dispatchEvent(new Event("change", { bubbles: true })); await settle();
-  assert(diagnosticWrites === 2 && diagnosticEnabled, "写入失败不改变后端状态");
-  assert(panelHost.querySelector("#translation-agent-detailed-diagnostics")?.checked === true, "失败后开关回滚到开启");
+  check(diagnosticWrites === 2 && diagnosticEnabled, "写入失败不改变后端状态");
+  assert(panelHost.querySelector<HTMLElement & { checked: boolean }>("#translation-agent-detailed-diagnostics")?.checked === true, "失败后开关回滚到开启");
   const diagnosticsError = panelHost.querySelector(".diagnostics-error");
   // 后端 reject 的可读消息原样展示；无消息时才用本地兜底文案。
   assert(diagnosticsError?.getAttribute("role") === "alert" && (diagnosticsError.textContent ?? "").trim().length > 0,
@@ -649,7 +727,7 @@ async function run() {
   await openCategory("诊断");
   const toggleRestore = panelHost.querySelector<HTMLElement & { checked: boolean }>("#translation-agent-detailed-diagnostics")!;
   toggleRestore.checked = false; toggleRestore.dispatchEvent(new Event("change", { bubbles: true })); await settle();
-  assert(!diagnosticEnabled && diagnosticWrites === 3, "失败后可重新切换成功");
+  check(!diagnosticEnabled && diagnosticWrites === 3, "失败后可重新切换成功");
   await toService();
   panel.reset(); await settle();
 
@@ -667,14 +745,14 @@ async function run() {
   // 接口协议：默认 Chat Completions；切换后 URL 占位、模型列表与探测草稿同步换协议。
   const formatSelect = panelHost.querySelector<HTMLElement & { value: string }>("#translation-format");
   assert(formatSelect?.tagName === "MD-OUTLINED-SELECT" && formatSelect.value === "chat_completions", "接口协议默认 Chat Completions");
-  assert(lastProbeFormat === "chat_completions", "探测草稿带上当前协议");
+  check(lastProbeFormat === "chat_completions", "探测草稿带上当前协议");
   formatSelect.value = "anthropic"; formatSelect.dispatchEvent(new Event("change", { bubbles: true })); await settle();
   const urlField = panelHost.querySelector<HTMLElement & { placeholder: string }>("#translation-url");
   assert(urlField?.placeholder === "https://api.anthropic.com/v1", "切换协议后 URL 占位跟随");
   assert(panelHost.querySelector("#translation-model")?.tagName === "MD-OUTLINED-TEXT-FIELD", "切换协议重置已获取的模型列表");
   probeModels = ["claude-model-b", "claude-model-a"];
   findButton("获取模型")!.click(); await settle();
-  assert(lastProbeFormat === "anthropic", "切换协议后探测使用新协议");
+  check(lastProbeFormat === "anthropic", "切换协议后探测使用新协议");
   formatSelect.value = "chat_completions"; formatSelect.dispatchEvent(new Event("change", { bubbles: true })); await settle();
   probeModels = ["glm-model-b", "glm-model-a"];
   findButton("获取模型")!.click(); await settle();
@@ -709,7 +787,7 @@ async function run() {
   startMode = "ok";
   window.dispatchEvent(new Event("pyxi:translation-cache-cleared")); await settle();
   if (!job) job = newJob();
-  job = { ...job, state: "completed", phase: "publish", counts: { pages: 2, chunks: 3, translated: 3, reviewed: 3, needs_repair: 0, terms: 4 }, usage: { input: 20000, output: 5000, total: 25000 } };
+  job = { ...job, state: "completed", phase: "publish", counts: { pages: 2, chunks: 3, translated: 3, reviewed: 3, needs_repair: 0, skipped: 0, terms: 4 }, usage: { input: 20000, output: 5000, total: 25000 } };
   result = {
     novel_id: 42, job_id: job.job_id, target_language: "zh-CN", status: "complete", unresolved: 0,
     pages: { "1": [{ line: 0, text: "序章" }, { line: 2, text: "爱丽丝抬起了头。" }], "2": [{ line: 0, text: "她微笑了。" }] },
@@ -722,6 +800,6 @@ async function run() {
   document.querySelector<HTMLButtonElement>("#preview-dark")!.onclick = () => document.documentElement.classList.add("dark");
   document.querySelector<HTMLButtonElement>("#preview-light")!.onclick = () => document.documentElement.classList.remove("dark");
   document.querySelector<HTMLElement>("#preview-controls")!.hidden = false;
-  document.querySelector("#translation-result")!.textContent = "PASS：整篇 Job 浮层（四个 tab / 阶段与计数 / 术语确认与冻结 / 块预览未译标示 / 问题排序）、启动与 force、暂停继续取消、关闭不取消、完成与部分完成事件刷新投影、目标语言兜底、失败可见、缓存清理失效、状态点与焦点/Esc/外部关闭、设置一级两组分区与凭据状态胶囊、一级不含运行参数与原始 JSON、二级分类入口与返回、JSON 校验定位、跨级草稿保留、越界即时标红与错误计数、恢复本组/全部推荐值、诊断开关读写与失败回滚、凭据草稿、获取模型原位下拉与绿红检测状态、目标语言选择、接口协议默认值与切换";
+  document.querySelector("#translation-result")!.textContent = "PASS：整篇 Job 浮层（页签高度与边界 / 在途切换与迟到预览 / 阶段与计数 / 术语确认与冻结 / 块预览未译标示 / 问题排序）、启动与 force、暂停继续取消、关闭不取消、完成与部分完成事件刷新投影、目标语言兜底、失败可见、缓存清理失效、状态点与焦点/Esc/外部关闭、设置一级两组分区与凭据状态胶囊、一级不含运行参数与原始 JSON、二级分类入口与返回、JSON 校验定位、跨级草稿保留、越界即时标红与错误计数、恢复本组/全部推荐值、诊断开关读写与失败回滚、凭据草稿、获取模型原位下拉与绿红检测状态、目标语言选择、接口协议默认值与切换";
 }
 run().catch(error => { document.querySelector("#translation-result")!.textContent = `FAIL: ${error instanceof Error && error.stack ? error.stack : error.message}`; console.error(error); });

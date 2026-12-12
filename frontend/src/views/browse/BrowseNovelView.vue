@@ -385,30 +385,15 @@ function gotoPage(target: number): void {
 
 /** 键盘 ←/→ 翻页；焦点在表单控件时交给控件自身。 */
 function onKeydown(event: KeyboardEvent): void {
-  if (!detail.value || !hasContent.value) return;
-  const target = event.target as HTMLElement | null;
-  if (
-    target &&
-    (target.tagName === "INPUT" || target.tagName === "SELECT" || target.tagName === "TEXTAREA" || target.isContentEditable)
-  ) {
-    return;
-  }
-  // md-slider 的焦点在其 shadow <input type="range"> 上，事件冒泡到 window 时 target 已被
-  // 重定向为宿主元素；用 composedPath 还原真实事件源，焦点落在滑杆（role=slider / range
-  // input）或输入类控件时，方向键交给控件自身调值，不触发翻页。
-  const source = event.composedPath()[0];
-  if (source instanceof Element && source.closest("input, select, [role=slider]")) {
-    return;
-  }
+  if (!detail.value || !hasContent.value || event.isComposing || event.defaultPrevented) return;
+  if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+  // Material 控件将事件目标重定向到宿主，沿真实路径把方向键留给评论输入框、滑杆等。
+  if (event.composedPath().some(node => node instanceof HTMLElement &&
+    (node.isContentEditable || node.matches("input, textarea, select, [role=slider]")))) return;
   // 设置 / 登录 / 退出确认等模态 dialog 打开时 ←/→ 归 dialog 自己处理，不翻页（与 BrowseWorkView 同口径）
   if (document.querySelector("dialog[open]")) return;
-  if (event.key === "ArrowLeft") {
-    event.preventDefault();
-    gotoPage(page.value - 1);
-  } else if (event.key === "ArrowRight") {
-    event.preventDefault();
-    gotoPage(page.value + 1);
-  }
+  event.preventDefault();
+  gotoPage(page.value + (event.key === "ArrowLeft" ? -1 : 1));
 }
 
 // ===== 阅读进度（底栏右侧 #trailing：md-slider 拉条 + 百分比回显） =====

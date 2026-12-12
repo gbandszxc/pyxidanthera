@@ -6,7 +6,7 @@
  * - `errors`：启动 / 操作失败记录，跨页面保留，由阅读器按小说消费；
  * - `lastResultVersion`：结果刷新信号（终态或部分完成时 +1，阅读器据此拉一次投影结果）。
  *
- * 事件与快照的合并规则：先拉 `novel_translation_jobs()` 快照，再订阅 `translation://job`；
+ * 事件与快照的合并规则：先订阅 `translation:job`，再取任务快照；
  * 事件 seq ≤ 本地 seq 丢弃；快照 seq 落后于本地事件时保留事件版本。监听属于 App 级单例，
  * 页面卸载不断开——关闭浮层或离开阅读页都不取消任务。
  */
@@ -81,10 +81,30 @@ function snapshotFromEvent(event: TranslationJobEvent, existing?: TranslationJob
     budget: existing?.budget ?? { used: 0, limit: 0, remaining: 0, manual_extra: 0 },
     already_target_language: false,
     target_language: existing?.target_language ?? "",
+    // 进度事件不携带计划。块数不变时必须保留细分后的非连续 ID。
+    chunk_ids: existing?.chunk_ids?.length === event.counts?.chunks ? existing?.chunk_ids : undefined,
     // 旧事件载荷可能缺省被拒 / 跳过清单：缺省时保留既有快照的值，不用空集覆盖。
     refused_chunks: event.refused_chunks ?? existing?.refused_chunks,
     skipped_chunks: event.skipped_chunks ?? existing?.skipped_chunks,
   };
+}
+
+/** 同一个 Job 的预览变化条件由缓存和浮层共用，流式摘要更新不触发重读。 */
+export function previewChanged(before: TranslationJobSnapshot, after: TranslationJobSnapshot): boolean {
+  const a = before.counts, b = after.counts;
+  const oldIds = before.chunk_ids, newIds = after.chunk_ids;
+  const planChanged = oldIds !== newIds && (oldIds?.length !== newIds?.length ||
+    newIds?.some((id, i) => id !== oldIds?.[i]));
+  return !!planChanged || a.chunks !== b.chunks || a.translated !== b.translated || a.reviewed !== b.reviewed ||
+    a.needs_repair !== b.needs_repair || a.skipped !== b.skipped ||
+    before.constraint_version !== after.constraint_version ||
+    (before.phase !== after.phase && after.phase === "publish") ||
+    (before.state !== after.state && (after.state === "completed" || after.state === "needs_attention"));
+}
+
+function invalidateJob<T>(cache: Map<string, T>, jobId: string): void {
+  const prefix = jobId + ":";
+  for (const key of cache.keys()) if (key.startsWith(prefix)) cache.delete(key);
 }
 
 export const useTranslationStore = defineStore("translation", () => {
@@ -113,8 +133,8 @@ export const useTranslationStore = defineStore("translation", () => {
   const frozenElapsed = new Map<string, number>();
   /** 本地已应用的最大 seq（快照落后时不回退）。 */
   const seqByJob = new Map<string, number>();
-  /** `${jobId}:${chunkId}` → 预览（非响应式，组件自持展示状态）。 */
-  const previewCache = new Map<string, ChunkPreview>();
+  /** 同一块共享在途请求。完成时无需写回，失效后迟到的响应不会污染新版本。 */
+  const previewCache = new Map<string, Promise<ChunkPreview>>();
   /** novelId → 已拉取的投影结果及其版本；LRU 上限 MAX_RESULTS，见 rememberResult。 */
   const results = ref(new Map<number, { version: number; result: TranslationResult | null }>());
   /** jobId:constraintVersion:state → 约束（版本或状态变化后自动重取）。 */
@@ -209,25 +229,9 @@ export const useTranslationStore = defineStore("translation", () => {
       lastResultNovelId.value = novelId;
     }
     if (previous && previous.constraint_version !== snapshot.constraint_version) {
-      constraintsCache.clear();
-      previewCache.clear();
+      invalidateJob(constraintsCache, snapshot.job_id);
     }
-    // 进行中计数前进说明有块完成翻译 / 审查：该 Job 的旧预览已过期，在这里失效，
-    // 之后任何消费者（浮层重取、直接读 store）才能拿到新内容，块状态点与顶部计数一致。
-    // （版本变化走上面的全清；终态 / publish 走下面的定稿清理；三处口径互不覆盖。）
-    const previousCounts = previous?.counts;
-    if (
-      previousCounts &&
-      (previousCounts.translated !== snapshot.counts.translated ||
-        previousCounts.reviewed !== snapshot.counts.reviewed ||
-        previousCounts.needs_repair !== snapshot.counts.needs_repair)
-    ) {
-      for (const key of previewCache.keys()) if (key.startsWith(`${snapshot.job_id}:`)) previewCache.delete(key);
-    }
-    if (snapshot.state === "completed" || snapshot.state === "needs_attention" || snapshot.phase === "publish") {
-      // 终态后块内容已定稿：清掉旧草稿预览，下次按需重读。
-      for (const key of previewCache.keys()) if (key.startsWith(`${snapshot.job_id}:`)) previewCache.delete(key);
-    }
+    if (previous && previewChanged(previous, snapshot)) invalidateJob(previewCache, snapshot.job_id);
   }
 
   /** 事件入口（订阅回调与测试注入共用）。 */
@@ -257,6 +261,7 @@ export const useTranslationStore = defineStore("translation", () => {
         seqByJob.delete(jobId);
         receivedAt.delete(jobId);
         frozenElapsed.delete(jobId);
+        invalidateJob(previewCache, jobId);
         // 该小说已无任何本地任务：级联清理标题与投影结果等派生缓存，
         // 不给后端已删除的产物留幽灵条目（与 reset 的全清口径一致，但只针对该小说）。
         if (novelId !== undefined && ![...jobs.value.values()].some((job) => job.novel_id === novelId)) {
@@ -264,7 +269,7 @@ export const useTranslationStore = defineStore("translation", () => {
           results.value.delete(novelId);
         }
         // 约束缓存按 `${jobId}:版本:状态` 键，直接清掉被删 Job 的全部条目。
-        for (const key of [...constraintsCache.keys()]) if (key.startsWith(`${jobId}:`)) constraintsCache.delete(key);
+        invalidateJob(constraintsCache, jobId);
       }
     }
     for (const [novelId, jobId] of [...activeByNovel.value.entries()]) {
@@ -276,6 +281,18 @@ export const useTranslationStore = defineStore("translation", () => {
   async function refreshJob(jobId: string): Promise<void> {
     const snapshot = await getTranslationJob(jobId);
     applySnapshot(snapshot);
+  }
+
+  /** 只在打开预览且计划缺失时读一次。迟到的状态只能补齐同一份计划，不能回退进度。 */
+  async function ensureChunkPlan(jobId: string): Promise<void> {
+    const job = jobs.value.get(jobId);
+    if (!job || job.chunk_ids?.length || !job.counts.chunks) return;
+    const snapshot = await getTranslationJob(jobId);
+    const latest = jobs.value.get(jobId);
+    if (latest && !latest.chunk_ids?.length && snapshot.job_id === jobId &&
+        snapshot.chunk_ids?.length === latest.counts.chunks && job.counts.chunks === latest.counts.chunks) {
+      latest.chunk_ids = snapshot.chunk_ids;
+    }
   }
 
   /** 缓存清理：后端 Job 索引与产物已删除，本地不保留可点击的幽灵条目。 */
@@ -427,23 +444,28 @@ export const useTranslationStore = defineStore("translation", () => {
 
   async function confirm(jobId: string, terms: ConstraintTermEdit[], style: string): Promise<void> {
     await runAction(jobId, (id) => confirmTranslationJob(id, terms, style));
-    constraintsCache.clear();
+    invalidateJob(constraintsCache, jobId);
   }
 
   /** 浮层预览（按 `${jobId}:${chunkId}` 缓存；force 时重读）。 */
   async function preview(jobId: string, chunkId: string, force = false): Promise<ChunkPreview> {
     const key = `${jobId}:${chunkId}`;
-    if (!force) {
-      const cached = previewCache.get(key);
-      if (cached) return cached;
-    }
-    const data = await getNovelTranslationPreview(jobId, chunkId);
+    const cached = previewCache.get(key);
+    if (cached && !force) return cached;
+    if (cached) previewCache.delete(key);
     if (previewCache.size >= MAX_PREVIEWS) {
       const oldest = previewCache.keys().next().value;
       if (oldest !== undefined) previewCache.delete(oldest);
     }
-    previewCache.set(key, data);
-    return data;
+    const request = getNovelTranslationPreview(jobId, chunkId);
+    previewCache.set(key, request);
+    try {
+      return await request;
+    } catch (error) {
+      // 失败允许重试，旧请求的失败不能移除后发的强制刷新。
+      if (previewCache.get(key) === request) previewCache.delete(key);
+      throw error;
+    }
   }
 
   /**
@@ -511,6 +533,7 @@ export const useTranslationStore = defineStore("translation", () => {
     ensureListening,
     refreshJobs,
     refreshJob,
+    ensureChunkPlan,
     reconnect,
     reset,
     ingest,

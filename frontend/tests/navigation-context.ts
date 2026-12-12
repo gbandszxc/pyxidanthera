@@ -1,4 +1,5 @@
 /** 模拟热更新后的模块路由与应用注入路由分离；使用真实 App 和页面返回控件。 */
+import { assert } from "./assert";
 import { createApp, nextTick } from "vue";
 import { createPinia } from "pinia";
 import { createI18n } from "vue-i18n";
@@ -12,7 +13,6 @@ import "../src/material";
 
 const router = createRouter({ history: createWebHashHistory(), routes: moduleRouter.options.routes });
 createApp(App).use(createPinia()).use(router).use(createI18n({ legacy:false, locale:"zh-CN", messages:{"zh-CN":zh} })).mount("#app");
-function assert(value: unknown, message: string): asserts value { if (!value) throw new Error(message); }
 async function waitFor(check: () => boolean, message: string) {
   const end = Date.now() + 3000;
   while (!check()) { assert(Date.now() < end, message); await new Promise(r => setTimeout(r, 20)); }

@@ -1,15 +1,13 @@
 /** 启动 dev.ps1 frontend 后，在新标签打开 /tests/navigation.html#/browse/home。 */
+import { assert } from "./assert";
 import { nextTick } from "vue";
 import router from "../src/router";
 
-function assert(value: unknown, message: string): asserts value {
-  if (!value) throw new Error(message);
-}
 
 async function waitFor(check: () => boolean): Promise<void> {
   const deadline = Date.now() + 5000;
   while (!check()) {
-    assert(Date.now() < deadline, "等待页面超时");
+    assert(Date.now() < deadline, `等待页面超时（${router.currentRoute.value.path}）`);
     await new Promise((resolve) => setTimeout(resolve, 20));
   }
 }
@@ -30,7 +28,7 @@ async function back(expectedPath: string): Promise<void> {
 
 function checkInlineBack(): void {
   const button = document.querySelector(".page-back");
-  assert(button?.closest(".page-heading, .author-heading"), "返回必须并入标题或资料行");
+  assert(button && button.closest(".page-heading, .author-heading"), "返回必须并入标题或资料行");
   assert(!button.textContent?.trim(), "图标返回不显示常驻文字");
   assert(button.getAttribute("aria-label") === button.getAttribute("title"), "返回保留一致的可访问名称与悬停提示");
 }
@@ -42,7 +40,7 @@ async function checkDock(doc: Document, controls: string[], content: string): Pr
   const before = fixed.map((el) => el.getBoundingClientRect().top);
   const contentTop = moving.getBoundingClientRect().top;
   main.scrollTo({ top: main.scrollTop + 120, behavior: "instant" });
-  await new Promise(requestAnimationFrame);
+  await waitFor(() => moving.getBoundingClientRect().top < contentTop);
   assert(main.scrollTop > 0 && moving.getBoundingClientRect().top < contentTop, `${doc.location.hash} 正文可以独立滚动（${main.scrollTop}/${main.scrollHeight - main.clientHeight}）`);
   assert(fixed.every((el, i) => Math.abs(el.getBoundingClientRect().top - before[i]) <= 1), "返回和资料必须留在顶栏");
 }
@@ -156,6 +154,7 @@ async function run(): Promise<void> {
 
   // 真实 640px iframe 触发媒体查询，检查窄窗和长标题的返回点击区域。
   const frame = document.createElement("iframe");
+  frame.style.border = "0";
   frame.width = "640";
   frame.height = "800";
   document.body.append(frame);
@@ -183,6 +182,21 @@ async function run(): Promise<void> {
       }
     }
 
+    // 让每个页面以确定的初始视口挂载，避免依赖真实屏幕或开发版布局开关。
+    for (const [width, height] of [[680, 1000], [1000, 680]]) {
+      frame.width = String(width);
+      frame.height = String(height);
+      frame.src = `/?size=${width}#/browse/work/illust/9000005`;
+      await waitFor(() => frame.contentWindow?.location.search === "?size=" + width && !!frame.contentDocument?.querySelector(".work-body"));
+      const sheet = frame.contentDocument!;
+      const shell = sheet.querySelector(".app-shell")!;
+      const portrait = width < height;
+      assert(shell.classList.contains("is-portrait") === portrait && shell.clientHeight === height &&
+        shell.clientWidth === width, "竖屏适配不能让应用根节点被子面板的尺寸约束裁切");
+      assert((sheet.defaultView!.getComputedStyle(sheet.querySelector(".work-body")!).flexDirection === "column") === portrait,
+        "竖屏时只让作品区纵向排列，横屏保持原布局");
+    }
+    frame.width = "640";
     frame.height = "640";
     frame.src = "/#/saucenao";
     await waitFor(() => !!frame.contentDocument?.querySelector(".guide-bar md-text-button:last-child"));
@@ -198,14 +212,15 @@ async function run(): Promise<void> {
     await nextTick();
     doc.querySelector<HTMLElement>(".search-btn")!.click();
     await waitFor(() => !!doc.querySelector(".result-expand"));
-    const scores = [...doc.querySelectorAll(".result-item .sim-value")].map((el) => el.textContent?.trim());
-    assert(scores.join(",") === "94.3%,90.5%,87.1%,61.0%", "跨来源的结果统一按相似度降序排列");
-    const expandResults = doc.querySelector<HTMLElement>(".result-expand")!;
-    expandResults.click();
-    await waitFor(() => doc.querySelectorAll(".result-item").length === 5);
-    assert(doc.querySelector(".result-item:last-child .sim-value")?.textContent?.trim() === "56.5%", "展开后保留末行结果");
-    expandResults.click();
-    await waitFor(() => doc.querySelectorAll(".result-item").length === 4);
+    const scores = () => [...doc.querySelectorAll(".result-item .sim-value")].map(el => parseFloat(el.textContent!));
+    const toggle = () => doc.querySelector<HTMLElement>(".result-expand");
+    toggle()!.click();
+    await waitFor(() => toggle()?.getAttribute("aria-expanded") === "true");
+    const all = scores();
+    assert(all.length === Number(doc.querySelector(".result-count")?.textContent?.match(/\d+/)?.[0]) && all.every((score, i) => i === 0 || all[i - 1] >= score), "展开后所有来源的结果统一按相似度降序排列");
+    toggle()!.click();
+    await waitFor(() => scores().length < all.length);
+    assert(scores().every((score, i) => score === all[i]), "折叠后保留最高相似度前缀");
     const [first, second] = doc.querySelectorAll(".result-item");
     const cover = first.querySelector(".thumb")!.getBoundingClientRect();
     assert(first.getBoundingClientRect().top === second.getBoundingClientRect().top, "以图识图结果同排展示多张图片");

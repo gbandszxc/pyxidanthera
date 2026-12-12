@@ -58,6 +58,8 @@ const loaded = ref(false);
 
 /** 请求序号：快速切换作品时丢弃过期 roots 响应 */
 let reqSeq = 0;
+// 与列表请求独立。同一作品重拉首页不影响在途发表，切换作品才让旧发表过期。
+let workVersion = 0;
 
 async function fetchPage(offset: number): Promise<void> {
   const seq = ++reqSeq;
@@ -200,25 +202,26 @@ const canSubmitReply = computed(() => replyDraft.value.trim().length > 0);
 /**
  * 提交评论 / 回复 / 官方表情贴图：
  * - `comment`（文本）与 `stampId`（贴图 id）二选一（契约同后端）；
- * - 回复框打开时（`replyTarget`）挂到该根评论下，否则为根评论；
+ * - 仅回复框传入根评论 id，打开回复框不影响顶部独立发表；
  * - 成功后重拉对应列表（根评论首页 / 该评论回复首页），与文本评论一致；
  * - 失败保留草稿并走输入框 error 态（`postError` / `replyError`）。
  */
-async function submit(options: { comment?: string; stampId?: string }): Promise<void> {
-  const parentId = replyTarget.value;
+async function submit(options: { comment?: string; stampId?: string }, parentId?: string): Promise<void> {
   const busy = parentId ? replyPosting : posting;
-  if (busy.value || authorId.value <= 0) return;
+  if (busy.value || authorId.value <= 0 || (!options.stampId && !options.comment?.trim())) return;
+  const version = workVersion;
+  const error = parentId ? replyError : postError;
   busy.value = true;
-  if (parentId) replyError.value = "";
-  else postError.value = "";
+  error.value = "";
   try {
     await browseCommentAdd({
       kind: props.kind,
       id: props.id,
       authorId: authorId.value,
       ...options,
-      parentId: parentId ?? undefined,
+      parentId,
     });
+    if (version !== workVersion) return;
     if (!options.stampId) {
       if (parentId) replyDraft.value = "";
       else draft.value = "";
@@ -235,20 +238,14 @@ async function submit(options: { comment?: string; stampId?: string }): Promise<
       await fetchPage(0);
     }
   } catch (err) {
-    const message = errorMessage(err) || t("browse.comments.postFailed");
-    if (parentId) replyError.value = message;
-    else postError.value = message;
+    if (version === workVersion) error.value = errorMessage(err) || t("browse.comments.postFailed");
   } finally {
-    busy.value = false;
+    if (version === workVersion) busy.value = false;
   }
 }
 
-function submitRoot(): void {
-  if (!canSubmitRoot.value) return;
-  void submit({ comment: draft.value });
-}
-
 function startReply(comment: BrowseComment): void {
+  if (replyPosting.value || replyTarget.value === comment.id) return;
   replyTarget.value = comment.id;
   replyDraft.value = "";
   replyError.value = "";
@@ -260,22 +257,12 @@ function cancelReply(): void {
   replyError.value = "";
 }
 
-function submitReply(): void {
-  if (!canSubmitReply.value) return;
-  void submit({ comment: replyDraft.value });
-}
-
-/** 点选面板里的文本表情：把 `(code)` 追加到当前草稿（回复框打开时追加到回复草稿）。 */
-function insertEmoji(code: string): void {
-  const target = replyTarget.value ? replyDraft : draft;
+function insertEmoji(code: string, parentId?: string): void {
+  if (parentId ? replyPosting.value : posting.value) return;
+  const target = parentId ? replyDraft : draft;
   const token = `(${code})`;
   if (target.value.length + token.length > COMMENT_MAX_CHARS) return;
   target.value += token;
-}
-
-/** 点选表情贴图：立即发表情评论（回复框打开时作为该评论的回复）。 */
-function submitStamp(id: string): void {
-  void submit({ stampId: id });
 }
 
 /** 正文段：纯文本 / 官方表情 / 链接（pixiv 已封装页面站内跳转，其余外开）。 */
@@ -308,6 +295,7 @@ function pushTextSegments(segments: ContentSegment[], run: string): void {
 // ===== kind / id 变化：整体重置并重拉首屏 =====
 
 function resetAll(): void {
+  workVersion += 1;
   reqSeq += 1; // 在途请求全部过期；回复请求随 repliesMap 清理自然作废（序号在各 st 上）
   comments.value = [];
   nextOffset.value = 0;
@@ -350,8 +338,8 @@ watch(() => [props.kind, props.id] as const, resetAll, { immediate: true });
         @input="draft = ($event.target as HTMLTextAreaElement).value"
       />
       <div class="composer-bar">
-        <CommentEmojiPicker @emoji="insertEmoji" @stamp="submitStamp" />
-        <md-filled-button :disabled="!canSubmitRoot || posting" @click="submitRoot">
+        <CommentEmojiPicker @emoji="insertEmoji" @stamp="submit({ stampId: $event })" />
+        <md-filled-button :disabled="!canSubmitRoot || posting" @click="submit({ comment: draft })">
           {{ posting ? t("browse.comments.posting") : t("browse.comments.submit") }}
         </md-filled-button>
       </div>
@@ -423,7 +411,7 @@ watch(() => [props.kind, props.id] as const, resetAll, { immediate: true });
 
           <!-- 发表回复：入口挂根评论（同时只开一个回复框） -->
           <div v-if="showComposer" class="comment-actions">
-            <button type="button" class="reply-link" @click="startReply(c)">{{ t("browse.comments.reply") }}</button>
+            <button type="button" class="reply-link" :disabled="replyPosting" @click="startReply(c)">{{ t("browse.comments.reply") }}</button>
           </div>
           <div v-if="replyTarget === c.id" class="composer reply-composer">
             <md-outlined-text-field
@@ -440,9 +428,9 @@ watch(() => [props.kind, props.id] as const, resetAll, { immediate: true });
               @input="replyDraft = ($event.target as HTMLTextAreaElement).value"
             />
             <div class="composer-bar">
-              <CommentEmojiPicker @emoji="insertEmoji" @stamp="submitStamp" />
+              <CommentEmojiPicker @emoji="insertEmoji($event, c.id)" @stamp="submit({ stampId: $event }, c.id)" />
               <md-text-button :disabled="replyPosting" @click="cancelReply">{{ t("common.cancel") }}</md-text-button>
-              <md-filled-button :disabled="!canSubmitReply || replyPosting" @click="submitReply">
+              <md-filled-button :disabled="!canSubmitReply || replyPosting" @click="submit({ comment: replyDraft }, c.id)">
                 {{ replyPosting ? t("browse.comments.posting") : t("browse.comments.replySubmit") }}
               </md-filled-button>
             </div>

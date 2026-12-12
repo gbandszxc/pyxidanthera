@@ -1,4 +1,5 @@
 /** dev.ps1 frontend start 后打开 /tests/channel.html；确定性 IPC，不访问真实 Pixiv。 */
+import { assert } from "./assert";
 import { createApp, h, nextTick, reactive } from "vue";
 import { createPinia } from "pinia";
 import { createI18n } from "vue-i18n";
@@ -12,9 +13,6 @@ import zhCN from "../src/locales/zh-CN";
 import "../src/styles/main.css";
 import "../src/material";
 
-function assert(value: unknown, message: string): asserts value {
-  if (!value) throw new Error(message);
-}
 
 const requests: { args: unknown[]; resolve: (data: BrowseChannel) => void; reject: (error: Error) => void }[] = [];
 const stub: MyGoStub = installMyGoStub((method, args) => {

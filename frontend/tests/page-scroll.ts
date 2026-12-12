@@ -1,4 +1,5 @@
 /** /tests/page-scroll.html：真正布局与 DOM 按键路径，验证滚动区域选择及原生输入保护。 */
+import { assert } from "./assert";
 import { createApp, ref } from "vue";
 import { usePageScroll } from "../src/composables/usePageScroll";
 
@@ -8,9 +9,6 @@ const right = document.querySelector<HTMLElement>("#right")!;
 const output = document.querySelector<HTMLElement>("#result")!;
 const app = createApp({ setup() { usePageScroll(ref(main)); return () => null; } });
 app.mount("#app");
-function assert(value: unknown, message: string): asserts value {
-  if (!value) throw new Error(message);
-}
 function hover(element: HTMLElement): void {
   const rect = element.getBoundingClientRect();
   window.dispatchEvent(new PointerEvent("pointermove", { clientX: rect.x + 20, clientY: rect.y + 20 }));

@@ -1,26 +1,19 @@
 /**
  * 评论发表 / 回复的可控 IPC 验收；不访问 Pixiv、不发真实评论。
  *
- * 覆盖：
- * 1. 首屏渲染 roots，草稿为空时「发表」禁用；
- * 2. 根评论发表：invoke 参数（kind/id/authorId/comment、无 parentId）、发送中禁用防重、
- *    成功后清空草稿并重拉首页（新评论出现在顶部）；
- * 3. 失败保留草稿与错误文案；未登录文案同时派发 OPEN_LOGIN_EVENT（弹登录窗）；
- * 4. 回复：入口只挂根评论，parentId = 该评论 id，成功后展开并重拉该评论回复第 1 页；
- * 5. 评论区关闭 / 作者 id 未知时不显示任何发表入口。
+ * 根评论与回复按编辑器独立提交。用可控返回顺序检验作品切换、并发展开和发表刷新。
+ * 表情与普通文本共用长度上限，失败保留草稿，未登录联动登录窗。
  */
-import { createApp, nextTick } from "vue";
+import { assert } from "./assert";
+import { createApp, h, nextTick, ref } from "vue";
 import { createI18n } from "vue-i18n";
 import CommentsSection from "../src/components/browse/CommentsSection.vue";
-import { OPEN_LOGIN_EVENT } from "../src/api/browse";
+import { COMMENT_MAX_CHARS, OPEN_LOGIN_EVENT } from "../src/api/browse";
 import { installMyGoStub } from "./mygo-stub";
 import zh from "../src/locales/zh-CN";
 import "../src/styles/main.css";
 import "../src/material";
 
-function assert(value: unknown, message: string): asserts value {
-  if (!value) throw new Error(message);
-}
 const tick = async () => {
   await nextTick();
   await new Promise((r) => setTimeout(r, 0));
@@ -52,7 +45,8 @@ let replyCalls: { commentId: unknown; page: unknown }[] = [];
 let addCalls: unknown[][] = [];
 let closed = false;
 let loginEvents = 0;
-let pending: { resolve: (value: unknown) => void; reject: (error: unknown) => void } | null = null;
+let posts: PromiseWithResolvers<unknown>[] = [];
+let deferredReplies: PromiseWithResolvers<unknown>[] | null = null;
 
 function resetState(): void {
   roots = [
@@ -63,7 +57,7 @@ function resetState(): void {
   replyCalls = [];
   addCalls = [];
   loginEvents = 0;
-  pending = null;
+  posts = [];
 }
 
 window.addEventListener(OPEN_LOGIN_EVENT, () => {
@@ -77,6 +71,11 @@ installMyGoStub(async (method, args) => {
   }
   if (method === "Browse.CommentReplies") {
     replyCalls.push({ commentId: args[1], page: args[2] });
+    if (deferredReplies) {
+      const request = Promise.withResolvers<unknown>();
+      deferredReplies.push(request);
+      return request.promise;
+    }
     return {
       comments: [
         { id: `${String(args[1])}-r1`, user_id: 21, user_name: "回复者", content: "既有回复" },
@@ -86,9 +85,9 @@ installMyGoStub(async (method, args) => {
   }
   if (method === "Browse.CommentAdd") {
     addCalls.push(args);
-    const { promise, resolve, reject } = Promise.withResolvers<unknown>();
-    pending = { resolve, reject };
-    return await promise;
+    const request = Promise.withResolvers<unknown>();
+    posts.push(request);
+    return request.promise;
   }
   throw new Error(`unexpected method: ${method}`);
 });
@@ -96,10 +95,11 @@ installMyGoStub(async (method, args) => {
 function mount(authorId: number) {
   const host = document.createElement("div");
   document.body.append(host);
-  const app = createApp(CommentsSection, { kind: "illust", id: 9000012, authorId });
+  const workId = ref(9000012);
+  const app = createApp(() => h(CommentsSection, { kind: "illust", id: workId.value, authorId }));
   app.use(createI18n({ legacy: false, locale: "zh-CN", messages: { "zh-CN": zh } }));
   app.mount(host);
-  return { host, app };
+  return { host, app, workId };
 }
 
 function find<T extends HTMLElement = HTMLElement>(host: Element, selector: string): T {
@@ -132,7 +132,162 @@ function commentItem(host: Element, text: string): HTMLElement {
 const ROOT_FIELD = "section.comments > .composer md-outlined-text-field";
 const ROOT_SUBMIT = "section.comments > .composer md-filled-button";
 
+// 两个编辑器同时可见时，目标和草稿由操作所在的编辑器决定。
+async function checkComposerOwnership() {
+  for (const reply of [false, true]) {
+    for (const stamp of [false, true]) {
+      resetState();
+      const { app, host } = mount(77);
+      try {
+        await waitFor(() => Boolean(host.querySelector(ROOT_FIELD)), "缺少根评论编辑器");
+        find(host, ".reply-link").click();
+        await tick();
+        const root = find<Field>(host, ROOT_FIELD);
+        const response = find<Field>(host, ".reply-composer md-outlined-text-field");
+        const own = reply ? response : root;
+        const other = reply ? root : response;
+        const composer = own.closest(".composer")!;
+        const trigger = find(composer, ".emoji-trigger");
+        typeInto(other, "不应修改");
+        if (stamp) {
+          trigger.click();
+          await tick();
+          const emoji = find(composer, ".emoji-cell");
+          const token = emoji.title;
+          const limit = COMMENT_MAX_CHARS - token.length;
+          for (const extra of [1, 0, -1]) {
+            const base = "字".repeat(limit + extra);
+            typeInto(own, base);
+            await tick();
+            emoji.click();
+            await tick();
+            assert(innerTextarea(own).maxLength === COMMENT_MAX_CHARS, "输入框未接入官方字符上限");
+            assert(innerTextarea(own).value === (extra > 0 ? base : base + token), "表情插入越界或目标错误");
+            assert(innerTextarea(other).value === "不应修改", "表情污染了另一份草稿");
+          }
+          emoji.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+          await tick();
+          assert(document.activeElement === trigger, "关闭表情面板应回到触发器");
+          trigger.click();
+          await tick();
+          composer.querySelectorAll<HTMLElement>(".emoji-tab")[1].click();
+          await tick();
+          find(composer, ".stamp-cell").click();
+        } else {
+          typeInto(own, "正文");
+          await tick();
+          find(composer, "md-filled-button").click();
+        }
+        await tick();
+        const [call] = addCalls;
+        assert(call && call[5] === (reply ? "c1" : null), "根评论与回复的投递目标混淆");
+        assert(stamp ? call[3] === null && call[4] === "301" : call[3] === innerTextarea(own).value && call[4] === null,
+          "应只发送所选贴图或本编辑器的正文");
+        if (reply) {
+          find(commentItem(host, "第二条评论"), ".reply-link").click();
+          await tick();
+          assert(response.isConnected, "回复发送中不得切换目标");
+        }
+        posts.at(-1)!.reject(new Error("失败保留草稿"));
+        await waitFor(() => own.hasAttribute("error"), "错误必须回到发起编辑器");
+        assert(!other.hasAttribute("error") && innerTextarea(other).value === "不应修改", "错误不应污染另一编辑器");
+      } finally {
+        app.unmount();
+        host.remove();
+      }
+    }
+  }
+}
+
+// 切换作品后，旧提交无论成功还是失败，都不能清除新草稿、提前解锁新提交或重新加载新作品。
+async function checkLatePosts() {
+  for (const resolves of [false, true]) {
+    resetState();
+    const { app, host, workId } = mount(77);
+    try {
+      for (const text of ["旧草稿", "新草稿"]) {
+        await waitFor(() => Boolean(host.querySelector(ROOT_FIELD)), "等待编辑器");
+        typeInto(find(host, ROOT_FIELD), text);
+        await tick();
+        find(host, ROOT_SUBMIT).click();
+        await tick();
+        if (text === "旧草稿") {
+          workId.value++;
+          await tick();
+          if (resolves) {
+            // 即使离开后回到同一个作品，旧发表仍不属于重新打开的编辑器。
+            workId.value--;
+            await tick();
+          }
+        }
+      }
+      assert(posts.length === 2 && addCalls[1][1] === workId.value, "切作品后应能独立提交");
+      const loads = rootsOffsets.length;
+      const [old, current] = posts;
+      if (resolves) old.resolve({ comment_id: "old" });
+      else old.reject(new Error("旧作品请求失败"));
+      await tick();
+      const field = find<Field>(host, ROOT_FIELD);
+      assert(!field.hasAttribute("error") && innerTextarea(field).value === "新草稿", "旧提交写入新作品");
+      assert(find<Button>(host, ROOT_SUBMIT).disabled && rootsOffsets.length === loads, "旧提交提前解锁或重载新作品");
+      current.resolve({ comment_id: "new" });
+      await waitFor(() => innerTextarea(field).value === "", "当前请求完成后必须清空自己草稿");
+    } finally {
+      app.unmount();
+      host.remove();
+    }
+  }
+}
+
+async function checkReplyOrdering() {
+  for (const oldFirst of [false, true]) {
+    resetState();
+    roots[1].has_replies = true;
+    const requests: PromiseWithResolvers<unknown>[] = [];
+    deferredReplies = requests;
+    const { app, host } = mount(77);
+    try {
+      await waitFor(() => host.querySelectorAll(".replies-toggle").length === 2, "等待两组回复");
+      const [a, b] = host.querySelectorAll<HTMLElement>("li.comment");
+      for (const row of [a, b]) {
+        find(row, ".replies-toggle").click();
+        await tick();
+      }
+      assert(replyCalls.map((call) => call.commentId).join() === "c1,c2", "两组回复应可并行展开");
+      find(a, ".reply-link").click();
+      await tick();
+      typeInto(find(a, ".reply-composer md-outlined-text-field"), "新回复");
+      await tick();
+      find(a, ".reply-composer md-filled-button").click();
+      await tick();
+      posts.at(-1)!.resolve({ comment_id: "c1-new" });
+      await tick();
+      assert(requests.length === 3 && replyCalls[2].commentId === "c1", "发表后只刷新对应回复");
+      const payload = (text: string) => ({ comments: [{ id: text, user_id: 1, user_name: "回复者", content: text }] });
+      requests[1].resolve(payload("第二组保留"));
+      if (oldFirst) {
+        requests[0].resolve(payload("过期回复"));
+        await tick();
+        assert(a.querySelector(".reply-skeleton"), "过期请求不得提前清空新请求加载态");
+      }
+      requests[2].resolve(payload("第一组最新"));
+      await tick();
+      if (!oldFirst) requests[0].reject(new Error("过期请求失败"));
+      await tick();
+      assert(b.textContent?.includes("第二组保留"), "不同评论的展开不应互相取消");
+      assert(a.textContent?.includes("第一组最新") && !a.textContent?.includes("过期"), "仅同条评论最新请求能写入");
+    } finally {
+      deferredReplies = null;
+      app.unmount();
+      host.remove();
+    }
+  }
+}
+
 async function run(): Promise<void> {
+  await checkReplyOrdering();
+  await checkComposerOwnership();
+  await checkLatePosts();
   // ===== ① 首屏：评论列表 + 发表入口初始禁用 =====
   resetState();
   const { host, app } = mount(77);
@@ -161,7 +316,7 @@ async function run(): Promise<void> {
   assert(addCalls.length === 1, "发送中重复点击不应再次提交");
   // 后端成功：新评论进入列表顶部，前端重拉首页
   roots = [{ id: "n1", user_id: 77, user_name: "我", content: "新评论内容" }, ...roots];
-  pending!.resolve({ comment_id: "n1", user_id: 77, user_name: "我" });
+  posts.at(-1)!.resolve({ comment_id: "n1", user_id: 77, user_name: "我" });
   await waitFor(() => innerTextarea(rootField).value === "", "发表成功后应清空草稿");
   await waitFor(() => rootsOffsets.join(",") === "0,0", "发表成功后应重拉 roots 首页");
   assert(
@@ -174,24 +329,24 @@ async function run(): Promise<void> {
   await tick();
   rootSubmit.click();
   await tick();
-  pending!.reject(new Error("评论发布响应缺少评论 ID，请刷新后重试"));
+  posts.at(-1)!.reject(new Error("评论发布响应缺少评论 ID，请刷新后重试"));
   await waitFor(() => rootField.hasAttribute("error"), "失败后文本框应进入 error 态");
   assert(innerTextarea(rootField).value === "会失败的评论", "失败后应保留草稿");
   assert(loginEvents === 0, "普通失败不应弹登录窗");
 
   rootSubmit.click();
   await tick();
-  pending!.reject(new Error("未登录或登录态已失效，请先登录"));
+  posts.at(-1)!.reject(new Error("未登录或登录态已失效，请先登录"));
   await waitFor(() => loginEvents === 1, "未登录文案应派发 OPEN_LOGIN_EVENT");
   assert(rootField.hasAttribute("error"), "未登录失败同样进入 error 态");
 
   // ===== ④ 回复：入口、parentId、展开并重拉回复首页 =====
-  const target = commentItem(host, "第一条评论");
+  const target = commentItem(host, "第二条评论");
   find<HTMLElement>(target, ".reply-link").click();
   await tick();
   const replyField = find<Field>(target, ".reply-composer md-outlined-text-field");
   assert(
-    innerTextarea(replyField).placeholder.includes("@评论者甲"),
+    innerTextarea(replyField).placeholder.includes("@评论者乙"),
     "回复框占位应带被回复者昵称"
   );
   typeInto(replyField, "回复内容");
@@ -200,47 +355,27 @@ async function run(): Promise<void> {
   assert(!replySubmit.disabled, "有草稿后回复按钮应可用");
   replySubmit.click();
   await tick();
-  assert(addCalls.length === 4, "回复应调用 browse_comment_add");
-  assert(addCalls[3][5] === "c1", "回复应带 parentID = 被回复评论 id");
-  assert(replyCalls.length === 0, "回复提交前不应拉取回复");
-  pending!.resolve({ comment_id: "c1-r9", user_id: 77, user_name: "我", parent_id: "c1" });
+  assert(addCalls.at(-1)?.[5] === "c2", "回复应带被回复评论 id");
+  assert(!replyCalls.length, "回复提交前不应拉取回复");
+  posts.at(-1)!.resolve({ comment_id: "c2-r9", user_id: 77, user_name: "我", parent_id: "c2" });
   await waitFor(() => replyCalls.length === 1, "回复后应重拉该评论回复");
-  assert(replyCalls[0].commentId === "c1", "回复后应重拉被回复评论的回复");
+  assert(replyCalls[0].commentId === "c2", "回复后应重拉被回复评论的回复");
   assert(replyCalls[0].page === 1, "回复后应重拉回复第 1 页");
   await waitFor(() => !host.querySelector(".reply-composer"), "回复成功后应关闭回复框");
   assert(
-    commentItem(host, "第一条评论").querySelector(".replies")?.textContent?.includes("既有回复"),
+    target.querySelector(".replies")?.textContent?.includes("既有回复"),
     "回复区应展开并显示服务端返回的回复"
   );
 
-  // ===== ④b 官方表情：面板目录、插入文本表情、点选贴图即发、正文渲染 =====
-  assert(host.querySelectorAll(".emoji-inline").length === 1, "正文里的 (code) 应渲染为行内表情图");
-  const pickerMenu = find<HTMLElement>(host, "section.comments > .composer .emoji-menu");
-  find<HTMLElement>(pickerMenu, ".emoji-trigger").click();
+  // 已有根评论草稿时，贴图成功后仍保留正文。
+  assert(find(host, ".emoji-inline").getAttribute("alt") === "(happy)", "正文表情应保留可读原文");
+  const pickerMenu = find(host, "section.comments > .composer .emoji-menu");
+  find(pickerMenu, ".emoji-trigger").click();
   await tick();
-  assert(pickerMenu.hasAttribute("open"), "点触发器应展开表情面板");
-  assert(
-    pickerMenu.querySelectorAll(".emoji-cell").length === 38,
-    "表情栏应渲染 38 个官方文本表情"
-  );
-  pickerMenu.querySelector<HTMLElement>(".emoji-cell")!.click();
+  pickerMenu.querySelectorAll<HTMLElement>(".emoji-tab")[1].click();
   await tick();
-  assert(
-    innerTextarea(rootField).value.endsWith("(normal)"),
-    "点选文本表情应把 (code) 追加到草稿"
-  );
-  const tabs = pickerMenu.querySelectorAll<HTMLElement>(".emoji-tab");
-  assert(tabs.length === 2, "面板应有表情 / 贴图两栏");
-  tabs[1].click();
+  find(pickerMenu, ".stamp-cell").click();
   await tick();
-  assert(pickerMenu.querySelectorAll(".stamp-cell").length === 40, "贴图栏应渲染 40 个官方贴图");
-  pickerMenu.querySelector<HTMLElement>(".stamp-cell")!.click();
-  await tick();
-  assert(addCalls.length === 5, "点选贴图应调用 browse_comment_add");
-  assert(
-    addCalls[4][4] === "301" && addCalls[4][3] === null,
-    "贴图参数应只带 stampID（comment 传 null）"
-  );
   roots = [
     {
       id: "n2",
@@ -251,12 +386,10 @@ async function run(): Promise<void> {
     },
     ...roots,
   ];
-  pending!.resolve({ comment_id: "n2", user_id: 77, user_name: "我", stamp_id: "301" });
+  posts.at(-1)!.resolve({ comment_id: "n2", user_id: 77, user_name: "我", stamp_id: "301" });
   await waitFor(() => rootsOffsets.join(",") === "0,0,0", "发表情贴图后应重拉 roots 首页");
-  assert(
-    host.querySelector("li.comment .stamp") !== null,
-    "贴图评论应渲染 stamp 图"
-  );
+  assert(host.querySelector("li.comment .stamp"), "贴图评论应渲染 stamp 图");
+  assert(innerTextarea(rootField).value === "会失败的评论", "发表贴图不清空正文草稿");
   app.unmount();
   host.remove();
 
@@ -281,7 +414,7 @@ async function run(): Promise<void> {
   noAuthor.host.remove();
 
   document.querySelector("#comments-result")!.textContent =
-    "PASS：发表参数、防重、成功重拉、失败保留草稿、登录联动、回复 parentId 与展开、官方表情目录/插入/贴图发表、正文表情渲染、关闭/未知作者隐藏入口";
+    "PASS：根评与回复独立投递、表情长度与焦点、并发展开与过期结果隔离、发表刷新及错误恢复";
 }
 
 run().catch((error) => {

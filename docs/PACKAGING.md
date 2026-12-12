@@ -20,11 +20,16 @@ macOS / Linux / Git Bash 使用 `bash ./dev.sh`。无参数、`-h` 或 `--help`
 | `build [release\|debug]` | `go tool mygo build`（debug 模式加 `-debug`），产出安装包 |
 | `check` | `bun run build`（vue-tsc + Vite）→ `go tool mygo doctor` → `go tool mygo vet` |
 | `test` | `go test -count=1 ./...`（单元与集成测试，全离线） |
-| `test-live` | `PIXIV_LIVE_FP=1 PIXIV_LIVE_PIXIV=1 go test -count=1 -p 1 -parallel 1 -timeout 30m -v -run '^TestLive' ./...`（真实访问 pixiv，需本机登录态） |
+| `test-live` | `PIXIV_LIVE_FP=1 PIXIV_LIVE_PIXIV=1 go test -count=1 -p 1 -parallel 1 -timeout 30m -v -run '^TestLive' ./...`（指纹与 pixiv 公开接口匿名对照，当前用例不验证登录） |
 | `test-ui` | `node tests/run.mjs --dev`（Vite + 无头 Chrome 跑前端验收页） |
 | `logs [app\|COMMAND] [-f\|--follow]` | 默认读取 `data/logs/app.log` 最后 100 行；指定子命令读取 `.dev/logs/<COMMAND>.log`；`-f` 跟随输出 |
 
 - 启动新的 Vite 服务或执行 `build`、`check`、`test-ui` 时，脚本检查本地 Vite 和 vue-tsc 命令。缺失时自动执行 `bun install --frozen-lockfile`，安装失败即停止。服务启动前的安装输出写入 `.dev/logs/install.log`，前台命令的安装输出写入各自的日志。可随时用 `install` 手动按锁文件同步依赖。
+- 根目录执行 `node frontend/tests/run.mjs` 验收生产构建。测试入口单独生成到临时目录，
+  从构建后的主入口提取 CSP 并应用到预览服务器。可追加页面名，例如 `node frontend/tests/run.mjs maintenance`。
+  加 `--dev` 使用开发构建，页面名不存在时报错。两种模式均使用独立浏览器配置，不向发行目录写测试文件。
+- 在 `frontend/` 执行 `bun --no-env-file x vue-tsc --noEmit -p tests` 单独检查验收页类型。
+  开发期测试入口或直接导入的测试助手变化时，只通知相关验收页面刷新，桌面窗口保留当前操作。
 - 每次启动服务或执行前台操作覆盖 `.dev/logs/<子命令>.log`，该目录已忽略、不入库。
 - 服务身份保存在 `.dev/pids/`（Windows 为 JSON，Unix 为 PID + 启动时间），停止前核对
   PID、启动时间与命令，拒绝终止无关进程；`start` 幂等，`restart` 先停再起。
@@ -86,12 +91,22 @@ go tool mygo vet          # MyGo 侧的配置与绑定检查
 |---|---|
 | Go 1.27+ | `go.mod` 要求 `go 1.27.3`；MyGo 不使用 cgo，无需 C 工具链 |
 | Bun | 前端依赖安装与 Vite 构建（仓库已有 `frontend/bun.lock`） |
-| macOS | 生成 DMG 与签名必须在 macOS 上完成；交叉构建会跳过这些步骤并提示 |
+| macOS | 常规 MyGo 交叉构建跳过系统签名与 DMG。正式 Developer ID 签名和公证仍由 macOS 运行器执行 |
 | Windows | 安装程序由 NSIS 制作：`mygo build` 发现已安装则直接使用，否则首次下载官方 NSIS 3.13 并校验 SHA-256，缓存在 `%LOCALAPPDATA%\mygo` |
 | Linux 运行环境 | GTK 4.14+ 与 WebKitGTK 6.0（Debian / Ubuntu：`libwebkitgtk-6.0-4`），不需要开发头文件也能构建 |
 
 `go tool mygo doctor` 会检查 Go、Bun、平台 webview，以及 NSIS、`signtool` /
 `osslsigncode`、`gh` 等可选工具。
+
+### Windows 上核验 macOS 本地测试包
+
+MyGo v1.0.0-beta.7 在 Windows 上从文件系统推导 TAR 权限，可能把 Mac 主程序归档为
+`0666`。检查 DMG、ZIP 与更新归档内的 `pyxidanthera.app/Contents/MacOS/pyxidanthera`
+均可执行，目录和主程序应为 `0755`，普通资源为 `0644`。修正归档内容必须发生在更新签名之前。
+
+2026-12-12 的本地测试包使用隔离的打包工具副本设置归档权限，应用仍链接仓库锁定的 MyGo。
+应用用 `rcodesign` 做 ad hoc 签名，另行封装 HFS+ DMG 和 ZIP。此流程仅用于本机交叉验证。
+更新归档的 Ed25519 验签与操作系统的代码签名、公证互相独立，正式发布继续使用 §7 的 macOS 作业。
 
 ## 3. 版本与配置
 

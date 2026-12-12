@@ -1,4 +1,5 @@
 /** 新标签打开 /tests/workspace.html#/browse/home；只使用离线数据，不创建真实任务。 */
+import { assert, check } from "./assert";
 import { nextTick } from "vue";
 import router from "../src/router";
 import { goBack } from "../src/router/navigation";
@@ -8,7 +9,6 @@ import { fillDownloadForm } from "../src/utils/pixivHooks";
 import { fallbackPage } from "../src/router/navigation";
 import { installMyGoStub } from "./mygo-stub";
 
-function assert(value: unknown, message: string): asserts value { if (!value) throw new Error(message); }
 // 无头 Chrome 不保证出帧：nextTick + 宏任务即可让异步组件与 watch 落地。
 const settle = async () => { await nextTick(); await new Promise<void>(resolve => setTimeout(resolve, 30)); };
 async function waitFor(check: () => boolean) {
@@ -17,6 +17,108 @@ async function waitFor(check: () => boolean) {
 }
 function task(id: string, status: string, total = 10): Task {
   return { task_id:id, source_type:"single", source_id:id, category:"novel", status, total, done:3, skipped:1, failed_ids:"[]", created_at:id, updated_at:id, error:null };
+}
+
+async function verifyTranslationOptions(stub: ReturnType<typeof installMyGoStub>) {
+  const panel = useDownloadPanelStore();
+  let release!: () => void;
+  let reads = 0;
+  stub.setHandler(async method => {
+    if (method !== "Translation.Jobs") return {};
+    const request = ++reads;
+    if (request === 1) await new Promise<void>(resolve => { release = resolve; });
+    if (request === 4) throw new Error("模拟读取失败");
+    const id = 300 + request;
+    return { seq: 0, jobs: [
+      { novel_id: id, job_id: "2", state: request === 2 ? "running" : "completed", target_language: "zh-CN" },
+      { novel_id: 999, job_id: "3", state: "completed", target_language: "zh-CN" },
+    ] };
+  });
+  const option = () => document.querySelectorAll<HTMLInputElement>('.download-panel md-radio[name="novel-download-content"]')[1];
+  const hint = () => document.querySelector<HTMLElement>(".download-panel .field-hint");
+  function expectDisabled(reason: string) {
+    const radio = option();
+    const label = radio.closest("label")!;
+    const help = hint();
+    assert(radio.disabled && !radio.checked && panel.drafts.novel.variant === "original", `${reason}时只能选原文`);
+    assert(help && help.textContent?.includes(reason) && label.title === help.textContent, `${reason}的禁用原因可见`);
+    assert(help.getBoundingClientRect().top > label.getBoundingClientRect().bottom, "译文提示与选项不重叠");
+  }
+  for (const id of [301, 302, 303, 304]) {
+    panel.open({ form: "novel", sourceType: "single", sourceId: id });
+    await settle();
+    expectDisabled("正在检查");
+    await waitFor(() => reads === id - 300);
+    await settle();
+    if (id === 302) {
+      release(); // 已切换到没有成品的作品，此时上一部的成功响应才返回。
+      await settle();
+      expectDisabled("暂无已完成");
+    } else if (id === 303) {
+      assert(!option().disabled && !hint(), "有成品时开放译文选项");
+      option().dispatchEvent(new Event("change", { bubbles: true }));
+      await nextTick();
+      assert(panel.drafts.novel.variant === "translation", "可选译文");
+    } else if (id === 304) expectDisabled("检查失败");
+  }
+  panel.open({ form: "novel", sourceType: "user", sourceId: 305 });
+  await settle();
+  expectDisabled("用户全集");
+  panel.close();
+  await nextTick();
+}
+
+async function verifyTaskConfirmation(stub: ReturnType<typeof installMyGoStub>) {
+  const rows = [task("10", "done"), task("20", "paused")];
+  let finish!: () => void;
+  stub.setHandler(method => {
+    if (method === "Tasks.List") return { items: rows };
+    if (method.startsWith("Tasks.Delete")) return new Promise(resolve => { finish = () => resolve({ deleted: 0 }); });
+    return {};
+  });
+  const deletes = () => stub.calls.filter(call => call.method.startsWith("Tasks.Delete"));
+  await useTaskStore().fetchTasks();
+  await router.push("/tools/tasks");
+  await waitFor(() => document.querySelectorAll(".tasks-view .task-item").length === rows.length);
+  const view = document.querySelector(".tasks-view")!;
+  const dialog = view.querySelector<HTMLDialogElement>("dialog")!;
+  const clear = view.querySelector<HTMLButtonElement>(".task-management md-text-button")!;
+  const batch = view.querySelector<HTMLButtonElement>(".task-management md-outlined-button")!;
+  const single = view.querySelector<HTMLButtonElement>(".task-delete-btn")!;
+  const all = view.querySelector<HTMLInputElement>(".tasks-select-all md-checkbox")!;
+  all.checked = true;
+  all.dispatchEvent(new Event("change", { bubbles: true }));
+  await nextTick();
+  for (const [trigger, method, args, late] of [
+    [single, "Tasks.Delete", ["10"], 0],
+    [batch, "Tasks.DeleteMany", [["10", "20"]], 1],
+    [clear, "Tasks.DeleteCompleted", [], 3],
+  ] as const) {
+    const before = deletes().length;
+    clear.click();
+    await nextTick();
+    dialog.querySelector<HTMLElement>("md-text-button")!.click();
+    await settle();
+    assert(!dialog.open && deletes().length === before && !trigger.disabled, "取消未提交，下一目标可选");
+    trigger.click();
+    await nextTick();
+    const prompt = dialog.getAttribute("aria-label");
+    for (let n = 0; n < late; n++) dialog.dispatchEvent(new Event("close"));
+    await nextTick();
+    assert(dialog.open && prompt && prompt === dialog.querySelector("p")?.textContent && deletes().length === before,
+      `${method} 取消或迟到的关闭事件不得提交或改变确认目标`);
+    const confirm = dialog.querySelector<HTMLElement>("md-filled-button")!;
+    confirm.click(); confirm.click();
+    await nextTick();
+    const calls = deletes().slice(before);
+    assert(calls.length === 1 && calls[0].method === method && JSON.stringify(calls[0].args) === JSON.stringify(args),
+      `${method} 重复确认只提交一次且删除范围正确`);
+    assert(!dialog.open && trigger.disabled, `${method} 在途时入口禁用`);
+    finish();
+    await waitFor(() => !trigger.disabled || trigger === batch && !all.checked);
+  }
+  await router.push("/browse/home");
+  await settle();
 }
 
 async function run() {
@@ -71,7 +173,7 @@ async function run() {
   const replaceDialog = () => document.querySelector<HTMLDialogElement>('.download-panel dialog')!;
   replaceDialog().querySelector<HTMLElement>("md-text-button")!.click();
   await waitFor(() => !replaceDialog().open);
-  assert(panel.drafts.novel.sourceId==='123', '取消保留原稿');
+  check(panel.drafts.novel.sourceId==='123', '取消保留原稿');
   // 每轮重开后注入不同次数的旧 close 事件。只有本轮明确确认才能替换草稿。
   for (const [sourceId, late] of [[53, 0], [61, 1], [77, 3]] as const) {
     panel.open({ form: 'novel', sourceType: 'series', sourceId });
@@ -87,10 +189,10 @@ async function run() {
   }
   replaceDialog().querySelector<HTMLElement>("md-filled-button")!.click();
   await settle();
-  assert(panel.drafts.novel.sourceId==='77' && panel.drafts.novel.formats[0]==='markdown', `确认只替换来源，保留格式（id=${panel.drafts.novel.sourceId} formats=${JSON.stringify(panel.drafts.novel.formats)} edited=${panel.drafts.novel.edited} pending=${String(panel.pendingTarget)}）`);
-  panel.close(); panel.open(); await settle(); assert(panel.drafts.novel.sourceId==='77', '关闭重开保留草稿');
+  check(panel.drafts.novel.sourceId==='77' && panel.drafts.novel.formats[0]==='markdown', `确认只替换来源，保留格式（id=${panel.drafts.novel.sourceId} formats=${JSON.stringify(panel.drafts.novel.formats)} edited=${panel.drafts.novel.edited} pending=${String(panel.pendingTarget)}）`);
+  panel.close(); panel.open(); await settle(); check(panel.drafts.novel.sourceId==='77', '关闭重开保留草稿');
   window.dispatchEvent(new KeyboardEvent('keydown',{ key:'Escape', bubbles:true })); await settle(); assert(!panel.visible,'Escape关闭面板');
-  panel.open(); await router.push('/browse/feed'); await settle(); assert(!panel.visible && panel.drafts.novel.sourceId==='77','页面导航关闭但保留草稿');
+  panel.open(); await router.push('/browse/feed'); await settle(); check(!panel.visible && panel.drafts.novel.sourceId==='77','页面导航关闭但保留草稿');
   await router.push('/browse/work/illust/9000005'); await settle();
   assert(document.querySelector('.nav-item.active')?.getAttribute('aria-label')==='关注','详情继承关注来路');
   goBack(router); await waitFor(() => router.currentRoute.value.path==='/browse/feed');
@@ -102,7 +204,7 @@ async function run() {
   assert(!!document.querySelector('.work-view .author-name')?.textContent,'详情加载出作者行');
   await router.push('/browse/user/2'); await waitFor(() => router.currentRoute.value.path==='/browse/user/2'); await settle();
   window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true})); await settle();
-  assert(router.currentRoute.value.path==='/browse/user/2','详情停用后不再响应 Esc 返回');
+  check(router.currentRoute.value.path==='/browse/user/2','详情停用后不再响应 Esc 返回');
   goBack(router); await waitFor(() => router.currentRoute.value.path==='/browse/work/illust/9000005'); await settle();
   assert(document.querySelector('.work-view')===cachedWork && !document.querySelector('.work-view .sk-line'),'从作者页返回复用已加载详情，不重新加载');
   await router.push('/browse/work/illust/9000006'); await waitFor(() => !!document.querySelector('.work-view .stage-scroll') && document.querySelector('.work-view')!==cachedWork); await settle();
@@ -114,7 +216,7 @@ async function run() {
   assert(document.body.innerText.includes('以图识图'),'搜索页提供以图识图');
   goBack(router); await waitFor(() => router.currentRoute.value.path==='/browse/home');
   await router.push('/illustration?sourceType=user&sourceId=12&keep=yes#anchor'); await waitFor(() => router.currentRoute.value.path==='/tools/tasks' && !router.currentRoute.value.query.downloadForm); await settle();
-  assert(panel.visible && panel.kind==='illustration' && panel.drafts.illustration.sourceId==='12','旧路径打开正确的表单');
+  check(panel.visible && panel.kind==='illustration' && panel.drafts.illustration.sourceId==='12','旧路径打开正确的表单');
   assert(document.querySelectorAll('.tools-view h1').length===1,'下载页只有一个主标题，页签不重复生成标题');
   assert(router.currentRoute.value.query.keep==='yes' && router.currentRoute.value.hash==='#anchor','旧路径保留其他query与hash');
   assert(fallbackPage('/browse/watchlist')==='/browse/feed' && fallbackPage('/browse/history')==='/browse/bookmark' && fallbackPage('/tools/history')==='/tools/tasks','无历史回所属核心入口');
@@ -157,19 +259,21 @@ async function run() {
   panel.open({form:'novel',sourceType:'single',sourceId:99}); await settle();
   const submit=document.querySelector<HTMLElement>('.download-panel form md-filled-button')!;
   submit.click(); submit.click(); await waitFor(()=>!panel.submitting); await settle();
-  assert(createCalls===1 && panel.visible && panel.error==='测试创建失败' && panel.drafts.novel.sourceId==='99','失败保留输入并阻止重复提交');
+  check(createCalls===1 && panel.visible && panel.error==='测试创建失败' && panel.drafts.novel.sourceId==='99','失败保留输入并阻止重复提交');
   rejectCreate=false; submit.click(); await waitFor(()=>!panel.submitting); await settle();
-  assert(!panel.visible && router.currentRoute.value.path==='/browse/home','成功关闭面板不跳页');
-stop(); await settle(); assert(stub.listenerCount('task:progress')===0 && stub.listenerCount('task:done')===0,'应用监控可完整清理');
+  check(!panel.visible && router.currentRoute.value.path==='/browse/home','成功关闭面板不跳页');
+  stop(); await settle(); assert(stub.listenerCount('task:progress')===0 && stub.listenerCount('task:done')===0,'应用监控可完整清理');
+  await verifyTranslationOptions(stub);
+  await verifyTaskConfirmation(stub);
   stub.uninstall();
 document.querySelector<HTMLElement>('.list-refresh')!.click(); await waitFor(()=>!!document.querySelector('.work-card'));
-  panel.reset(); assert(panel.drafts.novel.sourceId==='' && panel.drafts.illustration.sourceId==='' && !panel.visible,'账号重置清空两类草稿');
+  panel.reset(); check(panel.drafts.novel.sourceId==='' && panel.drafts.illustration.sourceId==='' && !panel.visible,'账号重置清空两类草稿');
   tasks.tasks=[]; tasks.syncFailed=false;
   window.dispatchEvent(new CustomEvent('pyxi:image-fullscreen',{detail:true})); await settle();
   assert(getComputedStyle(document.querySelector('.download-status')!).display==='none' && getComputedStyle(document.querySelector('.search-fab')!).display==='none','全屏看图隐藏全局状态栏和搜索');
   window.dispatchEvent(new CustomEvent('pyxi:image-fullscreen',{detail:false})); await settle();
   panel.open({form:'novel',sourceType:'single',sourceId:9000005}); await settle();
   const output=document.querySelector<HTMLOutputElement>('#workspace-result')!;
-  output.value='PASS：四入口、返填与草稿、缓存返回、详情复用、搜索、旧链接、后台任务事件与轮询、失败与重复提交'; output.dataset.result='pass';
+  output.value='PASS：四入口、返填与草稿、缓存返回、详情复用、搜索、旧链接、后台任务事件与轮询、三种任务删除范围与防重入、失败与重复提交'; output.dataset.result='pass';
 }
 run().catch(error=>{const output=document.querySelector<HTMLOutputElement>('#workspace-result')!;output.value=`FAIL：${String(error)}`;output.dataset.result='fail';console.error(error);});

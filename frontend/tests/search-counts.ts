@@ -1,4 +1,5 @@
 /** /tests/search-counts.html：真实搜索视图 + 确定性 IPC，验证请求数量与排序。 */
+import { assert } from "./assert";
 import { createApp, nextTick } from "vue";
 import { createPinia } from "pinia";
 import { createI18n } from "vue-i18n";
@@ -11,9 +12,6 @@ import zhCN from "../src/locales/zh-CN";
 import "../src/styles/main.css";
 import "../src/material";
 
-function assert(value: unknown, message: string): asserts value {
-  if (!value) throw new Error(message);
-}
 const requests: { kind: string; ids: number[] }[] = [];
 let missingBookmark = false;
 let pageTotal = 0;
