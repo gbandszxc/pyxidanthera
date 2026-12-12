@@ -18,6 +18,8 @@
 
 Pyxidanthera is a cross-platform desktop client for Pixiv. It covers everyday browsing of illustrations, manga, and novels, batch-downloads them for offline reading, and rounds it out with purpose-built readers for novels and manga — plus AI-powered whole-novel translation.
 
+![Pyxidanthera’s Discover page showing recommended illustrations, manga, and novels](docs/screenshots/discover.jpg)
+
 ## Why this exists
 
 The project began as a set of translation-workflow skills I had designed. To try them out, I wrote a script that batch-downloads Pixiv novels — and since working in the terminal was clunky, I had AI wrap it in a GUI. Viewing and downloading still felt disconnected, though, so an early version simply embedded Pixiv's web app in a webview. The visual mismatch and the memory footprint never sat right with me, so over a week-long holiday I rebuilt the pages I actually use as native screens, and redesigned the manga and novel readers from scratch.
