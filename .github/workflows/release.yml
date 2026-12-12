@@ -28,8 +28,7 @@ concurrency:
 
 env:
   VERSION: ${{ github.event.inputs.version }}
-  # MyGo 的 updates.changelog 只认单文件多章节：构建前把 docs/releases/*.md
-  # 拼成临时 .dev/CHANGELOG.md（仓库的发布说明布局保持不变）。
+  # MyGo 把每个二级标题当作版本分界。临时文件只含本次更新，正文标题降一级。
   MYGO_UPDATER_CHANGELOG: .dev/CHANGELOG.md
 
 jobs:
@@ -129,17 +128,8 @@ jobs:
         working-directory: frontend
         run: bun install --frozen-lockfile
 
-      - name: 生成更新说明用的 CHANGELOG.md
-        shell: bash
-        run: |
-          mkdir -p .dev
-          : > .dev/CHANGELOG.md
-          for f in docs/releases/*.md; do
-            v=$(basename "$f" .md)
-            printf '## %s\n\n' "$v" >> .dev/CHANGELOG.md
-            cat "$f" >> .dev/CHANGELOG.md
-            printf '\n\n' >> .dev/CHANGELOG.md
-          done
+      - name: 核对构建版本并生成应用内更新说明
+        run: bun --no-env-file scripts/release-notes.ts
 
       - name: 导入 macOS 发布签名与公证凭据
         if: runner.os == 'macOS'

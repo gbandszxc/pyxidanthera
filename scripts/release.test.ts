@@ -2,8 +2,20 @@ import { expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { updaterChangelog } from "./release-notes";
 
 const root = resolve(import.meta.dir, "..");
+
+test("更新说明只保留一个版本分界，包含全部正文和子章节", () => {
+  for (const eol of ["\n", "\r\n"]) {
+    const notes = ["本次更新", "", "## 优化", "### 长篇翻译", "- 保留正文中的 ## 和版本号", "## 修复", "- 最后一项"];
+    const changelog = updaterChangelog("2.0.1", notes.join(eol));
+    expect(changelog.match(/^## .+$/gm)).toEqual(["## 2.0.1"]);
+    expect(changelog.trim().split(/\r?\n/).slice(2)).toEqual([
+      "本次更新", "", "### 优化", "#### 长篇翻译", "- 保留正文中的 ## 和版本号", "### 修复", "- 最后一项",
+    ]);
+  }
+});
 
 test("发行矩阵中每个目标只构建一次，通用包使用 Intel 运行器", () => {
   const raw = readFileSync(join(root, ".github/workflows/release.yml"), "utf8");

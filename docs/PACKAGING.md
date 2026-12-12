@@ -63,7 +63,7 @@ CLI 由 `go.mod` 的 `tool` 指令固定版本，无需全局安装：
 go tool mygo dev          # 开发（脚本另管 Vite 时加 -skip-dev-command）
 go tool mygo generate     # 只重新生成 frontend/src/mygo.ts
 go tool mygo build        # 本机平台安装包
-go tool mygo build -platform "windows/amd64,linux/amd64" -version 2.0.0
+go tool mygo build -platform "windows/amd64,linux/amd64" -version 2.0.1
 go tool mygo doctor       # 检查 Go / Bun / NSIS / 平台 webview
 go tool mygo vet          # MyGo 侧的配置与绑定检查
 ```
@@ -118,7 +118,7 @@ MyGo v1.0.0-beta.7 在 Windows 上从文件系统推导 TAR 权限，可能把 M
 | `windows.displayName` | `Pyxidanthera`：Windows 安装程序、快捷方式和应用列表中的显示名 |
 | `slug` | `pyxidanthera`：安装包、归档与更新文件名的 ASCII 前缀；**发布后不要修改**，否则 Linux 更新会留下旧可执行文件 |
 | `identifier` | `com.pyxidanthera.desktop`：系统记录偏好、权限与注册信息；发布后不要修改 |
-| `version` | 当前 `2.0.0`；`App.Version()` 与更新比较的来源。发版前改为目标版本，CI 再用 `-version` 覆盖构建 |
+| `version` | 当前 `2.0.1`。应用显示与更新比较共用该版本。发版时 CI 核对输入与此值一致，再将版本传给 `-version` |
 | `icon` | `resources/icon.png`（1024×1024 正方形 PNG） |
 | `out` | `build` |
 | `bindings` | `frontend/src/mygo.ts`：`mygo generate` / `dev` / `build` 维护的生成客户端 |
@@ -126,7 +126,7 @@ MyGo v1.0.0-beta.7 在 Windows 上从文件系统推导 TAR 权限，可能把 M
 | `updates.publicKey` | 更新签名公钥（Ed25519，base64）；必须是 `go tool mygo keygen` 的实际输出 |
 | `updates.github` | `gbandszxc/pyxidanthera`：更新清单与安装包所在仓库 |
 | `updates.privateKey` | Windows 本地构建自动使用存在的 `%APPDATA%\mygo\update-keys\mygo-update.key`；`MYGO_UPDATER_PRIVATE_KEY` 有值时优先使用其内容 |
-| `updates.changelog` | CI 通过 `MYGO_UPDATER_CHANGELOG` 指向拼接后的 `.dev/CHANGELOG.md`；本地不设时读仓库根的 `CHANGELOG.md`（不存在就不带发布说明） |
+| `updates.changelog` | CI 通过 `MYGO_UPDATER_CHANGELOG` 指向仅含本版本的 `.dev/CHANGELOG.md`。本地不设时读仓库根的 `CHANGELOG.md`（不存在就不带发布说明） |
 
 GitHub Actions 使用仓库 secret `MYGO_UPDATER_PRIVATE_KEY`。Windows 本地执行
 `./dev.ps1 build release` 时，若未设置该环境变量则尝试上述默认文件。私钥未配置时构建照常
@@ -215,7 +215,10 @@ GitHub Actions 使用仓库 secret `MYGO_UPDATER_PRIVATE_KEY`。Windows 本地�
 2. `validate`：校验 semver；有 `docs/releases/<版本>.md` 则作为发布说明；配置了
    `MYGO_UPDATER_PRIVATE_KEY` 时缺少发布说明会直接失败（签名更新需要该章节）。
 3. `build`：五路并行构建六个目标，macOS 一次调用生成两个目标。Windows 缓存 NSIS。
-   构建前把 `docs/releases/*.md` 拼成 `.dev/CHANGELOG.md` 供更新清单使用。
+   构建前用 `bun --no-env-file scripts/release-notes.ts` 核对输入版本与 `mygo.config.ts`，
+   不一致时停止。脚本读取 `docs/releases/<版本>.md`，在临时的 `.dev/CHANGELOG.md` 中
+   只保留一个 `## <版本>` 分界，将正文的二级至五级标题下移一级，防止应用内更新说明被截断。
+   GitHub Release 使用原文。运行 `bun --no-env-file test ./scripts/release.test.ts` 验证标题、构建矩阵和密钥来源。
    逐目标确认安装包存在，有私钥时还需生成更新归档和清单，再收集可用的增量包。
 4. `release`：幂等覆盖——先删除同名 `v<版本>` Release 与 Tag 再重建；先按发布说明
    创建 Release，再读回平台实际存储的资产名生成安装包表格（缺某种格式显示 `—`，

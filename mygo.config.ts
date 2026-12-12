@@ -19,7 +19,7 @@ const localUpdaterKey = !updaterKeyFromEnv && process.env.GITHUB_ACTIONS !== "tr
   ? defaultLocalUpdaterKey
   : undefined;
 
-// CI 用 docs/releases/*.md 临时拼出单文件 CHANGELOG.md（MyGo 的 updates.changelog
+// CI 用当前版本的发布说明生成单文件 CHANGELOG.md（MyGo 的 updates.changelog
 // 只认单文件多章节），通过该环境变量把路径传进来；本地构建不设置时保持默认：
 // 只读仓库根的 CHANGELOG.md（不存在就不带发布说明）。
 const updaterChangelog = process.env.MYGO_UPDATER_CHANGELOG;
@@ -33,7 +33,7 @@ const config = {
   // 新版使用独立的发行 slug 与系统标识，旧数据由首次启动导入（ADR 0062）。
   slug: "pyxidanthera",
   identifier: "com.pyxidanthera.desktop",
-  version: "2.0.0",
+  version: "2.0.1",
   icon: "resources/icon.png",
   main: ".",
   out: "build",

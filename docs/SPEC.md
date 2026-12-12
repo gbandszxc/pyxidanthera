@@ -1467,7 +1467,8 @@ bash ./dev.sh dev start  # 后台 Vite + go tool mygo dev + 窗口
    `mygo.config.ts` 引用 `resources/icon.png`。发行 slug 和系统应用标识见 ADR 0062。
 4. 产物：Windows NSIS setup exe；macOS DMG（universal / arm64）；Linux deb / rpm。
    **不再产出 MSI / AppImage**。
-5. 发版：`.github/workflows/release.yml` 手动触发，输入 semver；五路并行构建
+5. 手动触发 `.github/workflows/release.yml` 发版，输入的 semver 须与 `mygo.config.ts` 一致。
+   更新清单使用当前版本的完整说明，临时文件仅以版本号作二级标题，GitHub Release 保留原文。五路并行构建
    Windows amd64/arm64、macOS universal/arm64、Linux amd64/arm64 共六个目标；
    两种 macOS 包由同一 Intel runner 构建。幂等覆盖
    `v<版本>` Release。配置 `MYGO_UPDATER_PRIVATE_KEY` 时额外生成签名归档、增量更新与
