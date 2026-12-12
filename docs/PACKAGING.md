@@ -24,6 +24,7 @@ macOS / Linux / Git Bash 使用 `bash ./dev.sh`。无参数、`-h` 或 `--help`
 | `test-ui` | `node tests/run.mjs --dev`（Vite + 无头 Chrome 跑前端验收页） |
 | `logs [app\|COMMAND] [-f\|--follow]` | 默认读取 `data/logs/app.log` 最后 100 行；指定子命令读取 `.dev/logs/<COMMAND>.log`；`-f` 跟随输出 |
 
+- 启动新的 Vite 服务或执行 `build`、`check`、`test-ui` 时，脚本检查本地 Vite 和 vue-tsc 命令。缺失时自动执行 `bun install --frozen-lockfile`，安装失败即停止。服务启动前的安装输出写入 `.dev/logs/install.log`，前台命令的安装输出写入各自的日志。可随时用 `install` 手动按锁文件同步依赖。
 - 每次启动服务或执行前台操作覆盖 `.dev/logs/<子命令>.log`，该目录已忽略、不入库。
 - 服务身份保存在 `.dev/pids/`（Windows 为 JSON，Unix 为 PID + 启动时间），停止前核对
   PID、启动时间与命令，拒绝终止无关进程；`start` 幂等，`restart` 先停再起。

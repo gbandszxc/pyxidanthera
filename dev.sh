@@ -23,6 +23,7 @@ Usage: bash dev.sh <command>
 
 No arguments show help. Extra/unknown arguments are errors (exit 2).
 Commands run from the repository, regardless of your current directory.
+Missing frontend tools are installed from the frozen lockfile when needed.
 Console logs: .dev/logs/<command>.log (overwritten on each invocation).
 App logs: data/logs/app.log (debug/dev data only).
 Requires Go 1.27+ (with the mygo tool in go.mod) and Bun in PATH.
@@ -39,6 +40,19 @@ fail() {
 }
 invalid() { printf '%s\n' 'Invalid command or arguments. Run bash dev.sh -h.' >&2; exit 2; }
 require() { command -v "$1" >/dev/null 2>&1 || fail "Missing command: $1. Install it and add it to PATH."; }
+run() {
+    local directory=$1
+    shift
+    printf '> %s\n' "$*"
+    # pipefail preserves a compiler/package-manager failure despite tee succeeding.
+    (cd -- "$directory" && "$@") 2>&1 | tee -a "$log_path"
+}
+ensure_frontend_dependencies() {
+    local log_path=$1 bin="$root/frontend/node_modules/.bin"
+    if [[ -x $bin/vite && -x $bin/vue-tsc ]]; then return; fi
+    printf 'Frontend tools are missing. Installing from bun.lock. Log: %s\n' "$log_path"
+    run "$root/frontend" bun install --frozen-lockfile
+}
 worker_mode=false
 if [[ $# -eq 2 && $1 == __run && ( $2 == dev || $2 == frontend ) ]]; then
     worker_mode=true
@@ -224,7 +238,10 @@ start_service() {
         if [[ -z $frontend_pid ]] && ! read_record frontend; then owned=true; fi
         start_service frontend
         start_worker dev "$owned"
-    else start_worker frontend; fi
+    else
+        ensure_frontend_dependencies "$root/.dev/logs/install.log"
+        start_worker frontend
+    fi
 }
 if [[ ( $command_name == dev || $command_name == frontend ) && $worker_mode == false ]]; then
     require lsof
@@ -241,16 +258,10 @@ mkdir -p "$root/.dev/logs"
 log_path="$root/.dev/logs/$command_name.log"
 : > "$log_path"
 printf 'Log: %s\n' "$log_path"
-case "$command_name" in dev|frontend|build|install|check) require bun ;; esac
+case "$command_name" in dev|frontend|build|install|check|test-ui) require bun ;; esac
 case "$command_name" in dev|build|check|test|test-live) require go ;; esac
 [[ $command_name == test-ui ]] && require node
-run() {
-    local directory=$1
-    shift
-    printf '> %s\n' "$*"
-    # pipefail preserves a compiler/package-manager failure despite tee succeeding.
-    (cd -- "$directory" && "$@") 2>&1 | tee -a "$log_path"
-}
+case "$command_name" in build|check|test-ui) ensure_frontend_dependencies "$log_path" ;; esac
 if [[ $worker_mode == true && $command_name == dev ]]; then printf '%s' "$$" > "$root/.dev/pids/dev.ready"; fi
 case "$command_name" in
     # Dev server and Vite are both managed here; mygo dev only builds and launches the app.

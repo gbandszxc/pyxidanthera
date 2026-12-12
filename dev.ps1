@@ -23,6 +23,7 @@ Usage: ./dev.ps1 <command>
 
 No arguments show help. Extra/unknown arguments are errors (exit 2).
 Commands run from the repository, regardless of your current directory.
+Missing frontend tools are installed from the frozen lockfile when needed.
 Console logs: .dev/logs/<command>.log (overwritten on each invocation).
 App logs: data/logs/app.log (debug/dev data only).
 Requires Go 1.27+ (the mygo CLI comes from go.mod's tool directive) and Bun in PATH.
@@ -47,10 +48,10 @@ function Initialize-Tools {
     Require-Command go
 }
 
-function Invoke-Logged([string]$executable, [string[]]$arguments, [string]$directory) {
+function Invoke-Logged([string]$executable, [string[]]$arguments, [string]$directory, [string]$logPath = $script:logPath) {
     Write-Host "> $executable $($arguments -join ' ')"
     Push-Location -LiteralPath $directory
-    $writer = [IO.StreamWriter]::new($script:logPath, $true, [Text.UTF8Encoding]::new($false))
+    $writer = [IO.StreamWriter]::new($logPath, $true, [Text.UTF8Encoding]::new($false))
     try {
         # PS 5.1 converts native stderr into ErrorRecords. Preserve the native
         # exit code instead of treating compiler progress as a terminating error.
@@ -69,6 +70,17 @@ function Invoke-Logged([string]$executable, [string[]]$arguments, [string]$direc
     }
     if ($code -ne 0) { exit $code }
 }
+
+function Ensure-FrontendDependencies([string]$logPath) {
+    $frontend = Join-Path $root 'frontend'
+    $bin = Join-Path $frontend 'node_modules/.bin'
+    $suffix = if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT) { '.exe' } else { '' }
+    if ((Test-Path -LiteralPath (Join-Path $bin "vite$suffix") -PathType Leaf) -and
+        (Test-Path -LiteralPath (Join-Path $bin "vue-tsc$suffix") -PathType Leaf)) { return }
+    Write-Host "Frontend tools are missing. Installing from bun.lock. Log: $logPath"
+    Invoke-Logged 'bun' @('install', '--frozen-lockfile') $frontend $logPath
+}
+
 function Get-ServiceRecord([string]$name) {
     $path = Join-Path $root ".dev/pids/$name.json"
     if (-not (Test-Path -LiteralPath $path)) { return $null }
@@ -204,7 +216,10 @@ function Start-ManagedService([string]$name) {
         Start-ManagedService 'frontend'
         try { Start-ServiceWorker 'dev' $ownsFrontend }
         catch { if ($ownsFrontend) { Stop-ServiceTree 'frontend' }; throw }
-    } else { Start-ServiceWorker 'frontend' }
+    } else {
+        Ensure-FrontendDependencies (Join-Path $root '.dev/logs/install.log')
+        Start-ServiceWorker 'frontend'
+    }
 }
 
 function Manage-Service([string]$name, [string]$action) {
@@ -285,9 +300,10 @@ try {
     [IO.File]::WriteAllText($script:logPath, '', [Text.UTF8Encoding]::new($false))
     Write-Host "Log: $script:logPath"
     $frontend = Join-Path $root 'frontend'
-    if ($command -cin @('dev', 'frontend', 'build', 'install', 'check')) { Require-Command bun }
+    if ($command -cin @('dev', 'frontend', 'build', 'install', 'check', 'test-ui')) { Require-Command bun }
     if ($command -cin @('dev', 'build', 'check', 'test', 'test-live')) { Initialize-Tools }
     if ($command -ceq 'test-ui') { Require-Command node }
+    if ($command -cin @('build', 'check', 'test-ui')) { Ensure-FrontendDependencies $script:logPath }
     switch -CaseSensitive ($command) {
         'dev' {
             # Vite is managed by this script (frontend service), so mygo dev only

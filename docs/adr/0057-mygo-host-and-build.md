@@ -144,3 +144,4 @@ MyGo 1.0 提供了本项目正好需要的宿主原语：网页窗口、绑定�
 - 实际启动：原生窗口 1200×800、`window.mygo` 存在、`App.Version` / `Maintenance.Info` /
   `Tasks.List` 调用成功、四个协议图片加载、关闭确认事件到达。
 - 前端 `bun run build`（vue-tsc + vite）通过；Tauri 残留扫描为零。
+- 根目录开发脚本在启动新 Vite 服务或执行 `build`、`check`、`test-ui` 前补齐缺失的前端工具，安装仍使用 `bun install --frozen-lockfile`。

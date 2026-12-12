@@ -1412,11 +1412,11 @@ GTK 4.14+ 与 WebKitGTK 6.0。前端 Vite 使用 **6.4.3+**，Bun 安装依赖�
 
 ```bash
 # 推荐入口（Windows 替换为 .\dev.ps1；无参数或 -h 显示帮助）
-bash ./dev.sh install
 bash ./dev.sh dev start  # 后台 Vite + go tool mygo dev + 窗口
 ```
 
 - 开发脚本管理 Vite（9961，strictPort），`mygo dev -skip-dev-command` 复用该服务。
+- 启动新 Vite 服务或执行 `build`、`check`、`test-ui` 前，若缺少本地 Vite 或 vue-tsc，脚本按锁文件自动安装前端依赖。安装失败时停止当前命令。
 - dev 数据目录为 `<repo>/data`、`<repo>/config`，与旧开发数据无缝衔接。
 - `./dev.sh test` → `go test -count=1 ./...`（离线单测 + 集成测试）。
 - `./dev.sh test-live` → `PIXIV_LIVE_FP=1 PIXIV_LIVE_PIXIV=1 go test -count=1 -p 1 -parallel 1
