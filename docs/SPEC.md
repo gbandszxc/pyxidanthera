@@ -1102,7 +1102,9 @@ CREATE INDEX IF NOT EXISTS idx_browse_search_history_searched
 | 以图识图 | `/saucenao`（拖拽/文件/URL 三态、结果宫格、历史回显） | ✅ |
 
 **侧边栏**：发现 / 关注 / 我的 / 下载四个核心入口；二级入口在各页面内展开；展开 256px、
-折叠 72px。展开时页头显示应用图标和简称 Pyxi。侧栏底部为头像 chip + 账号菜单（账号列表 /
+折叠 72px。展开时页头显示应用图标和简称 Pyxi。窗口逻辑宽度 < 1200（横屏基准宽）或处于
+竖屏最大化布局时自动折叠为 72px rail（ADR 0052 / 0066）；头部行的折叠按钮可覆盖自动决策，
+手动选择按自动折叠档 / 展开档在会话内分别记忆，不持久化。侧栏底部为头像 chip + 账号菜单（账号列表 /
 添加账号 / 设置 / 检查更新 / 版本回显 / GitHub 入口 / 退出登录）。设置弹窗 `SettingsDialog` 为 M3 原生 dialog，分组：通用 / 外观 /
 下载 / 浏览与图片 / 小说翻译 / 高级 / 维护；底部常驻取消 / 保存；脏检查、错误字段定位、
 「恢复本组推荐值」等行为不变。设置入口、更新入口、检查更新菜单由宿主 `internal/app/menu.go`
@@ -1154,6 +1156,8 @@ fail-closed（仅在「全部」档可见）。详情页仍可访问，仅在关
 - 列表页页头吸顶、统一 184px 缩略图网格、40px 图标按钮、8px 间距、唯一轻阴影等配方见
   `DESIGN.md`；不在 SPEC 重复视觉细节。
 - 竖屏最大化布局按 ADR 0052：侧栏自动折叠为 72px rail、详情上下堆叠；非最大化窗口沿用横屏。
+- 侧栏自动折叠按 ADR 0066：窗口逻辑宽度 < 1200（横屏基准宽）时同样折叠为 72px rail，与
+  竖屏最大化合并为一个自动决策；只动外壳侧栏，不引入新的页面布局模式。
 
 ### 6.4 浏览模式（ADR 0012）
 
@@ -1657,6 +1661,7 @@ Session 与 API Key 输入使用密码遮罩；翻译 Key 与同步凭据使用�
 | 0063 | macOS 发布身份与按需读取系统凭据 | [adr/0063-macos-signing-and-keychain.md](adr/0063-macos-signing-and-keychain.md) |
 | 0064 | 仓库地址与发行文件名统一小写 | [adr/0064-lowercase-release-names.md](adr/0064-lowercase-release-names.md) |
 | 0065 | 跳过块的发布状态与整篇覆盖校验 | [adr/0065-skipped-chunk-publication.md](adr/0065-skipped-chunk-publication.md) |
+| 0066 | 窄窗口自动折叠侧栏 | [adr/0066-narrow-window-sidebar-auto-collapse.md](adr/0066-narrow-window-sidebar-auto-collapse.md) |
 
 ADR 按需追加，不强制一次性写完。
 

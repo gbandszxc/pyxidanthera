@@ -35,6 +35,10 @@ function checkInlineBack(): void {
 
 async function checkDock(doc: Document, controls: string[], content: string): Promise<void> {
   const main = doc.querySelector<HTMLElement>(".app-content")!;
+  // 窄视口下侧栏自动折叠，内容区更宽后短页面可能不再溢出一屏；正文滚不动就无从验证吸顶，
+  // 这时压低视口制造滚动余量（上限保持横屏，不触发竖屏布局）。
+  const viewport = doc.defaultView!.frameElement as HTMLIFrameElement | null;
+  if (viewport && main.scrollHeight < main.clientHeight + 120) viewport.height = String(Math.min(720, Math.max(240, main.scrollHeight - 240)));
   const fixed = controls.map((selector) => doc.querySelector(selector)!);
   const moving = doc.querySelector(content)!;
   const before = fixed.map((el) => el.getBoundingClientRect().top);

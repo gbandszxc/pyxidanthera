@@ -1,18 +1,21 @@
 /**
- * 竖屏旋转显示器「最大化」布局判定（P0 判定地基）。
+ * 窗口几何驱动的两个布局信号：竖屏最大化「isPortrait」与窄窗口「isNarrow」。
  *
- * 判定对象始终是「逻辑像素」与 OS 最大化状态：
+ * 竖屏旋转显示器「最大化」布局判定（P0 判定地基）：
  *  - 进入：窗口最大化 && 逻辑宽高比 < 0.8 && 逻辑高度 ≥ 900
  *  - 退出（滞回，避免边界抖动）：比例 ≥ 0.88 或逻辑高度 < 820；非最大化作为硬门直接退出
- *    （回归要求：横屏 / 非最大化窗口必须保持现有观感）。
+ *    （回归要求：竖屏专用布局只作用于竖屏最大化，横屏 / 非最大化窗口沿用横屏布局）。
+ *
+ * 窄窗口（ADR 0066）：逻辑宽度 < 1200（横屏基准 1200×800 的宽）即为窄，与是否最大化无关。
+ * 只看视口宽，初值同步取得、首帧即正确；侧栏折叠不改变视口宽、没有反馈回路，故不设滞回。
  *
  * 非 MyGo（浏览器 / dev 预览）用 window.innerWidth/innerHeight 作逻辑像素降级，并把
  * 「最大化」视为成立（浏览器无 OS 最大化概念），使按形状判定仍可用。import.meta.env.DEV
  * 下额外支持 window.__FORCE_LAYOUT__ 与 URL ?layout= 强制覆盖，供浏览器验收；Vite 生产
  * 构建把 DEV 视为常量 false，该覆盖分支被整体 tree-shake，不含于产物。
  *
- * 本 composable 只导出判定 ref；其余组件不 import 它，统一靠 .app-shell.is-portrait
- * 祖先 class 在自己的 scoped CSS 内响应（共享契约）。
+ * 本 composable 只导出判定 ref；其余组件不 import 它，统一靠 .app-shell 的 is-portrait /
+ * collapsed 祖先 class 在自己的 scoped CSS 内响应（共享契约）。窄窗口只折叠侧栏，不另加 class。
  */
 import { onBeforeUnmount, onMounted, ref, type Ref } from "vue";
 import { currentWindow } from "mygo-runtime";
@@ -22,6 +25,8 @@ const RATIO_ENTER = 0.8;
 const RATIO_EXIT = 0.88;
 const HEIGHT_ENTER = 900;
 const HEIGHT_EXIT = 820;
+/** 窄窗口阈值 = 横屏基准宽（也是窗口默认宽，见 internal/app/host.go）；低于它侧栏自动折叠为 rail。 */
+const NARROW_WIDTH = 1200;
 
 type ForceLayout = "portrait" | "landscape";
 
@@ -51,8 +56,10 @@ function readOverride(): ForceLayout | null {
   return null;
 }
 
-export function useLayoutMode(): { isPortrait: Ref<boolean> } {
+export function useLayoutMode(): { isPortrait: Ref<boolean>; isNarrow: Ref<boolean> } {
   const isPortrait = ref(false);
+  // 窄宽初值同步取自视口宽：首帧就按它折叠；之后随竖屏信号在同一份快照里推进（见 evaluate）。
+  const isNarrow = ref(window.innerWidth < NARROW_WIDTH);
   let evalSeq = 0; // 单调递增：丢弃过期的异步判定结果
   let frame = 0;
   let devCleanup: (() => void) | undefined;
@@ -94,6 +101,9 @@ export function useLayoutMode(): { isPortrait: Ref<boolean> } {
     const m = await readMetrics();
     if (seq !== evalSeq) return; // 有更新的判定发起，丢弃本次结果
     if (import.meta.env.DEV && readOverride() !== null) return; // dev 强制覆盖优先，不覆盖
+    // 两个信号取自同一份窗口快照并同帧推进：一次跨越两道阈值（窄窗直接最大化到竖屏）时，
+    // 自动决策不变，侧栏不会先展开再折叠地闪一下。
+    isNarrow.value = m.width < NARROW_WIDTH;
     applyHysteresis(m);
   }
 
@@ -101,6 +111,8 @@ export function useLayoutMode(): { isPortrait: Ref<boolean> } {
     if (import.meta.env.DEV) {
       const override = readOverride();
       if (override !== null) {
+        // 强制覆盖只钉住竖屏信号；窄窗口仍按真实视口宽判定。
+        isNarrow.value = window.innerWidth < NARROW_WIDTH;
         isPortrait.value = override === "portrait";
         return;
       }
@@ -152,5 +164,5 @@ export function useLayoutMode(): { isPortrait: Ref<boolean> } {
     devCleanup?.();
   });
 
-  return { isPortrait };
+  return { isPortrait, isNarrow };
 }

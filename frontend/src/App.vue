@@ -187,11 +187,19 @@ onBeforeUnmount(() => { removeBeforeEach(); removeAfterEach(); headObserver?.dis
 const showLoginDialog = ref(false); const showSettings = ref(false); const exitDialog = ref<HTMLDialogElement>();
 /** 退出确认后调用宿主退出（App.Exit）；失败静默（窗口可能已销毁）。 */
 function exitApp() { void App.exit().catch(() => {}); }
-const siderCollapsed = ref(false); const notification = ref(""); let toastTimer: number | undefined; let unlistenExit: (() => void) | undefined;
-const { isPortrait } = useLayoutMode();
-const siderOverridden = ref(false);
-watch(isPortrait, (v) => { if (!siderOverridden.value) siderCollapsed.value = v; });
-function toggleSider() { siderCollapsed.value = !siderCollapsed.value; siderOverridden.value = true; }
+const { isPortrait, isNarrow } = useLayoutMode();
+const notification = ref(""); let toastTimer: number | undefined; let unlistenExit: (() => void) | undefined;
+/** 侧栏自动决策（ADR 0052 / 0066）：窄窗口或竖屏最大化折叠为 72px rail，其余展开。
+ *  折叠按钮的手动选择按自动档位分别记忆——窄 ↔ 宽往返后回到该档位上次的形态；
+ *  仅会话内有效，不持久化、不写设置。 */
+const autoCollapsed = computed(() => isNarrow.value || isPortrait.value);
+const siderMemory = new Map<boolean, boolean>();
+const siderCollapsed = ref(autoCollapsed.value);
+watch(autoCollapsed, (auto) => { siderCollapsed.value = siderMemory.get(auto) ?? auto; });
+function toggleSider() {
+  siderCollapsed.value = !siderCollapsed.value;
+  siderMemory.set(autoCollapsed.value, siderCollapsed.value);
+}
 let disposed = false;
 interface MenuItem { path: string; label: string; icon: SidebarIconName; group: NavigationGroup }
 const menuItems = computed<MenuItem[]>(() => [
