@@ -1,10 +1,21 @@
 // 验收页使用同一套发现、运行和清理逻辑。默认验证生产产物与入口 CSP，--dev 使用 Vite 开发服务。
 import { spawn } from "node:child_process";
 import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { createServer as createNetServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { build, createServer, preview } from "vite";
+
+/** Vite 把 port 0 当作未设置而回落默认端口（dev 5173 / preview 4173），且只在 EADDRINUSE 时换端口。
+ *  这两个端口落在 Windows 保留段（netsh excludedportrange）时直接 EACCES，所以先向系统申请空闲端口再显式交给 Vite。 */
+async function freePort() {
+  const probe = createNetServer();
+  await new Promise((resolve, reject) => { probe.once("error", reject); probe.listen(0, "127.0.0.1", resolve); });
+  const { port } = probe.address();
+  await new Promise((resolve) => probe.close(resolve));
+  return port;
+}
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const testsDir = path.join(root, "tests");
@@ -24,7 +35,7 @@ const chrome = process.env.CHROME_PATH || path.join(process.env.ProgramFiles || 
 let server;
 try {
   if (dev) {
-    server = await createServer({ root, server: { host: "127.0.0.1", port: 0, strictPort: false }, logLevel: "error" });
+    server = await createServer({ root, server: { host: "127.0.0.1", port: await freePort(), strictPort: true }, logLevel: "error" });
     await server.listen();
   } else {
     await build({
@@ -38,7 +49,7 @@ try {
     if (!policy) throw new Error("生产入口缺少内容安全策略");
     server = await preview({
       root, build: { outDir },
-      preview: { host: "127.0.0.1", port: 0, headers: { "Content-Security-Policy": policy } },
+      preview: { host: "127.0.0.1", port: await freePort(), strictPort: true, headers: { "Content-Security-Policy": policy } },
     });
   }
   const { port } = server.httpServer.address();
