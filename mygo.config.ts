@@ -33,7 +33,7 @@ const config = {
   // 新版使用独立的发行 slug 与系统标识，旧数据由首次启动导入（ADR 0062）。
   slug: "pyxidanthera",
   identifier: "com.pyxidanthera.desktop",
-  version: "2.0.1",
+  version: "2.0.2",
   icon: "resources/icon.png",
   main: ".",
   out: "build",
