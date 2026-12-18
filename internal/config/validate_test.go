@@ -211,6 +211,22 @@ func TestValidateImageCacheMaxRules(t *testing.T) {
 	}
 }
 
+// TestValidateImagePreloadPagesRules 保护图片预加载页数的 JSON 校验边界。
+func TestValidateImagePreloadPagesRules(t *testing.T) {
+	const message = "图片预加载页数必须是 1~20 之间的整数"
+	field := ipcerr.Field("image_preload_pages")
+	for _, value := range []int64{1, 6, 20} {
+		got, err := ValidateImagePreloadPagesValue(jsontext.Value(strconv.FormatInt(value, 10)))
+		if err != nil || got != value {
+			t.Fatalf("合法预加载页数 %d 被拒绝: %v", value, err)
+		}
+	}
+	for _, raw := range []string{"0", "21", "-1", "true", "\"6\"", "null", "6.5"} {
+		_, err := ValidateImagePreloadPagesValue(jsontext.Value(raw))
+		requireIPCErr(t, err, "image_preload_pages_invalid", message, field)
+	}
+}
+
 // TestValidateNovelFontScaleRules 迁移自 Rust `validate_novel_font_scale_rules`。
 func TestValidateNovelFontScaleRules(t *testing.T) {
 	const message = "小说字号缩放必须是 0.75~2.0 之间的数字"

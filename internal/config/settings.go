@@ -58,6 +58,10 @@ type Settings struct {
 	ThumbQualityFullscreen string `json:"thumb_quality_fullscreen"`
 	// ImageCacheMaxMib 是图片磁盘缓存上限（MiB），合法区间见 ImageCacheMinMiB~ImageCacheMaxMiB。
 	ImageCacheMaxMib int64 `json:"image_cache_max_mib"`
+	// ImagePreloadEnabled 是作品查看器图片预加载开关（默认开启）。
+	ImagePreloadEnabled bool `json:"image_preload_enabled"`
+	// ImagePreloadPages 是作品查看器向后预加载页数（默认 6，合法区间见 ImagePreloadMinPages~ImagePreloadMaxPages）。
+	ImagePreloadPages int64 `json:"image_preload_pages"`
 	// DetailImageScale 是详情页图片宽度占比，合法区间见 DetailImageScaleMin~DetailImageScaleMax。
 	DetailImageScale float64 `json:"detail_image_scale"`
 	// NovelFontScale 是小说正文字号缩放，合法区间 [0.75, 2.0]。
@@ -172,6 +176,8 @@ func Default() *Settings {
 		ThumbQualityDetail:                  "medium",
 		ThumbQualityFullscreen:              "large",
 		ImageCacheMaxMib:                    DefaultImageCacheMaxMiB,
+		ImagePreloadEnabled:                 true,
+		ImagePreloadPages:                   DefaultImagePreloadPages,
 		DetailImageScale:                    1.0,
 		NovelFontScale:                      1.0,
 		NovelBgColor:                        "",
@@ -361,6 +367,9 @@ func (s *Settings) normalize(present map[string]jsontext.Value, validator Templa
 	}
 	if s.ImageCacheMaxMib < ImageCacheMinMiB || s.ImageCacheMaxMib > ImageCacheMaxMiB {
 		s.ImageCacheMaxMib = DefaultImageCacheMaxMiB
+	}
+	if s.ImagePreloadPages < ImagePreloadMinPages || s.ImagePreloadPages > ImagePreloadMaxPages {
+		s.ImagePreloadPages = DefaultImagePreloadPages
 	}
 	if !isFinite(s.DetailImageScale) ||
 		s.DetailImageScale < DetailImageScaleMin || s.DetailImageScale > DetailImageScaleMax {

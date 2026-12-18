@@ -73,6 +73,14 @@
         </div>
       </fieldset>
       <fieldset class="m3-field settings-fieldset">
+        <legend><span class="field-label">{{ t("settings.imagePreload") }}<HelpTooltip :label="t('settings.imagePreload')" :text="t('settings.imagePreloadHint')" /></span></legend>
+        <div class="m3-row"><label class="m3-choice"><md-checkbox id="image-preload-enabled" :checked="form.image_preload_enabled !== false" @change="onPreloadEnabledChange(($event.target as HTMLInputElement).checked)" />{{ t("settings.imagePreloadEnabled") }}</label></div>
+        <div class="m3-field">
+          <label for="image-preload-pages">{{ t("settings.imagePreloadPages") }}</label>
+          <div class="m3-row"><md-outlined-text-field id="image-preload-pages" class="settings-number-input" type="number" :min="String(IMAGE_PRELOAD_MIN_PAGES)" :max="String(IMAGE_PRELOAD_MAX_PAGES)" step="1" :disabled="form.image_preload_enabled === false" :value="preloadPagesDisplay" :error="Boolean(preloadPagesError)" :error-text="preloadPagesError" @input="onPreloadPagesInput" /></div>
+        </div>
+      </fieldset>
+      <fieldset class="m3-field settings-fieldset">
         <legend><span class="field-label">{{ t("settings.imageCache") }}<HelpTooltip :label="t('settings.imageCache')" :text="t('settings.imageCacheMaxHint')" /></span></legend>
         <div class="m3-field">
           <label for="image-cache-max">{{ t("settings.imageCacheMax") }}</label>
@@ -304,6 +312,12 @@ import { formatTemplatePlaceholders, ILLUST_TEMPLATE_PLACEHOLDERS, NOVEL_TEMPLAT
 import { clearSaucenaoHistory, listSaucenaoHistory } from "../../api/saucenao";
 import { clearBrowseSearchHistory, listBrowseSearchHistory } from "../../api/browse";
 import { openInBrowser } from "../../utils/pixivHooks";
+import {
+  IMAGE_PRELOAD_MAX_PAGES,
+  IMAGE_PRELOAD_MIN_PAGES,
+  normalizeImagePreloadEnabled,
+  normalizeImagePreloadPages,
+} from "../../utils/imagePreloader";
 import { notify } from "../../ui/notify";
 import type { SettingsSection } from "./sections";
 
@@ -590,9 +604,11 @@ function changeCacheMax(value: string) {
 /** 保存前校验错误（字段内 error-text 展示，输入 / 选预设即清）。 */
 const maxWaitError = ref("");
 const cacheMaxError = ref("");
+const preloadPagesError = ref("");
 /** 清空 / 非数字显示为空串，避免「NaN」或回写的 0 出现在输入框。 */
 const maxWaitDisplay = computed(() => Number.isFinite(form.value.max_wait_seconds) ? String(form.value.max_wait_seconds) : "");
 const cacheMaxDisplay = computed(() => Number.isFinite(form.value.image_cache_max_mib) ? String(form.value.image_cache_max_mib) : "");
+const preloadPagesDisplay = computed(() => Number.isFinite(form.value.image_preload_pages) ? String(form.value.image_preload_pages) : "");
 function onMaxWaitInput(event: Event) {
   const raw = (event.target as HTMLInputElement).value.trim();
   form.value.max_wait_seconds = raw === "" ? Number.NaN : Number(raw);
@@ -602,6 +618,21 @@ function onCacheMaxInput(event: Event) {
   const raw = (event.target as HTMLInputElement).value.trim();
   form.value.image_cache_max_mib = raw === "" ? Number.NaN : Number(raw);
   cacheMaxError.value = "";
+}
+function onPreloadEnabledChange(checked: boolean) {
+  form.value.image_preload_enabled = checked;
+  if (!checked) {
+    preloadPagesError.value = "";
+    const cur = form.value.image_preload_pages;
+    if (!Number.isInteger(cur) || cur < IMAGE_PRELOAD_MIN_PAGES || cur > IMAGE_PRELOAD_MAX_PAGES) {
+      form.value.image_preload_pages = normalizeImagePreloadPages(settingsStore.settings.image_preload_pages);
+    }
+  }
+}
+function onPreloadPagesInput(event: Event) {
+  const raw = (event.target as HTMLInputElement).value.trim();
+  form.value.image_preload_pages = raw === "" ? Number.NaN : Number(raw);
+  preloadPagesError.value = "";
 }
 
 function toggleFormat(format: string, checked: boolean) { form.value.output_formats = checked ? [...form.value.output_formats, format] : form.value.output_formats.filter((item) => item !== format); }
@@ -657,7 +688,10 @@ async function initializeForm() {
   if (typeof settingsStore.settings.max_wait_seconds !== "number") settingsStore.settings.max_wait_seconds = 180;
   // 老配置 / mock 缺运行参数键时补后端默认值，避免草稿里出现 undefined 被当成越界
   form.value = normalizeTranslationAgentSettings({ ...settingsStore.settings });
+  form.value.image_preload_enabled = normalizeImagePreloadEnabled(form.value.image_preload_enabled);
+  form.value.image_preload_pages = normalizeImagePreloadPages(form.value.image_preload_pages);
   outputDirError.value = "";
+  preloadPagesError.value = "";
   // 老配置缺模板键时回落默认值（与 stores/settings.ts 初值一致），避免空值卡住保存校验
   if (!form.value.illust_filename_template) form.value.illust_filename_template = "{title}_{pid}_p{page}";
   if (!form.value.novel_filename_template) form.value.novel_filename_template = "{title}_{nid}";
@@ -687,10 +721,13 @@ function hasUnsaved() { return Boolean(translationKey.value) || clearTranslation
 /** 回滚到上次保存值（取消 / 确认放弃修改）。主题预览随表单回到已保存值。 */
 function reset() {
   form.value = normalizeTranslationAgentSettings({ ...settingsStore.settings });
+  form.value.image_preload_enabled = normalizeImagePreloadEnabled(form.value.image_preload_enabled);
+  form.value.image_preload_pages = normalizeImagePreloadPages(form.value.image_preload_pages);
   templateErrors.value = { illust: "", novel: "", series: "" };
   outputDirError.value = "";
   maxWaitError.value = "";
   cacheMaxError.value = "";
+  preloadPagesError.value = "";
   translationJsonError.value = "";
   resetTranslationDraft(); resetSyncDraft(); syncStatus.value = null; savedSnapshot.value = snapshot();
   if (form.value.language && form.value.language !== locale.value) applyLanguage(form.value.language);
@@ -701,6 +738,7 @@ const FIELD_ERROR_SETTERS: Record<string, (text: string) => void> = {
   output_dir: (text) => { outputDirError.value = text; },
   max_wait_seconds: (text) => { maxWaitError.value = text; },
   image_cache_max_mib: (text) => { cacheMaxError.value = text; },
+  image_preload_pages: (text) => { preloadPagesError.value = text; },
   illust_filename_template: (text) => { templateErrors.value.illust = text; },
   novel_filename_template: (text) => { templateErrors.value.novel = text; },
   novel_series_filename_template: (text) => { templateErrors.value.series = text; },
@@ -717,6 +755,16 @@ async function save(): Promise<boolean> {
   if (!Number.isInteger(cacheMax) || cacheMax < 256 || cacheMax > 2048) {
     cacheMaxError.value = t("settings.imageCacheMaxInvalid");
     notify(cacheMaxError.value);
+    return false;
+  }
+  const preloadPages = form.value.image_preload_pages;
+  if (
+    !Number.isInteger(preloadPages) ||
+    preloadPages < IMAGE_PRELOAD_MIN_PAGES ||
+    preloadPages > IMAGE_PRELOAD_MAX_PAGES
+  ) {
+    preloadPagesError.value = t("settings.imagePreloadPagesInvalid");
+    notify(preloadPagesError.value);
     return false;
   }
   // 运行参数（含二级隐藏分类）统一校验：失败时切到二级并把焦点落到出错字段，

@@ -50,13 +50,13 @@ func requireIPCErr(t *testing.T, err *ipcerr.Error, code, message string, field 
 	}
 }
 
-// TestSettingsHas57Keys 保护 settings.json 的线上形状：57 个键、snake_case、无重复。
-func TestSettingsHas57Keys(t *testing.T) {
+// TestSettingsHas59Keys 保护 settings.json 的线上形状：59 个键、snake_case、无重复。
+func TestSettingsHas59Keys(t *testing.T) {
 	typ := reflect.TypeOf(Settings{})
-	if typ.NumField() != 57 {
-		t.Fatalf("Settings 字段数 = %d，期望 57", typ.NumField())
+	if typ.NumField() != 59 {
+		t.Fatalf("Settings 字段数 = %d，期望 59", typ.NumField())
 	}
-	seen := make(map[string]bool, 57)
+	seen := make(map[string]bool, 59)
 	for i := range typ.NumField() {
 		field := typ.Field(i)
 		key, _, _ := strings.Cut(field.Tag.Get("json"), ",")
@@ -71,8 +71,8 @@ func TestSettingsHas57Keys(t *testing.T) {
 		}
 		seen[key] = true
 	}
-	if len(seen) != 57 {
-		t.Fatalf("唯一键数 = %d，期望 57", len(seen))
+	if len(seen) != 59 {
+		t.Fatalf("唯一键数 = %d，期望 59", len(seen))
 	}
 }
 
@@ -97,6 +97,8 @@ func TestDefaultMatchesRust(t *testing.T) {
 		"thumb_quality_detail":                    s.ThumbQualityDetail == "medium",
 		"thumb_quality_fullscreen":                s.ThumbQualityFullscreen == "large",
 		"image_cache_max_mib":                     s.ImageCacheMaxMib == DefaultImageCacheMaxMiB,
+		"image_preload_enabled":                   s.ImagePreloadEnabled,
+		"image_preload_pages":                     s.ImagePreloadPages == DefaultImagePreloadPages,
 		"detail_image_scale":                      s.DetailImageScale == 1.0,
 		"novel_font_scale":                        s.NovelFontScale == 1.0,
 		"novel_bg_color":                          s.NovelBgColor == "",
@@ -148,7 +150,7 @@ func TestDefaultMatchesRust(t *testing.T) {
 	}
 }
 
-// TestSaveEmitsAllKeys 保护保存形状：57 个键全部输出（不因 omitempty 丢键）。
+// TestSaveEmitsAllKeys 保护保存形状：59 个键全部输出（不因 omitempty 丢键）。
 func TestSaveEmitsAllKeys(t *testing.T) {
 	data, err := json.Marshal(Default(), jsontext.WithIndent("  "))
 	if err != nil {
@@ -158,8 +160,8 @@ func TestSaveEmitsAllKeys(t *testing.T) {
 	if err := json.Unmarshal(data, &object); err != nil {
 		t.Fatalf("输出不是 JSON 对象: %v", err)
 	}
-	if len(object) != 57 {
-		t.Fatalf("保存键数 = %d，期望 57", len(object))
+	if len(object) != 59 {
+		t.Fatalf("保存键数 = %d，期望 59", len(object))
 	}
 }
 
@@ -209,6 +211,7 @@ func TestLoadMissingKeysFilledUnknownIgnored(t *testing.T) {
 	}
 	if !s.ShowR18 || s.ThumbQualityGrid != "medium" || s.ThumbQualityDetail != "medium" ||
 		s.ThumbQualityFullscreen != "large" || s.ImageCacheMaxMib != DefaultImageCacheMaxMiB ||
+		!s.ImagePreloadEnabled || s.ImagePreloadPages != DefaultImagePreloadPages ||
 		s.DetailImageScale != 1.0 || s.NovelFontScale != 1.0 || s.NovelBgColor != "" {
 		t.Fatalf("缺键的新增字段未回填默认: %+v", s)
 	}
@@ -350,6 +353,22 @@ func TestTimeoutAndCacheLoadFallback(t *testing.T) {
 		if got := loadSettings(t, dir).ImageCacheMaxMib; got != DefaultImageCacheMaxMiB {
 			t.Fatalf("非法缓存上限 %d 应回落默认，实际 %d", mib, got)
 		}
+	}
+	for _, pages := range []int64{ImagePreloadMinPages, 6, ImagePreloadMaxPages} {
+		writeSettings(t, dir, `{"image_preload_pages":`+itoa(pages)+`}`)
+		if got := loadSettings(t, dir).ImagePreloadPages; got != pages {
+			t.Fatalf("合法预加载页数 %d 被改成 %d", pages, got)
+		}
+	}
+	for _, pages := range []int64{0, -1, ImagePreloadMaxPages + 1} {
+		writeSettings(t, dir, `{"image_preload_pages":`+itoa(pages)+`}`)
+		if got := loadSettings(t, dir).ImagePreloadPages; got != DefaultImagePreloadPages {
+			t.Fatalf("非法预加载页数 %d 应回落默认，实际 %d", pages, got)
+		}
+	}
+	writeSettings(t, dir, `{"image_preload_enabled":false}`)
+	if loadSettings(t, dir).ImagePreloadEnabled {
+		t.Fatalf("显式关闭的 image_preload_enabled 未保留")
 	}
 }
 

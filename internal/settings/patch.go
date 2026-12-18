@@ -15,7 +15,7 @@ import (
 	"github.com/gbandszxc/pyxidanthera/internal/ipcerr"
 )
 
-// writableKeys 是可写入 settings.json 的键白名单（Rust `WRITABLE_KEYS` 57 项）。
+// writableKeys 是可写入 settings.json 的键白名单（59 项）。
 // `saucenao_api_key` 也在其中，但写入前要 trim，单独处理。
 var writableKeys = []string{
 	"translation_api_url",
@@ -63,6 +63,8 @@ var writableKeys = []string{
 	"thumb_quality_detail",
 	"thumb_quality_fullscreen",
 	"image_cache_max_mib",
+	"image_preload_enabled",
+	"image_preload_pages",
 	"detail_image_scale",
 	"novel_font_scale",
 	"novel_bg_color",
@@ -177,6 +179,14 @@ func applyPatch(current *config.Settings, patch []byte, dataDir string, validato
 	}
 	if value, ok := fields["image_cache_max_mib"]; ok {
 		if _, err := config.ValidateImageCacheMaxValue(value); err != nil {
+			return nil, err
+		}
+	}
+	if value, ok := fields["image_preload_enabled"]; ok && !isBool(value) {
+		return nil, ipcerr.New("image_preload_enabled_invalid", ipcerr.Field("image_preload_enabled"), "图片预加载开关必须是布尔值")
+	}
+	if value, ok := fields["image_preload_pages"]; ok {
+		if _, err := config.ValidateImagePreloadPagesValue(value); err != nil {
 			return nil, err
 		}
 	}

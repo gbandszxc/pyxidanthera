@@ -717,6 +717,8 @@ export default {
       max_wait_invalid: "Max wait must be an integer between 30 and 86400 seconds",
       translation_timeout_invalid: "Translation timeout must be an integer between 30 and 3600 seconds",
       image_cache_max_invalid: "Image cache limit must be an integer between 256 and 2048 MiB",
+      image_preload_enabled_invalid: "Image preload toggle must be a boolean",
+      image_preload_pages_invalid: "Pages to preload must be an integer between 1 and 20",
       detail_image_scale_invalid: "Detail image scale must be a number between 0.5 and 1.0",
       novel_font_scale_invalid: "Novel font scale must be a number between 0.75 and 2.0",
       novel_bg_color_invalid: "Invalid reading background color",
@@ -782,6 +784,12 @@ export default {
       medium: "Medium · up to 1200px (default)",
       large: "Large preview · 600×1200",
     },
+    // Artwork viewer image preloading (1~20 pages; enabled by default, 6 pages ahead)
+    imagePreload: "Image preloading",
+    imagePreloadEnabled: "Preload upcoming artwork pages",
+    imagePreloadPages: "Pages to preload",
+    imagePreloadHint: "In the illustration and manga viewer (including fullscreen), automatically preloads upcoming pages after the visible page finishes loading to reduce wait when flipping or scrolling. Enabled by default with 6 pages ahead (adjustable from 1 to 20); when off, only visible pages are loaded.",
+    imagePreloadPagesInvalid: "Pages to preload must be an integer between 1 and 20",
     // Image cache limit (256~2048 MiB; partitioned eviction, see docs/adr/0028-image-cache-limit-and-partitioned-eviction.md)
     imageCache: "Image cache",
     imageCacheMax: "Cache limit",

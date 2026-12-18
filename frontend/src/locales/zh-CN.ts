@@ -718,6 +718,8 @@ export default {
       max_wait_invalid: "最大等待时间必须是 30~86400 秒之间的整数",
       translation_timeout_invalid: "翻译超时时间必须是 30~3600 秒之间的整数",
       image_cache_max_invalid: "图片缓存上限必须是 256~2048 MiB 之间的整数",
+      image_preload_enabled_invalid: "图片预加载开关必须是布尔值",
+      image_preload_pages_invalid: "图片预加载页数必须是 1~20 之间的整数",
       detail_image_scale_invalid: "详情页图片缩放必须是 0.5~1.0 之间的数字",
       novel_font_scale_invalid: "小说字号缩放必须是 0.75~2.0 之间的数字",
       novel_bg_color_invalid: "阅读背景色无效",
@@ -783,6 +785,12 @@ export default {
       medium: "中 · 最长边 1200（默认）",
       large: "大预览 · 600×1200",
     },
+    // 图片预加载（区间 1~20 页，默认开启且向后预读 6 页）
+    imagePreload: "图片预加载",
+    imagePreloadEnabled: "开启作品页图片预加载",
+    imagePreloadPages: "预加载页数",
+    imagePreloadHint: "在插画和漫画查看器（含全屏浏览）中，当前可见页加载完成后自动预读后续页面，减少翻页与滚动等待。默认开启并预读 6 页（可调 1~20 页）；关闭后仅加载当前可见页。",
+    imagePreloadPagesInvalid: "图片预加载页数必须是 1~20 之间的整数",
     // 图片缓存上限（区间 256~2048 MiB，分区淘汰见 docs/adr/0028-image-cache-limit-and-partitioned-eviction.md）
     imageCache: "图片缓存",
     imageCacheMax: "缓存上限",

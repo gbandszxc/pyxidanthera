@@ -50,6 +50,13 @@ const (
 	// ImageCacheMaxMiB 是图片缓存上限合法区间上限（2 GiB）。
 	ImageCacheMaxMiB int64 = 2048
 
+	// DefaultImagePreloadPages 是作品查看器默认向后预加载页数。
+	DefaultImagePreloadPages int64 = 6
+	// ImagePreloadMinPages 是图片预加载页数合法区间下限。
+	ImagePreloadMinPages int64 = 1
+	// ImagePreloadMaxPages 是图片预加载页数合法区间上限。
+	ImagePreloadMaxPages int64 = 20
+
 	// DetailImageScaleMin 是详情页图片缩放下限（撑满舞台宽度的一半）。
 	DetailImageScaleMin = 0.5
 	// DetailImageScaleMax 是详情页图片缩放上限（撑满舞台宽度）。
@@ -344,6 +351,21 @@ func imageCacheMaxError() *ipcerr.Error {
 	return ipcerr.New("image_cache_max_invalid", ipcerr.Field("image_cache_max_mib"),
 		"图片缓存上限必须是 %d~%d MiB 之间的整数",
 		ImageCacheMinMiB, ImageCacheMaxMiB)
+}
+
+// ValidateImagePreloadPagesValue 是 JSON 值形式的图片预加载页数校验。
+func ValidateImagePreloadPagesValue(value jsontext.Value) (int64, *ipcerr.Error) {
+	number, ok := intValue(value)
+	if !ok || number < ImagePreloadMinPages || number > ImagePreloadMaxPages {
+		return 0, imagePreloadPagesError()
+	}
+	return number, nil
+}
+
+func imagePreloadPagesError() *ipcerr.Error {
+	return ipcerr.New("image_preload_pages_invalid", ipcerr.Field("image_preload_pages"),
+		"图片预加载页数必须是 %d~%d 之间的整数",
+		ImagePreloadMinPages, ImagePreloadMaxPages)
 }
 
 // ValidateNovelFontScaleValue 是 JSON 值形式的小说字号缩放校验：bool/非数字/越界都拒绝。

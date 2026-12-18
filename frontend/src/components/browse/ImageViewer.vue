@@ -8,6 +8,9 @@ const viewerPrefs = { spread: false, rtl: true, vertical: false, verticalScale: 
  * 图片舞台：无自有底色——舞台背景即页面底色（随主题），图片满幅纵向滚动查看。
  * - 多页：自上而下逐页排列，滚动到视口附近才发起加载（渐进式）；未加载页为按该页
  *   `width`/`height` 预留纵横比的纯色占位块（缺省 2:3），加载完成不产生跳动；
+ *   开启图片预加载后（设置项 image_preload_enabled / image_preload_pages，默认开启且
+ *   向后预读 6 页，可调 1~20），会在可见页落定后以受限并发按序预载后续页并复用缓存，
+ *   覆盖普通舞台、全屏翻页与全屏竖屏（R-18 遮罩与 KeepAlive 停用期不预载）；
  * - 点击任意页进入全屏浮层并定位到该页，左右切换只发生在浮层内（‹ › / 键盘 ←/→ 与
  *   右侧胶卷缩略图）；上一页/下一页的滚动对齐由舞台内的 ←/→ 完成；浮层内另有
  *   双图（跨页）模式与阅读方向（从右往左 / 从左往右），会话内记忆——从右往左时
@@ -48,6 +51,13 @@ import { useI18n } from "vue-i18n";
 import { errorMessage, pxSrc, saveIllustPage, thumbSrc, type ThumbTier } from "../../api/browse";
 import { useThumbTier } from "../../composables/useThumbTier";
 import { pageScrollTarget } from "../../composables/usePageScroll";
+import { useSettingsStore } from "../../stores/settings";
+import {
+  buildPreloadIndices,
+  ImagePreloader,
+  normalizeImagePreloadEnabled,
+  normalizeImagePreloadPages,
+} from "../../utils/imagePreloader";
 import ContextMenu from "../common/ContextMenu.vue";
 import type { ContextMenuEntry } from "../common/contextMenu";
 import { notify } from "../../ui/notify";
@@ -97,10 +107,19 @@ const emit = defineEmits<{
 }>();
 
 const { t } = useI18n();
+const settingsStore = useSettingsStore();
 
 const detailTier = useThumbTier("thumb_quality_detail");
 const fullscreenTier = useThumbTier("thumb_quality_fullscreen");
 const gridTier = useThumbTier("thumb_quality_grid");
+
+const preloadEnabled = computed(() =>
+  normalizeImagePreloadEnabled(settingsStore.settings.image_preload_enabled)
+);
+const preloadPages = computed(() =>
+  normalizeImagePreloadPages(settingsStore.settings.image_preload_pages)
+);
+const preloader = new ImagePreloader({ concurrency: 2, maxRetained: 24 });
 
 const multi = computed(() => props.pages.length > 1 && !props.ugoira);
 
@@ -147,15 +166,28 @@ function setItemRef(index: number, el: unknown): void {
 
 /** 视口内焦点页：页码徽标与 ←/→ 翻页的依据 */
 const focusedPage = ref(0);
+/** 纵向舞台当前可见页范围：用于限制后台预载只在可见页落定后启动。 */
+const stageRange = ref({ first: 0, last: 0 });
 /** 已进入加载窗口的页（只增不减：回滚不重复请求） */
 const live = ref<boolean[]>([]);
 const states = ref<PageState[]>([]);
 /** 页级重试计数：作为 <img :key> 的一部分，重挂载以重新发起加载 */
 const ticks = ref<number[]>([]);
+/** 舞台与全屏加载代次：丢弃换作品或关闭浮层后脱离节点迟到的 load/error 事件（兼容 KeepAlive） */
+const stageGen = ref(0);
+const fsGen = ref(0);
 /** 页纵横比：接口尺寸缺失时退回 2:3，加载完成后用真实尺寸校正 */
 const aspects = ref<{ w: number; h: number }[]>([]);
 
+function setStageRange(first: number, last: number): void {
+  if (stageRange.value.first === first && stageRange.value.last === last) return;
+  stageRange.value = { first, last };
+}
+
 function resetPages(): void {
+  stageGen.value += 1;
+  fsGen.value += 1;
+  preloader.reset();
   live.value = props.pages.map(() => false);
   states.value = props.pages.map(() => "loading");
   // 同一地址已解码的 img 不会重复触发 load。重置后连同重试一样更新挂载键。
@@ -164,6 +196,7 @@ function resetPages(): void {
     p.width && p.height ? { w: p.width, h: p.height } : { w: 2, h: 3 }
   );
   focusedPage.value = 0;
+  setStageRange(0, 0);
   savedScrollTop = 0;
   // 旧作品的页元素引用一并清掉：避免换作品后持有 detached DOM（新作品渲染时按 ref 回调重填）
   itemEls.length = 0;
@@ -177,8 +210,8 @@ function resetPages(): void {
   fsSlotEls.length = 0;
   thumbEls.length = 0;
   fsPendingPage = null;
-  // 首屏先放最靠前的两页；其余交给滚动/布局同步
-  activate(0, props.restricted ? 0 : 1, 0);
+  // 首屏先放最靠前的两页（关闭预加载或遮罩时只放首页）；其余交给滚动/布局同步
+  activate(0, !props.restricted && preloadEnabled.value ? 1 : 0, 0);
 }
 
 function shotStyle(index: number): Record<string, string> {
@@ -225,7 +258,9 @@ function syncFromScroll(): void {
   focusedPage.value = focus;
   const from = Math.min(first, focus);
   const to = Math.max(last, focus);
-  activate(from, to - from + 1, 1);
+  setStageRange(from, to);
+  const margin = preloadEnabled.value ? 1 : 0;
+  activate(from, to - from + margin, margin);
 }
 
 let rafId = 0;
@@ -252,13 +287,20 @@ function correctAspect(index: number, e: Event): void {
 }
 
 function onLoad(index: number, e: Event): void {
+  const img = e.target as HTMLImageElement | null;
+  if (!img || img.dataset.gen !== String(stageGen.value) || !live.value[index]) return;
+  if (img.getAttribute("src") !== stageSrc(index)) return;
   correctAspect(index, e);
+  preloader.markLoaded(stageSrc(index));
   const next = states.value.slice();
   next[index] = "ok";
   states.value = next;
 }
 
-function onError(index: number): void {
+function onError(index: number, e: Event): void {
+  const img = e.target as HTMLImageElement | null;
+  if (!img || img.dataset.gen !== String(stageGen.value) || !live.value[index]) return;
+  if (img.getAttribute("src") !== stageSrc(index)) return;
   const next = states.value.slice();
   next[index] = "error";
   states.value = next;
@@ -266,6 +308,7 @@ function onError(index: number): void {
 
 /** 加载失败重试：同地址重挂载 <img> 触发重新请求。 */
 function retry(index: number): void {
+  preloader.clearFailed(stageSrc(index));
   const next = states.value.slice();
   next[index] = "loading";
   const bumped = ticks.value.slice();
@@ -298,8 +341,8 @@ let brokenFrames = new Set<number>();
 let frameGen = 0;
 /** 帧计时器：停用 / 卸载 / 换帧时统一清理 */
 let frameTimer: number | undefined;
-/** 组件是否在活动中：KeepAlive 停用期间不起表（帧可能在停用时才到达） */
-let viewerActive = true;
+/** 组件是否在活动中：KeepAlive 停用期间不起表、不预加载（激活时恢复） */
+const viewerActive = ref(true);
 /** 首帧已落定（就绪或失败）：此前不起表，首屏始终先停在首帧 */
 let firstSettled = false;
 
@@ -343,7 +386,7 @@ function scheduleFrame(): void {
   // 遮罩期间不动画（沿用「遮罩期间不消费内容」的既定口径），解除后由 restricted 侦听恢复；
   // 尚无就绪帧时不起表（预载落定后自行续上，避免空转）
   if (!playing.value || !ugoiraPlayable.value || props.restricted) return;
-  if (!viewerActive) return; // KeepAlive 停用期间不跑（激活时恢复）
+  if (!viewerActive.value) return; // KeepAlive 停用期间不跑（激活时恢复）
   if (frameTotal.value < 2) return; // 单帧无动画可言，避免空转
   if (!firstSettled) return; // 首帧未落定前不推进（首屏始终先停在首帧）
   if (readyFrames.size === 0) return; // 一张都没就绪：落定后自行续上
@@ -474,7 +517,9 @@ function scrollToPage(index: number, behavior?: ScrollBehavior): void {
   if (smooth) pendingTimer = window.setTimeout(() => (pendingFocus = null), 500);
   el.scrollIntoView({ block: "start", behavior: smooth ? "smooth" : "auto" });
   focusedPage.value = index;
-  activate(index);
+  setStageRange(index, index);
+  const margin = preloadEnabled.value ? 1 : 0;
+  activate(index, margin, margin);
 }
 
 function jumpPage(delta: number): void {
@@ -641,10 +686,11 @@ function scrollToFsRow(index: number, behavior?: ScrollBehavior): void {
   if (smooth) fsPendingTimer = window.setTimeout(() => (fsPendingPage = null), 500);
   el.scrollIntoView({ block: "start", behavior: smooth ? "smooth" : "auto" });
   fsPage.value = index;
-  activateFs(index, index + 1);
+  const margin = preloadEnabled.value ? 1 : 0;
+  activateFs(index, index + margin);
 }
 
-/** 滚动同步：页码 = 视口内最靠上的页；加载窗口 = 视口内各页向外各留 1 页余量。 */
+/** 滚动同步：页码 = 视口内最靠上的页；开启预加载时加载窗口向外各留 1 页余量。 */
 function syncFsFromScroll(): void {
   const el = fsStageEl.value;
   if (!el) return;
@@ -666,7 +712,8 @@ function syncFsFromScroll(): void {
   fsVisible.value = visible;
   if (first < 0) return;
   fsPage.value = fsPendingPage ?? first;
-  activateFs(first - 1, last + 1);
+  const margin = preloadEnabled.value ? 1 : 0;
+  activateFs(first - margin, last + margin);
 }
 
 let fsRafId = 0;
@@ -717,11 +764,18 @@ function setFsState(index: number, state: "loading" | "ok" | "error"): void {
 }
 
 function onFsLoad(index: number, e: Event): void {
+  const img = e.target as HTMLImageElement | null;
+  if (!img || img.dataset.gen !== String(fsGen.value) || !fullscreen.value) return;
+  if (verticalOn.value ? !fsLive.value[index] : !visiblePages.value.includes(index)) return;
   correctAspect(index, e);
+  preloader.markLoaded(fsSrcOf(index));
   setFsState(index, "ok");
 }
 
 function onFsError(index: number, e: Event): void {
+  const img = e.target as HTMLImageElement | null;
+  if (!img || img.dataset.gen !== String(fsGen.value) || !fullscreen.value) return;
+  if (verticalOn.value ? !fsLive.value[index] : !visiblePages.value.includes(index)) return;
   if (fsFallbackPages.value.includes(index)) {
     setFsState(index, "error");
     return;
@@ -735,6 +789,7 @@ function onFsError(index: number, e: Event): void {
 /** 进入全屏：该页主图就绪且未处于 R-18 遮罩时才可用（遮罩不可被绕过）。 */
 function openFullscreen(index: number): void {
   if (props.restricted || !stageReady(index)) return;
+  fsGen.value += 1;
   fsPage.value = spreadStart(index);
   fsFallbackPages.value = [];
   fsStates.value = {};
@@ -930,6 +985,7 @@ function onOverlayTab(e: KeyboardEvent): void {
 }
 
 function closeFullscreen(): void {
+  fsGen.value += 1;
   fullscreen.value = false;
   // 退出后纵向舞台对齐到浮层最后停留的那一页（瞬时，避免浮层背后的滚动动画）
   scrollToPage(fsPage.value, "auto");
@@ -992,7 +1048,8 @@ function toggleVertical(): void {
   if (!verticalOn.value && spreadOn.value) stepTo(fsPage.value);
   void nextTick(() => {
     if (!verticalOn.value) return;
-    activateFs(fsPage.value, fsPage.value + 1);
+    const margin = preloadEnabled.value ? 1 : 0;
+    activateFs(fsPage.value, fsPage.value + margin);
     scrollToFsRow(fsPage.value, "auto");
     syncFsFromScroll();
     fsStageEl.value?.focus({ preventScroll: true });
@@ -1078,7 +1135,8 @@ watch(fullscreen, async (open) => {
     await nextTick();
     if (verticalOn.value) {
       // 竖屏：定位到进入前停留的页（行首对齐），焦点给滚动容器让 ↑/↓ 立即可用
-      activateFs(fsPage.value, fsPage.value + 1);
+      const margin = preloadEnabled.value ? 1 : 0;
+      activateFs(fsPage.value, fsPage.value + margin);
       scrollToFsRow(fsPage.value, "auto");
       syncFsFromScroll();
       fsStageEl.value?.focus({ preventScroll: true });
@@ -1116,7 +1174,7 @@ onMounted(() => {
 });
 
 onActivated(() => {
-  viewerActive = true;
+  viewerActive.value = true;
   attachWindowListeners();
   const el = scrollEl.value;
   if (el) el.scrollTop = savedScrollTop;
@@ -1126,14 +1184,15 @@ onActivated(() => {
 });
 
 onDeactivated(() => {
-  viewerActive = false;
+  viewerActive.value = false;
   closeContextMenu();
   detachWindowListeners();
   stopFrameTimer();
 });
 
 onBeforeUnmount(() => {
-  viewerActive = false;
+  viewerActive.value = false;
+  preloader.reset();
   window.dispatchEvent(new CustomEvent("pyxi:image-fullscreen", { detail: false }));
   detachWindowListeners();
   stopFrameTimer();
@@ -1148,30 +1207,135 @@ onBeforeUnmount(() => {
 watch(
   () => props.restricted,
   async () => {
-    if (props.restricted) stopFrameTimer();
-    else if (playing.value) scheduleFrame();
+    if (props.restricted) {
+      stopFrameTimer();
+    } else {
+      if (playing.value) scheduleFrame();
+      if (preloadEnabled.value) {
+        activate(stageRange.value.first, stageRange.value.last - stageRange.value.first + 1, 1);
+      }
+    }
     await nextTick();
     syncFromScroll();
   }
 );
 
-/** 预加载相邻页：浮层翻页时立即可见（fire-and-forget），与浮层同一档位。
- *  竖屏的加载窗口由 activateFs 随滚动推进，不走这条相邻页预载。 */
-watch(
-  () => [fullscreen.value, fsPage.value, pageStep.value, fullscreenTier.value] as const,
-  () => {
-    if (!fullscreen.value || verticalOn.value) return;
-    const shown = new Set(visiblePages.value);
-    const next = fsPage.value + pageStep.value;
-    for (const i of [fsPage.value - 1, next, next + 1]) {
-      const p = props.pages[i];
-      if (!p || shown.has(i)) continue;
-      const img = new Image();
-      img.src = pageSrc(p, fullscreenTier.value);
+/**
+ * 统一作品页预加载调度：覆盖详情页纵向舞台、全屏翻页（单页/双图）与全屏竖屏。
+ * 当前可见页落定后再启动受限并发预载，避免抢占首屏与当前页带宽；
+ * 遵循设置项 image_preload_enabled / image_preload_pages（默认开启、向后预读 6 页），
+ * R-18 遮罩期、ugoira、单页作品与 KeepAlive 停用期不预载。
+ */
+function syncPreload(): void {
+  if (!viewerActive.value || props.restricted || !multi.value || !preloadEnabled.value) {
+    preloader.pause();
+    return;
+  }
+  const total = props.pages.length;
+  const ahead = preloadPages.value;
+
+  if (!fullscreen.value) {
+    const first = Math.min(Math.max(0, stageRange.value.first), total - 1);
+    const last = Math.min(Math.max(first, stageRange.value.last), total - 1);
+    for (let i = first; i <= last; i += 1) {
+      if (!live.value[i] || states.value[i] === "loading") {
+        preloader.pause();
+        return;
+      }
     }
-  },
+    const indices = buildPreloadIndices({
+      total,
+      visibleStart: first,
+      visibleEnd: last,
+      ahead,
+      behind: 1,
+      skip: (i) => live.value[i] === true,
+    });
+    preloader.setTargets(indices.map((i) => stageSrc(i)));
+    return;
+  }
+
+  if (verticalOn.value) {
+    const visible = fsVisible.value.length > 0 ? fsVisible.value : [fsPage.value];
+    for (const i of visible) {
+      if (!fsLive.value[i] || (fsStates.value[i] ?? "loading") === "loading") {
+        preloader.pause();
+        return;
+      }
+    }
+    const visibleStart = Math.max(0, Math.min(...visible));
+    const visibleEnd = Math.min(total - 1, Math.max(...visible));
+    const indices = buildPreloadIndices({
+      total,
+      visibleStart,
+      visibleEnd,
+      ahead,
+      behind: 1,
+      skip: (i) => fsLive.value[i] === true,
+    });
+    preloader.setTargets(indices.map((i) => fsSrcOf(i)));
+    return;
+  }
+
+  const shown = visiblePages.value;
+  for (const i of shown) {
+    if ((fsStates.value[i] ?? "loading") === "loading") {
+      preloader.pause();
+      return;
+    }
+  }
+  const indices = buildPreloadIndices({
+    total,
+    visibleStart: fsPage.value,
+    visibleEnd: spreadEnd.value,
+    ahead,
+    behind: pageStep.value,
+    skip: (i) => shown.includes(i),
+  });
+  preloader.setTargets(indices.map((i) => fsSrcOf(i)));
+}
+
+watch(
+  () => [
+    viewerActive.value,
+    props.restricted,
+    props.pages,
+    multi.value,
+    preloadEnabled.value,
+    preloadPages.value,
+    fullscreen.value,
+    verticalOn.value,
+    stageRange.value.first,
+    stageRange.value.last,
+    live.value,
+    states.value,
+    fsPage.value,
+    pageStep.value,
+    fsVisible.value,
+    fsLive.value,
+    fsStates.value,
+    fsFallbackPages.value,
+    detailTier.value,
+    fullscreenTier.value,
+  ] as const,
+  () => syncPreload(),
   { immediate: true }
 );
+
+/** 开关重新启用时清空旧失败记录并补齐前后 ±1 页挂载窗口，无需重进页面即刻生效。 */
+watch(preloadEnabled, (enabled) => {
+  if (!enabled) {
+    preloader.pause();
+    return;
+  }
+  preloader.clearFailed();
+  if (!fullscreen.value) {
+    syncFromScroll();
+  } else if (verticalOn.value) {
+    activateFs(fsPage.value, fsPage.value + 1);
+    syncFsFromScroll();
+  }
+});
 </script>
 
 <template>
@@ -1246,11 +1410,12 @@ watch(
                 :key="`${stageSrc(i)}#${ticks[i]}`"
                 class="shot-img"
                 :class="{ blurred: restricted }"
+                :data-gen="stageGen"
                 :src="stageSrc(i)"
                 :alt="altOf(i)"
                 decoding="async"
                 @load="onLoad(i, $event)"
-                @error="onError(i)"
+                @error="onError(i, $event)"
               />
               <div v-if="live[i] && states[i] === 'error' && !restricted" class="shot-state">
                 <p class="stage-text">{{ t("common.browseLoadFailed") }}</p>
@@ -1369,6 +1534,7 @@ watch(
             <img
               v-show="slot.state === 'ok'"
               class="fs-img"
+              :data-gen="fsGen"
               :src="slot.src"
               :alt="altOf(slot.index)"
               decoding="async"
@@ -1416,6 +1582,7 @@ watch(
                 <img
                   v-show="slot.state === 'ok'"
                   class="fs-img"
+                  :data-gen="fsGen"
                   :src="slot.src"
                   :alt="altOf(slot.index)"
                   decoding="async"

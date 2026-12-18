@@ -842,6 +842,8 @@ CREATE INDEX IF NOT EXISTS idx_browse_search_history_searched
   "thumb_quality_detail": "medium",
   "thumb_quality_fullscreen": "large",
   "image_cache_max_mib": 512,
+  "image_preload_enabled": true,
+  "image_preload_pages": 6,
   "detail_image_scale": 1.0,
   "novel_font_scale": 1.0,
   "novel_bg_color": "",
@@ -899,6 +901,8 @@ CREATE INDEX IF NOT EXISTS idx_browse_search_history_searched
   手改非法档位加载期回落默认。
 - `image_cache_max_mib`：图片磁盘缓存上限（MiB），默认 512，区间 256~2048；每次写入后实时读取；
   分区淘汰见 ADR 0028。手改越界值加载期回落 512。
+- `image_preload_enabled` / `image_preload_pages`：作品查看器图片预加载开关（默认 `true`）与向后
+  预读页数（默认 `6`，合法区间 1~20）；手改越界值加载期回落 6，关闭后仅加载当前可见页。
 - `show_r18`：全局 R-18 展示开关（默认 `true`）。关闭后列表在渲染期隐藏 `x_restrict >= 1` 的
   作品；详情页仍可访问，仅在关闭时保留模糊遮罩 + 「显示」确认。
 - `detail_image_scale`：详情页图片宽度占比（默认 1.0，区间 0.5~1.0，10% 步进）；只由详情页
@@ -960,7 +964,7 @@ CREATE INDEX IF NOT EXISTS idx_browse_search_history_searched
 - 同步凭据**不进** `settings.json`：WebDAV 密码与同步口令分别在系统凭据库 service
   `pyxidanthera.sync` 的 `webdav-password` / `sync-passphrase` 条目（§5.3）。
   同步口令可选；未配置时用内置默认口令派生加密密钥（ADR 0049，保护强度为混淆级）。
-- 以上各键在 `settings_save` 白名单内（`internal/settings/patch.go` 共 57 个键，含兼容保留的
+- 以上各键在 `settings_save` 白名单内（`internal/settings/patch.go` 共 59 个键，含兼容保留的
   `backend_port`）；`translation_api_key` 是补丁里的独立写入键，不进 Settings 结构或文件。
   `Settings.Get` 额外返回 `translation_key_configured` 布尔、`translation_key_error` 安全文案，以及
   `webdav_password_configured` / `sync_passphrase_configured` 两个布尔（凭据库不可用按未配置降级，
@@ -979,6 +983,8 @@ CREATE INDEX IF NOT EXISTS idx_browse_search_history_searched
   | `max_wait_invalid` | `max_wait_seconds` |
   | `translation_timeout_invalid` | `translation_timeout_seconds` |
   | `image_cache_max_invalid` | `image_cache_max_mib` |
+  | `image_preload_enabled_invalid` | `image_preload_enabled` |
+  | `image_preload_pages_invalid` | `image_preload_pages` |
   | `detail_image_scale_invalid` | `detail_image_scale` |
   | `novel_font_scale_invalid` | `novel_font_scale` |
   | `novel_bg_color_invalid` | `novel_bg_color` |
@@ -1182,6 +1188,9 @@ fail-closed（仅在「全部」档可见）。详情页仍可访问，仅在关
   全屏浮层支持单页 / 双图 / 方向切换 / 竖屏模式、胶卷缩略图、键盘与 PgUp/PgDn；
   Ctrl / Command 加滚轮交由 WebView 处理缩放。
   右键菜单保存单张 / 复制地址；R-18 遮罩。
+  支持可配置图片预加载（`image_preload_enabled` 默认 `true`，`image_preload_pages` 默认 6、范围 1~20）：
+  普通舞台、全屏翻页（单页 / 双图）与全屏竖屏三模式统一在当前可见页落定后以受限并发按序预载后续页
+  并复用 `pixiv-img` 磁盘缓存；R-18 遮罩与 KeepAlive 停用期不预载，关闭开关后仅加载当前可见页。
   查看器重置即重新挂载同地址图片，避免沿用已解码节点而收不到加载事件。双页全屏从舞台
   或胶卷进入都对齐到所属跨页的第一张，奇数末页单独显示。
 - **ugoira 播放**：`Browse.UgoiraFrames` 取帧（`src` 600×600 优先，回退 `originalSrc`、

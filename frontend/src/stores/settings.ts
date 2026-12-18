@@ -267,6 +267,9 @@ export const useSettingsStore = defineStore("settings", () => {
     thumb_quality_fullscreen: "large",
     // 图片磁盘缓存上限（MiB）：区间 256~2048，默认 512
     image_cache_max_mib: 512,
+    // 作品查看器图片预加载：默认开启，向后预读 6 页（区间 1~20）
+    image_preload_enabled: true,
+    image_preload_pages: 6,
     // 详情页图片宽度占比（区间 0.5~1.0），默认 1.0 = 撑满舞台
     detail_image_scale: 1,
     // 小说正文字号缩放（区间 0.75~2.0），默认 1.0
