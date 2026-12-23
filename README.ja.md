@@ -5,10 +5,13 @@
 # Pyxidanthera (Pyxi)
 
 [![Version](https://img.shields.io/github/v/release/gbandszxc/pyxidanthera?label=version)](../../releases)
+[![License](https://img.shields.io/github/license/gbandszxc/pyxidanthera?label=license)](LICENSE)
 ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey)
 ![MyGo](https://img.shields.io/badge/MyGo-1.0-EE7C3C)
 ![Go](https://img.shields.io/badge/Go-1.27-00ADD8?logo=go&logoColor=white)
 ![Vue](https://img.shields.io/badge/Vue-3-42B883?logo=vuedotjs&logoColor=white)
+
+[![Listed on Awesome MyGo](https://awesomemygo.dev/badge.svg)](https://awesomemygo.dev/apps/pyxidanthera)
 
 [简体中文](README.md) | [English](README.en.md) | **日本語**
 
@@ -143,3 +146,7 @@ MyGo 1.0 の単一プロセス構成：Go 1.27 バックエンドと Vue 3 / Typ
 - 本ツールは、自分がアクセスする権利を持つコンテンツを個人的にローカルへ整理するためのものです。pixiv の利用規約とお住まいの地域の法令を遵守のうえご使用ください。一括クロール、再配布、商用目的での使用はできません。
 - 本プロジェクトは pixiv（pixiv Inc.）と一切関係ありません。
 - ローカルファースト・プライバシー重視の設計：エラーレポートやテレメトリは組み込んでいません。ログイン資格情報はお使いのマシンのシステム資格情報ストアにのみ保存されます。
+
+## 📄 ライセンス
+
+本プロジェクトのソースコードは [MIT License](LICENSE) のもとで公開されています。サードパーティ依存関係およびライセンス表記については [docs/THIRD-PARTY.md](docs/THIRD-PARTY.md) をご覧ください。

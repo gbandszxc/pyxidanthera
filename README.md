@@ -5,10 +5,13 @@
 # Pyxidanthera (Pyxi)
 
 [![Version](https://img.shields.io/github/v/release/gbandszxc/pyxidanthera?label=version)](../../releases)
+[![License](https://img.shields.io/github/license/gbandszxc/pyxidanthera?label=license)](LICENSE)
 ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey)
 ![MyGo](https://img.shields.io/badge/MyGo-1.0-EE7C3C)
 ![Go](https://img.shields.io/badge/Go-1.27-00ADD8?logo=go&logoColor=white)
 ![Vue](https://img.shields.io/badge/Vue-3-42B883?logo=vuedotjs&logoColor=white)
+
+[![Listed on Awesome MyGo](https://awesomemygo.dev/badge.svg)](https://awesomemygo.dev/apps/pyxidanthera)
 
 **简体中文** | [English](README.en.md) | [日本語](README.ja.md)
 
@@ -143,3 +146,7 @@ MyGo 1.0 单进程应用：Go 1.27 后端与 Vue 3 / TypeScript / @material/web 
 - 本工具仅供个人在本地整理**自己有权访问**的内容，请遵守 pixiv 用户协议与你所在地的法律法规；不得用于批量抓取、二次分发或商业用途
 - 项目与 pixiv（pixiv Inc.）官方无任何关联
 - 本地优先、隐私默认：不集成错误上报与遥测，登录凭据仅保存在本机系统凭据存储中
+
+## 📄 许可证
+
+本项目源代码采用 [MIT License](LICENSE) 开源；第三方依赖与许可署名见 [docs/THIRD-PARTY.md](docs/THIRD-PARTY.md)。

@@ -5,10 +5,13 @@
 # Pyxidanthera (Pyxi)
 
 [![Version](https://img.shields.io/github/v/release/gbandszxc/pyxidanthera?label=version)](../../releases)
+[![License](https://img.shields.io/github/license/gbandszxc/pyxidanthera?label=license)](LICENSE)
 ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey)
 ![MyGo](https://img.shields.io/badge/MyGo-1.0-EE7C3C)
 ![Go](https://img.shields.io/badge/Go-1.27-00ADD8?logo=go&logoColor=white)
 ![Vue](https://img.shields.io/badge/Vue-3-42B883?logo=vuedotjs&logoColor=white)
+
+[![Listed on Awesome MyGo](https://awesomemygo.dev/badge.svg)](https://awesomemygo.dev/apps/pyxidanthera)
 
 [简体中文](README.md) | **English** | [日本語](README.ja.md)
 
@@ -143,3 +146,7 @@ Login state, translation API keys, WebDAV passwords and sync passphrases are sto
 - This tool is for personal, local organizing of content **you have the right to access**. Please follow Pixiv's Terms of Use and the laws of your jurisdiction; do not use it for bulk scraping, redistribution, or commercial purposes.
 - This project is not affiliated with pixiv (pixiv Inc.).
 - Local-first and private by default: no error reporting, no telemetry. Login credentials are stored only in your machine's OS credential store.
+
+## 📄 License
+
+This project's source code is licensed under the [MIT License](LICENSE). Third-party dependencies and license notices are listed in [docs/THIRD-PARTY.md](docs/THIRD-PARTY.md).
