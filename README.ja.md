@@ -5,7 +5,7 @@
 # Pyxidanthera (Pyxi)
 
 [![Version](https://img.shields.io/github/v/release/gbandszxc/pyxidanthera?label=version)](../../releases)
-[![License](https://img.shields.io/github/license/gbandszxc/pyxidanthera?label=license)](LICENSE)
+[![License: MITNC-1.0](https://img.shields.io/badge/license-MITNC--1.0-red)](LICENSE)
 ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey)
 ![MyGo](https://img.shields.io/badge/MyGo-1.0-EE7C3C)
 ![Go](https://img.shields.io/badge/Go-1.27-00ADD8?logo=go&logoColor=white)
@@ -149,4 +149,4 @@ MyGo 1.0 の単一プロセス構成：Go 1.27 バックエンドと Vue 3 / Typ
 
 ## 📄 ライセンス
 
-本プロジェクトのソースコードは [MIT License](LICENSE) のもとで公開されています。サードパーティ依存関係およびライセンス表記については [docs/THIRD-PARTY.md](docs/THIRD-PARTY.md) をご覧ください。
+本プロジェクトのソースコードは [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE) のもとで公開されています。サードパーティ依存関係およびライセンス表記については [docs/THIRD-PARTY.md](docs/THIRD-PARTY.md) をご覧ください。

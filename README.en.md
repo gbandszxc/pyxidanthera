@@ -5,7 +5,7 @@
 # Pyxidanthera (Pyxi)
 
 [![Version](https://img.shields.io/github/v/release/gbandszxc/pyxidanthera?label=version)](../../releases)
-[![License](https://img.shields.io/github/license/gbandszxc/pyxidanthera?label=license)](LICENSE)
+[![License: MITNC-1.0](https://img.shields.io/badge/license-MITNC--1.0-red)](LICENSE)
 ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey)
 ![MyGo](https://img.shields.io/badge/MyGo-1.0-EE7C3C)
 ![Go](https://img.shields.io/badge/Go-1.27-00ADD8?logo=go&logoColor=white)
@@ -149,4 +149,4 @@ Login state, translation API keys, WebDAV passwords and sync passphrases are sto
 
 ## 📄 License
 
-This project's source code is licensed under the [MIT License](LICENSE). Third-party dependencies and license notices are listed in [docs/THIRD-PARTY.md](docs/THIRD-PARTY.md).
+This project's source code is licensed under the [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE). Third-party dependencies and license notices are listed in [docs/THIRD-PARTY.md](docs/THIRD-PARTY.md).
